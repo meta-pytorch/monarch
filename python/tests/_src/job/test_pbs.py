@@ -78,7 +78,7 @@ def test_batch_mode_invokes_in_allocation_runner(tmp_path, monkeypatch):
     assert "#PBS -l walltime=01:00:00" in lines
     assert "#PBS -q debug" in lines and "#PBS -A proj" in lines
     assert "#PBS -l filesystems=home" in lines and "#PBS -l place=scatter" in lines
-    assert 'cd "$PBS_O_WORKDIR"' in lines
+    assert 'cd "$PBS_O_WORKDIR" || exit 1' in lines
     assert "MONARCH_SERVICE_PROC" not in script
     runner = lines[-1]
     assert "-m monarch._src.job._pbs_batch" in runner
@@ -115,6 +115,30 @@ def test_launcher_options_reach_the_runner(tmp_path, monkeypatch):
     assert "--mpiexec /opt/pals/mpiexec" in runner
     assert "--mpiexec-arg=--cpu-bind=none" in runner
     assert "--bind-to 0.0.0.0" in runner
+
+
+@pytest.mark.parametrize(
+    "workdir, expected",
+    [("my repo", "my repo"), ("~/my repo", "home/my repo"), ("missing", None)],
+)
+def test_batch_script_enters_workdir(tmp_path, monkeypatch, workdir, expected):
+    (tmp_path / "home" / "my repo").mkdir(parents=True)
+    (tmp_path / "my repo").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    job = _make_job(workdir=workdir)  # created elsewhere, submitted from tmp_path
+    monkeypatch.chdir(tmp_path)
+    with patch("monarch._src.job.pbs.subprocess.run", side_effect=_fake_qsub) as mock:
+        job.apply()
+
+    # Run from / as PBS starts elsewhere; pwd stands in for the runner line.
+    script = _submitted_script(mock).rstrip().rsplit("\n", 1)[0] + "\npwd\n"
+    result = subprocess.run(
+        ["bash"], input=script, cwd="/", capture_output=True, text=True
+    )
+    if expected is None:
+        assert result.returncode != 0 and not result.stdout
+    else:
+        assert result.stdout.strip() == str(tmp_path / expected)
 
 
 def test_optional_directives_omitted_when_unset(tmp_path, monkeypatch):
@@ -267,6 +291,15 @@ def test_can_run_compares_launcher_options():
         assert job.can_run(_make_job())
         assert not job.can_run(_make_job(mpiexec="/opt/pals/mpiexec"))
         assert not job.can_run(_make_job(bind_to="0.0.0.0"))
+
+
+def test_state_pickled_before_workdir_loads_without_it():
+    old_state = dict(_make_job().__dict__)
+    del old_state["_workdir"]
+    job = PBSJob.__new__(PBSJob)
+    job.__setstate__(old_state)
+    with patch.object(job, "_jobs_active", return_value=True):
+        assert job.can_run(_make_job())
 
 
 def test_read_nodefile_short_names_in_order(nodefile):
