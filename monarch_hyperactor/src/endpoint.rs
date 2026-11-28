@@ -43,7 +43,6 @@ use crate::actor_mesh::AllOrChoose;
 use crate::actor_mesh::PythonActorMesh;
 use crate::actor_mesh::SupervisableActorMesh;
 use crate::actor_mesh::to_all_or_choose;
-use crate::context::PyInstance;
 use crate::handle::ObserverLoss;
 use crate::handle::PyHandle;
 use crate::handle::ReceiveOutcome;
@@ -68,6 +67,7 @@ use crate::metrics::ENDPOINT_STREAM_LATENCY_US_HISTOGRAM;
 use crate::metrics::ENDPOINT_STREAM_THROUGHPUT;
 use crate::metrics::EndpointAttrs;
 use crate::metrics::UNKNOWN;
+use crate::pickle::CallerContext;
 use crate::pickle::PendingMessage;
 use crate::pickle::unpickle_reply;
 use crate::runtime::GilSite;
@@ -80,7 +80,6 @@ use crate::supervision::SupervisionError;
 use crate::traceback::current_traceback;
 use crate::value_mesh::PyValueMesh;
 
-py_global!(get_context, "monarch._src.actor.actor_mesh", "context");
 py_global!(
     create_endpoint_message,
     "monarch._src.actor.actor_mesh",
@@ -325,14 +324,15 @@ enum Reply {
 }
 
 /// A successful single-actor reply retained as bytes until a Handle is observed.
-/// The calling instance belongs to the reply, not to the thread that rebuilds it.
+/// The caller's context belongs to the reply, not to the thread that rebuilds it.
 pub(crate) struct EndpointReply {
     /// Pickled return value; attempts clone its shared byte buffers.
     message: Part,
     /// Mesh references sent separately from the pickled bytes.
     refs: Vec<MeshRef>,
-    /// Actor that made the call, used to reconstruct Ports in the reply.
-    instance: Instance<PythonActor>,
+    /// Context of the actor that made the call; the reply unpickles in it
+    /// (REPLY-1, see `pickle.rs`).
+    caller: CallerContext,
 }
 
 impl Reconstruct for EndpointReply {
@@ -343,7 +343,7 @@ impl Reconstruct for EndpointReply {
             py,
             self.message.clone(),
             self.refs.iter().cloned(),
-            &self.instance,
+            &self.caller,
         )
     }
 }
@@ -377,7 +377,7 @@ impl CollectedEndpointReply {
         let _record_guard = record_guard;
         let _span_guard = span_guard;
         monarch_with_gil(GilSite::ReplyConvert, move |py| {
-            unpickle_reply(py, reply.message, reply.refs, &reply.instance)
+            unpickle_reply(py, reply.message, reply.refs, &reply.caller)
         })
         .await
     }
@@ -386,8 +386,8 @@ impl CollectedEndpointReply {
 /// The serialized replies from every actor targeted by `call()`.
 ///
 /// For a successful batch, the `Handle` retains this data until its first
-/// observer builds a Python `ValueMesh`. `Port`s are rebuilt for the actor that
-/// made the call, even if another thread observes the result.
+/// observer builds a Python `ValueMesh`. Its replies unpickle in the context of
+/// the actor that made the call, even if another thread observes the result.
 struct EndpointReplyBatch {
     /// Shape of the `ValueMesh` to build.
     extent: Extent,
@@ -395,8 +395,9 @@ struct EndpointReplyBatch {
     /// ranks with identical responses, storing their pickle bytes and
     /// mesh-reference table once for the whole range.
     overlay: ValueOverlay<PythonResponseMessage>,
-    /// The actor that made the call, used to rebuild `Port`s in its replies.
-    instance: Instance<PythonActor>,
+    /// The context of the actor that made the call; its replies unpickle in it
+    /// (REPLY-1, see `pickle.rs`).
+    caller: CallerContext,
 }
 
 impl Reconstruct for EndpointReplyBatch {
@@ -412,7 +413,7 @@ impl Reconstruct for EndpointReplyBatch {
     /// pickled cells and already-unpickled cells.
     ///
     /// If any reply carries mesh references, unpickle every reply run using
-    /// its reference table and the calling actor's instance before building
+    /// its reference table and the calling actor's context before building
     /// the `ValueMesh`. All cells then contain Python objects from the start;
     /// later cell access does not need to unpickle them.
     ///
@@ -496,7 +497,8 @@ impl CollectedEndpointReplyBatch {
 /// separate steps:
 ///
 /// - No mesh references anywhere: build cells containing pickle bytes.
-///   Nothing is unpickled here. Reading a cell later unpickles that cell.
+///   Nothing is unpickled here. Reading a cell later unpickles that cell, in
+///   the calling actor's context.
 /// - Any mesh references: unpickle every run now, including runs without
 ///   references, then build cells containing Python objects. Reading those
 ///   cells later needs no unpickling. Lazy cells cannot carry the reference
@@ -562,17 +564,21 @@ fn build_reply_mesh(
                     // Unpickle the actor's exception and return it as `Err`.
                     // If unpickling fails, `?` returns that local error.
                     return Err(PyErr::from_value(
-                        payload.decode(py, &reply.instance)?.into_bound(py),
+                        payload.decode(py, &reply.caller)?.into_bound(py),
                     ));
                 }
             }
         }
         // `build_from_parts()` merges adjacent cells with equal pickle bytes.
         // Allocate the Python wrapper; `unbind()` returns an owned reference.
-        // Reading a cell later unpickles it.
-        return Ok(PyValueMesh::build_from_parts(&reply.extent, parts)?
-            .into_pyobject(py)?
-            .unbind());
+        // Reading a cell later unpickles it, in the calling actor's context.
+        return Ok(PyValueMesh::build_from_parts(
+            &reply.extent,
+            parts,
+            reply.caller.clone_ref(py),
+        )?
+        .into_pyobject(py)?
+        .unbind());
     }
 
     // At least one reply needs a reference table. Unpickle every run now,
@@ -584,7 +590,7 @@ fn build_reply_mesh(
                 // Reunite this reply's bytes and reference table, rebuilding
                 // for the actor that made the call, not the observing thread.
                 // `?` returns immediately if unpickling fails.
-                let object = payload.decode(py, &reply.instance)?;
+                let object = payload.decode(py, &reply.caller)?;
                 // Decode once per run. Every rank in it shares the resulting
                 // Python object; `clone_ref()` adds another reference to it.
                 objects.extend(range.clone().map(|_| object.clone_ref(py)));
@@ -594,7 +600,7 @@ fn build_reply_mesh(
                 // Earlier local failures have already returned. The guard was
                 // marked for remote exceptions before decoding began.
                 return Err(PyErr::from_value(
-                    payload.decode(py, &reply.instance)?.into_bound(py),
+                    payload.decode(py, &reply.caller)?.into_bound(py),
                 ));
             }
         }
@@ -699,6 +705,7 @@ async fn collect_valuemesh(
     attrs: Arc<EndpointAttrs>,
     supervision_monitor: Option<Arc<dyn Supervisable>>,
     instance: Instance<PythonActor>,
+    caller: CallerContext,
     qualified_endpoint_name: Option<String>,
     span_guard: SpanGuard,
 ) -> PyResult<CollectedEndpointReplyBatch> {
@@ -752,7 +759,7 @@ async fn collect_valuemesh(
             let reply = EndpointReplyBatch {
                 extent,
                 overlay,
-                instance,
+                caller,
             };
             if all_success {
                 return Ok(CollectedEndpointReplyBatch {
@@ -795,6 +802,7 @@ async fn collect_endpoint_reply(
     attrs: Arc<EndpointAttrs>,
     supervision_monitor: Option<Arc<dyn Supervisable>>,
     instance: Instance<PythonActor>,
+    caller: CallerContext,
     qualified_endpoint_name: Option<String>,
     adverb: EndpointAdverb,
     span_guard: SpanGuard,
@@ -815,7 +823,7 @@ async fn collect_endpoint_reply(
             reply: EndpointReply {
                 message,
                 refs,
-                instance,
+                caller,
             },
             record_guard,
             span_guard,
@@ -823,7 +831,7 @@ async fn collect_endpoint_reply(
         Ok(Reply::Exception(message, refs)) => {
             record_guard.mark_error();
             monarch_with_gil(GilSite::Traceback, move |py| {
-                let error = unpickle_reply(py, message, refs, &instance)?;
+                let error = unpickle_reply(py, message, refs, &caller)?;
                 Err(PyErr::from_value(error.into_bound(py)))
             })
             .await
@@ -848,6 +856,9 @@ pub struct PyValueStream {
     /// Supervisor for monitoring actor health during streaming.
     supervision_monitor: Option<Arc<dyn Supervisable>>,
     instance: Instance<PythonActor>,
+    /// Context of the actor that made the call; each item unpickles in it
+    /// (REPLY-1, see `pickle.rs`).
+    caller: CallerContext,
     remaining: AtomicUsize,
     attrs: Arc<EndpointAttrs>,
     qualified_endpoint_name: Option<String>,
@@ -883,6 +894,7 @@ impl PyValueStream {
         let receiver = self.receiver.clone();
         let supervision_monitor = self.supervision_monitor.clone();
         let instance = self.instance.clone_for_py();
+        let caller = self.caller.clone_ref(py);
         let qualified_endpoint_name = self.qualified_endpoint_name.clone();
         let start = self.start;
         let attrs = self.attrs.clone();
@@ -923,7 +935,7 @@ impl PyValueStream {
                                 // Reconstruct the value for the calling actor. map(Ok)
                                 // gives Ok(Ok(value)) on success; an unpickling failure
                                 // remains the outer Err for decode to handle.
-                                unpickle_reply(py, message, refs, &instance).map(Ok)
+                                unpickle_reply(py, message, refs, &caller).map(Ok)
                             },
                         )
                     })
@@ -940,7 +952,7 @@ impl PyValueStream {
                             move |py, (message, refs)| {
                                 // Rebuild the exception object. If unpickling fails,
                                 // ? returns an outer Err for decode to classify.
-                                let error = unpickle_reply(py, message, refs, &instance)?;
+                                let error = unpickle_reply(py, message, refs, &caller)?;
                                 // Ok(Err(...)) means the reply was decoded successfully
                                 // but carries a remote exception. Even a remote
                                 // KeyboardInterrupt is an outcome, not an interruption
@@ -1082,10 +1094,10 @@ pub(crate) trait Endpoint {
         correlation_id: u64,
     ) -> SpanGuard;
 
-    fn get_current_instance(&self, py: Python<'_>) -> PyResult<Instance<PythonActor>> {
-        let context = get_context(py).call0()?;
-        let py_instance: PyRef<PyInstance> = context.getattr("actor_instance")?.extract()?;
-        Ok(py_instance.clone().into_instance())
+    /// Record the context of the actor making this call. Its replies unpickle
+    /// in it (REPLY-1, see `pickle.rs`).
+    fn get_caller(&self, py: Python<'_>) -> PyResult<CallerContext> {
+        CallerContext::capture(py)
     }
 
     fn open_response_port(
@@ -1119,7 +1131,8 @@ pub(crate) trait Endpoint {
     ) -> PyResult<
         impl Future<Output = PyResult<CollectedEndpointReplyBatch>> + Send + 'static + use<Self>,
     > {
-        let instance = self.get_current_instance(py)?;
+        let caller = self.get_caller(py)?;
+        let instance = caller.instance(py)?;
         let correlation_id: u64 = fastrand::u64(..);
         let span_guard =
             self.enter_endpoint_span(EndpointAdverb::Call, instance.self_addr(), correlation_id);
@@ -1149,6 +1162,7 @@ pub(crate) trait Endpoint {
             attrs,
             supervision_monitor,
             instance.clone_for_py(),
+            caller,
             qualified_endpoint_name,
             span_guard,
         ))
@@ -1193,7 +1207,7 @@ pub(crate) trait Endpoint {
 
     /// Send now and return the shared collection path for a single-actor reply.
     /// CallOne requires one actor; Choose selects uniformly from the mesh.
-    /// Successful bytes retain the calling instance. Remote exceptions are
+    /// Successful bytes retain the caller's context. Remote exceptions are
     /// decoded by the collector, before either Python or native observation.
     fn single_reply_future<'py>(
         &self,
@@ -1217,7 +1231,8 @@ pub(crate) trait Endpoint {
             EndpointAdverb::Choose => AllOrChoose::Choose,
             _ => unreachable!("single replies use call_one or choose"),
         };
-        let instance = self.get_current_instance(py)?;
+        let caller = self.get_caller(py)?;
+        let instance = caller.instance(py)?;
         let correlation_id: u64 = fastrand::u64(..);
         let span_guard = self.enter_endpoint_span(adverb, instance.self_addr(), correlation_id);
         let (port_ref, receiver) = self.open_response_port(&instance);
@@ -1239,6 +1254,7 @@ pub(crate) trait Endpoint {
             self.metric_attrs().clone(),
             self.get_supervision_monitor(),
             instance.clone_for_py(),
+            caller,
             self.get_qualified_name(),
             adverb,
             span_guard,
@@ -1307,7 +1323,8 @@ pub(crate) trait Endpoint {
     ) -> PyResult<Py<PyAny>> {
         let extent = self.get_extent(py)?;
 
-        let instance = self.get_current_instance(py)?;
+        let caller = self.get_caller(py)?;
+        let instance = caller.instance(py)?;
         let (port_ref, receiver) = self.open_response_port(&instance);
 
         let correlation_id: u64 = fastrand::u64(..);
@@ -1339,6 +1356,7 @@ pub(crate) trait Endpoint {
             receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
             supervision_monitor,
             instance: instance.clone_for_py(),
+            caller,
             remaining: AtomicUsize::new(actor_count),
             attrs: self.metric_attrs().clone(),
             qualified_endpoint_name,
@@ -1356,7 +1374,7 @@ pub(crate) trait Endpoint {
         args: &Bound<'py, PyTuple>,
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<()> {
-        let instance = self.get_current_instance(py)?;
+        let instance = self.get_caller(py)?.instance(py)?;
         let correlation_id: u64 = fastrand::u64(..);
         let _span_guard = self.enter_endpoint_span(
             EndpointAdverb::Broadcast,
@@ -1749,7 +1767,7 @@ impl ActorEndpoint {
         port: Option<EitherPortRef>,
         selection: &str,
     ) -> PyResult<()> {
-        let instance = self.get_current_instance(py)?;
+        let instance = self.get_caller(py)?.instance(py)?;
         let sel = to_all_or_choose(selection)?;
         let correlation_id: u64 = fastrand::u64(..);
         tracing::info!(
@@ -2302,7 +2320,7 @@ mod tests {
                         (1..2, second),
                     ])
                     .expect("two consecutive ranks form a valid overlay"),
-                    instance: instance.clone_for_py(),
+                    caller: CallerContext::for_instance(py, instance.clone_for_py())?,
                 };
                 let error = build_reply_mesh(py, &reply, Some(&guard))
                     .expect_err("the earlier reply must fail to unpickle");
@@ -2419,13 +2437,16 @@ mod tests {
         receiver: PortReceiver<PythonMessage>,
         remaining: usize,
     ) -> PyValueStream {
-        let future_class = monarch_with_gil_blocking(GilSite::Test, |py| {
-            py.get_type::<IdentityFuture>().into_any().unbind()
+        let (future_class, caller) = monarch_with_gil_blocking(GilSite::Test, |py| {
+            let caller = CallerContext::for_instance(py, instance.clone_for_py())
+                .expect("a test context should build from the instance");
+            (py.get_type::<IdentityFuture>().into_any().unbind(), caller)
         });
         PyValueStream {
             receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
             supervision_monitor: None,
             instance: instance.clone_for_py(),
+            caller,
             remaining: AtomicUsize::new(remaining),
             attrs: Arc::new(EndpointAttrs::new("ownership_test", None)),
             qualified_endpoint_name: None,
@@ -2631,8 +2652,8 @@ mod tests {
             )
         }
 
-        fn get_current_instance(&self, _py: Python<'_>) -> PyResult<Instance<PythonActor>> {
-            Ok(self.instance.clone_for_py())
+        fn get_caller(&self, py: Python<'_>) -> PyResult<CallerContext> {
+            CallerContext::for_instance(py, self.instance.clone_for_py())
         }
     }
 

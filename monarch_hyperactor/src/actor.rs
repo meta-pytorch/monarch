@@ -85,6 +85,7 @@ use crate::local_state_broker::LocalStateBrokerMessage;
 use crate::mailbox::EitherPortRef;
 use crate::mailbox::PyMailbox;
 use crate::mailbox::PythonUndeliverableMessageEnvelope;
+use crate::pickle::CallerContext;
 use crate::pickle::PicklingState;
 use crate::pickle::pickle_to_part;
 use crate::pickle::unpickle_reply;
@@ -185,22 +186,19 @@ impl PythonResponseMessage {
     /// Decode this response's payload, reuniting its out-of-band `refs` table
     /// so mesh references reconstruct. Mirrors [`PythonMessage::decode`] for the
     /// accumulated (valuemesh / `.call()`) path.
-    /// `instance` is the receiving actor, required so a `Port` in the payload
-    /// reconstructs against it rather than falling back to `context()` on a
-    /// Tokio worker or a different observing thread. Both the error collector
-    /// and deferred `ValueMesh` reconstruction retain this calling instance.
+    /// `caller` is the receiving actor's context. The payload unpickles in it,
+    /// so a `Port` in the payload reconstructs for that actor rather than for
+    /// whatever `context()` gives on a Tokio worker or a different observing
+    /// thread (REPLY-1, see `pickle.rs`). Both the error collector and deferred
+    /// `ValueMesh` reconstruction retain this calling actor's context.
     /// Pass cloned components to `unpickle_reply()` so a failed attempt leaves
     /// this retained response intact for another observation.
-    pub(crate) fn decode(
-        &self,
-        py: Python<'_>,
-        instance: &Instance<PythonActor>,
-    ) -> PyResult<Py<PyAny>> {
+    pub(crate) fn decode(&self, py: Python<'_>, caller: &CallerContext) -> PyResult<Py<PyAny>> {
         let (part, refs) = match self {
             PythonResponseMessage::Result { part, refs }
             | PythonResponseMessage::Exception { part, refs } => (part, refs),
         };
-        unpickle_reply(py, part.clone(), refs.iter().cloned(), instance)
+        unpickle_reply(py, part.clone(), refs.iter().cloned(), caller)
     }
 }
 
