@@ -19,6 +19,7 @@ use ndslice::Extent;
 use ndslice::Point;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use pyo3::types::PyType;
 
 use crate::actor::ExecutionTracker;
 use crate::actor::PythonActor;
@@ -42,8 +43,11 @@ pub struct PyInstance {
 
     #[pyo3(get, set, name = "name")]
     name: String,
-    #[pyo3(get, set, name = "class_name")]
-    class_name: Option<String>,
+    /// The Python class of the actor this instance runs, recorded at init,
+    /// and `RootClientActor` for the root client. Python derives
+    /// `class_name` from it.
+    #[pyo3(get, set, name = "actor_class")]
+    actor_class: Option<Py<PyType>>,
     #[pyo3(get, set, name = "creator")]
     creator: Option<Py<PyAny>>,
 
@@ -66,7 +70,7 @@ impl Clone for PyInstance {
             rank: self.rank.clone(),
             children: self.children.clone(),
             name: self.name.clone(),
-            class_name: self.class_name.clone(),
+            actor_class: self.actor_class.clone(),
             creator: self.creator.clone(),
             mock_tensor_engine_factory: self.mock_tensor_engine_factory.clone(),
             execution_tracker: self.execution_tracker.clone(),
@@ -262,7 +266,7 @@ impl<I: context::Actor<A = PythonActor>> From<I> for PyInstance {
             rank: PyPoint::new(0, Extent::unity().into()),
             children: None,
             name: "root".to_string(),
-            class_name: None,
+            actor_class: None,
             creator: None,
             mock_tensor_engine_factory: None,
             execution_tracker: None,
