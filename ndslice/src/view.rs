@@ -31,18 +31,20 @@
 //!
 //! ## Checked region construction (NDR-*)
 //!
-//! These guarantees apply to [`Region::try_from_parts`] and to parsing a
-//! region's text form, which constructs through it. Other existing
-//! constructors and derived deserialization do not enforce this full contract.
+//! These guarantees apply to [`Region::try_from_parts`] and to everything that
+//! constructs through it: parsing a region's text form, decoding a `Region`,
+//! and the Python binding's `Region(labels, slice)`. [`Region::new`] does not
+//! enforce them.
 //!
 //! - **NDR-1 (reject invalid parts).** Checked construction rejects inconsistent
 //!   dimension counts, layouts rejected by [`Slice::new`], and arithmetic that
 //!   would overflow `usize`: each size times stride, the element count, and the
-//!   largest rank. Empty regions have no largest rank to check.
+//!   largest rank. [`Slice::new`] performs the arithmetic checks. A zero-size
+//!   axis adds nothing to the largest rank.
 //! - **NDR-2 (preserve the region).** Accepted labels, offset, sizes and strides
 //!   are preserved, including non-contiguous regions, scalar regions, empty
-//!   regions whose layout is accepted by [`Slice::new`], and repeated strides
-//!   for unit-sized dimensions.
+//!   regions whatever their strides, and repeated strides for unit-sized
+//!   dimensions.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -1117,9 +1119,29 @@ pub enum RegionError {
 /// a compact but useful representation of the ranks. However, this representation
 /// may change in the future.
 #[derive(Debug, Clone, Serialize, Deserialize, Hash, PartialEq, Eq)]
+#[serde(try_from = "RegionParts")]
 pub struct Region {
     labels: Vec<String>,
     slice: Slice,
+}
+
+/// A decoded region's fields, before [`Region::try_from_parts`] checks them.
+/// The fields and their order match `Region`'s, so the encoding is the same.
+#[derive(Deserialize)]
+#[serde(rename = "Region")]
+struct RegionParts {
+    labels: Vec<String>,
+    slice: Slice,
+}
+
+impl TryFrom<RegionParts> for Region {
+    type Error = RegionError;
+
+    // NDR-1: decoding constructs through the checked constructor.
+    fn try_from(RegionParts { labels, slice }: RegionParts) -> Result<Self, Self::Error> {
+        let (offset, sizes, strides) = slice.into_inner();
+        Region::try_from_parts(labels, offset, sizes, strides)
+    }
 }
 
 impl From<Region> for RankSpace {
@@ -1154,37 +1176,8 @@ impl Region {
         sizes: Vec<usize>,
         strides: Vec<usize>,
     ) -> Result<Self, RegionError> {
-        // NDR-1: check dimensions before pairing sizes and strides.
-        if sizes.len() != strides.len() {
-            return Err(SliceError::InvalidDims {
-                expected: sizes.len(),
-                got: strides.len(),
-            }
-            .into());
-        }
-
-        // NDR-1: Slice::new multiplies each size by its stride unchecked.
-        sizes.iter().zip(&strides).try_for_each(|(size, stride)| {
-            size.checked_mul(*stride)
-                .ok_or(SliceError::ArithmeticOverflow)
-                .map(|_| ())
-        })?;
-        if !sizes.contains(&0) {
-            sizes.iter().try_fold(1usize, |count, size| {
-                count
-                    .checked_mul(*size)
-                    .ok_or(SliceError::ArithmeticOverflow)
-            })?;
-            sizes
-                .iter()
-                .zip(&strides)
-                .try_fold(offset, |rank, (size, stride)| {
-                    let span = (size - 1)
-                        .checked_mul(*stride)
-                        .ok_or(SliceError::ArithmeticOverflow)?;
-                    rank.checked_add(span).ok_or(SliceError::ArithmeticOverflow)
-                })?;
-        }
+        // NDR-1: `Slice::new` checks the dimensions, the arithmetic and the
+        // layout.
         let slice = Slice::new(offset, sizes, strides)?;
         // NDR-2: the constructors retain the supplied labels and slice.
         Ok(Shape::new(labels, slice)?.region())
@@ -2010,6 +2003,8 @@ macro_rules! extent {
 
 #[cfg(test)]
 mod test {
+    use serde_json::json;
+
     use super::labels::*;
     use super::*;
     use crate::Shape;
@@ -2043,13 +2038,15 @@ mod test {
     }
 
     // NDR-1: an intermediate product can overflow even when the largest
-    // rank fits. The final case overflows only when adding the offset.
+    // rank fits. The third case overflows only when adding the offset. The
+    // last is empty, but its element count overflows before reaching zero.
     #[test]
     fn checked_region_rejects_arithmetic_overflow() {
         for (offset, sizes, strides) in [
             (0, vec![2], vec![usize::MAX]),
             (0, vec![usize::MAX, 2], vec![1, 1]),
             (usize::MAX, vec![2], vec![1]),
+            (0, vec![usize::MAX, 2, 0], vec![0, 0, 0]),
         ] {
             let labels = (0..sizes.len()).map(|index| format!("d{index}")).collect();
             assert!(matches!(
@@ -2137,6 +2134,14 @@ mod test {
     fn checked_region_accepts_empty_scalar_and_unit_dimensions() {
         for (labels, offset, sizes, strides, ranks) in [
             (vec!["gpu".into()], 7, vec![0], vec![1], vec![]),
+            // An empty extent's row-major strides, which include zero.
+            (
+                vec!["x".into(), "y".into()],
+                0,
+                vec![2, 0],
+                vec![0, 1],
+                vec![],
+            ),
             (vec![], 7, vec![], vec![], vec![7]),
             (
                 vec!["x".into(), "y".into()],
@@ -2155,6 +2160,53 @@ mod test {
             assert_eq!(region.slice().strides(), strides);
             assert_eq!(region.slice().iter().collect::<Vec<_>>(), ranks);
         }
+    }
+
+    // NDR-1: decoding builds through the checked constructor, so malformed
+    // parts are a decode error, not a region.
+    #[test]
+    fn decoded_region_rejects_invalid_parts() {
+        for (case, region) in [
+            (
+                "missing strides",
+                json!({"labels": ["gpu"], "slice": {"offset": 1, "sizes": [2], "strides": []}}),
+            ),
+            (
+                "mismatched labels",
+                json!({"labels": [], "slice": {"offset": 0, "sizes": [2], "strides": [1]}}),
+            ),
+            (
+                "nonempty zero stride",
+                json!({"labels": ["gpu"], "slice": {"offset": 0, "sizes": [2], "strides": [0]}}),
+            ),
+            (
+                "overflowing count",
+                json!({"labels": ["a", "b", "c"], "slice": {"offset": 0, "sizes": [usize::MAX, 2, 0], "strides": [0, 0, 0]}}),
+            ),
+        ] {
+            assert!(
+                serde_json::from_value::<Region>(region).is_err(),
+                "{case} should not decode"
+            );
+        }
+    }
+
+    // NDR-2: decoding keeps today's encoding, and accepts an empty extent's
+    // region, whose row-major strides include zero.
+    #[test]
+    fn decoded_region_keeps_the_encoding() {
+        let empty: Region = extent!(x = 2, y = 0).into();
+        assert_eq!(empty.slice().strides(), &[0, 1]);
+        let strided = Region::try_from_parts(vec!["gpu".into()], 1, vec![2], vec![2]).unwrap();
+        for region in [empty, strided.clone()] {
+            let encoded = serde_json::to_value(&region).unwrap();
+            assert_eq!(serde_json::from_value::<Region>(encoded).unwrap(), region);
+        }
+
+        let today =
+            json!({"labels": ["gpu"], "slice": {"offset": 1, "sizes": [2], "strides": [2]}});
+        assert_eq!(serde_json::to_value(&strided).unwrap(), today);
+        assert_eq!(serde_json::from_value::<Region>(today).unwrap(), strided);
     }
 
     #[test]
