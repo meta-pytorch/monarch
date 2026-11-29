@@ -41,11 +41,55 @@
 //! decode of it pops nothing and is sound. `ValueMesh` construction
 //! (`build_reply_mesh` in `endpoint.rs`) uses this to preserve lazy element
 //! unpickling: a ref-empty batch uses `PyValueMesh::build_from_parts`, whose
-//! cells resolve on access outside the ref-aware path. A ref-carrying batch
+//! cells resolve on access outside the ref-aware path, in the calling actor's
+//! context (REPLY-1). A ref-carrying batch
 //! instead reunites every run's refs before `build_from_objects`. Successful
 //! Python batches are built at observation; exception batches on the collector.
 //! This lazy cell access is the sole bare decode of a payload that could carry
 //! refs; the batch-wide check in `build_reply_mesh()` is its gate.
+//!
+//! ## Reply decode-context invariants
+//!
+//! Alice calls an endpoint on Bob. Bob's reply contains a `Port` addressed
+//! to Bob's inbox. The reply is for Alice, so a message later sent through
+//! that `Port` must come from Alice. Unpickling the reply rebuilds the
+//! `Port`, and the rebuilt `Port` takes its sender from `context()`. So
+//! wherever and whenever Bob's reply is unpickled, `context()` must be
+//! Alice's.
+//!
+//! The reply is not always unpickled on Alice's thread. It may be decoded on
+//! a Tokio worker, read on a plain thread, or read from a lazy `ValueMesh`
+//! cell by another actor in the same process, Carol. Suppose it were
+//! unpickled in whatever context the decoding thread has. On a Tokio worker
+//! there is no actor at all, and a worker process refuses to start a client
+//! there, so the reply would fail. In Carol's context the failure would be
+//! quieter. A message Carol sends through the `Port` would still reach Bob,
+//! but from Carol, and nothing would fail. Everything that depends on the
+//! sender would be wrong: if the message couldn't be delivered, it would
+//! bounce to Carol, not Alice. The sender would also depend on luck. If
+//! another rank's reply had carried a mesh reference, the whole batch would
+//! have been decoded eagerly, when Alice's `get()` built the `ValueMesh`, and
+//! the `Port` would send as Alice.
+//!
+//! These invariants cover the replies a call hands back to its caller: a
+//! Future's result, a `ValueMesh`'s cells, and a stream's items.
+//!
+//! **REPLY-1 (caller's context).** Every endpoint reply, value or remote
+//! exception, is unpickled with Monarch's actor context set to the context
+//! of the actor that made the call. This holds on whichever thread decodes
+//! it, and whether it is decoded on arrival or read later from a lazy
+//! `ValueMesh` cell. So a `Port` rebuilt from a reply is bound to the
+//! calling actor: a message sent through it comes from that actor, whoever
+//! reads the reply, whenever, and whoever sends through it. Sending a
+//! `Port` in a message gives the receiver its own `Port`, rebuilt for the
+//! receiver (`Port.__reduce__`); the original still sends as before. Handing
+//! the same `Port` object to another actor without a message keeps its
+//! sender.
+//!
+//! **REPLY-2 (scoped install).** The caller's context is installed only for
+//! one synchronous unpickle. Afterwards the decoding thread's previous
+//! context is back, whether it was set or unset, on success, error or
+//! unwind. It is never held across an `await`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -56,6 +100,8 @@ use futures::StreamExt;
 use futures::stream;
 use hyperactor::Instance;
 use monarch_types::py_global;
+#[cfg(test)]
+use ndslice::Extent;
 use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::PyList;
@@ -68,6 +114,8 @@ use crate::actor::PythonMessage;
 use crate::actor::PythonMessageKind;
 use crate::actor_mesh::ActorMeshFut;
 use crate::buffers::Buffer;
+#[cfg(test)]
+use crate::context::PyContext;
 use crate::context::PyInstance;
 use crate::handle::PyHandle;
 use crate::runtime::GilSite;
@@ -149,70 +197,115 @@ impl Drop for ActivePicklingGuard {
     }
 }
 
-thread_local! {
-    /// The actor that is *receiving* the payload currently being decoded.
-    ///
-    /// A reply can be decoded on a Tokio worker with no Monarch context, so
-    /// `Port._reconstruct_port` cannot recover the receiver from `context()`
-    /// without bootstrapping a client in a worker process. Error collectors and
-    /// deferred reply reconstruction install their retained calling instance
-    /// here for the duration of unpickling, independently of the decoding
-    /// thread.
-    ///
-    /// Deliberately a sibling of `ACTIVE_PICKLING_STATE` rather than a field
-    /// on it: the receiver is decode context, not pickling payload state, and
-    /// must never reach `PicklingStateInner` or the serialized bytes.
-    static RECEIVER_INSTANCE: RefCell<Option<Instance<PythonActor>>> =
-        const { RefCell::new(None) };
-}
+// The Monarch context of the actor that made a call, and the context variable
+// that holds it while one of its replies is unpickled.
+py_global!(context, "monarch._src.actor.actor_mesh", "context");
+py_global!(context_var, "monarch._src.actor.actor_mesh", "_context");
 
-/// RAII guard installing the receiver for the current decode, restoring the
-/// previous value on drop -- on success, on error, and on panic.
+/// The context of the actor that made a call. Its replies unpickle in this
+/// context on whichever thread decodes them, so unpickle hooks, including
+/// `Port` reconstruction, see that actor (REPLY-1).
 ///
-/// Private: the only way to install a receiver is
-/// [`PicklingState::unpickle_with_receiver`], which cannot span an `await`.
-struct ReceiverInstanceGuard {
-    previous: Option<Instance<PythonActor>>,
-}
+/// The payload is any Python object, not only the Rust `Context` class,
+/// because tests install stand-in contexts.
+pub(crate) struct CallerContext(Py<PyAny>);
 
-impl ReceiverInstanceGuard {
-    /// Install `instance` as the receiver, saving any existing one.
+impl CallerContext {
+    /// Record the current `context()`, on the caller's thread.
     ///
-    /// Takes a reference and clones internally so callers keep ownership of
-    /// the instance they are already holding across the collector.
-    fn enter(instance: &Instance<PythonActor>) -> Self {
-        let previous =
-            RECEIVER_INSTANCE.with(|cell| cell.borrow_mut().replace(instance.clone_for_py()));
-        Self { previous }
+    /// A reply can be decoded on a thread that cannot tell who the caller is,
+    /// such as a Tokio worker, so the call records its actor here and each
+    /// decode installs that recording.
+    pub(crate) fn capture(py: Python<'_>) -> PyResult<Self> {
+        Ok(Self(context(py).call0()?.unbind()))
+    }
+
+    /// The recorded context's actor instance, for native work when sending.
+    pub(crate) fn instance(&self, py: Python<'_>) -> PyResult<Instance<PythonActor>> {
+        let instance: PyRef<PyInstance> = self.0.bind(py).getattr("actor_instance")?.extract()?;
+        Ok(instance.clone().into_instance())
+    }
+
+    pub(crate) fn clone_ref(&self, py: Python<'_>) -> Self {
+        Self(self.0.clone_ref(py))
+    }
+
+    /// Run `decode` with `actor_mesh._context` set to this context (REPLY-1).
+    /// A drop guard restores the previous state with `ContextVar.reset(token)`,
+    /// on success, error or unwind (REPLY-2).
+    ///
+    /// The caller holds the GIL throughout. The context is reset before this
+    /// returns, so it is never installed across an `await`.
+    pub(crate) fn decode<T>(
+        &self,
+        py: Python<'_>,
+        decode: impl FnOnce(Python<'_>) -> PyResult<T>,
+    ) -> PyResult<T> {
+        let token = context_var(py).call_method1("set", (self.0.bind(py),))?;
+        let _installed = InstalledContext { token };
+        decode(py)
+    }
+
+    /// A context built from `instance`, as `Context._from_instance` builds
+    /// one, for tests that have an instance but no Monarch context. It also
+    /// makes sure the context variable a decode installs this into exists.
+    #[cfg(test)]
+    pub(crate) fn for_instance(py: Python<'_>, instance: Instance<PythonActor>) -> PyResult<Self> {
+        ensure_test_context_module(py)?;
+        let instance = Py::new(py, PyInstance::from(instance))?;
+        let point = Extent::unity()
+            .point_of_rank(0)
+            .expect("rank 0 should exist in the unit extent");
+        let context = PyContext::from_parts(instance, point, None, None);
+        Ok(Self(Py::new(py, context)?.into_any()))
     }
 }
 
-impl Drop for ReceiverInstanceGuard {
+/// The Rust-only test target does not package Monarch's Python modules.
+/// Supply `actor_mesh.context` and `actor_mesh._context` when they are missing,
+/// leaving any existing module and its attributes intact.
+#[cfg(test)]
+fn ensure_test_context_module(py: Python<'_>) -> PyResult<()> {
+    py.run(
+        cr#"
+import sys, types
+from contextvars import ContextVar
+
+parent = None
+parts = "monarch._src.actor.actor_mesh".split(".")
+for i, part in enumerate(parts):
+    name = ".".join(parts[: i + 1])
+    module = sys.modules.get(name)
+    if module is None:
+        module = types.ModuleType(name)
+        sys.modules[name] = module
+    if parent is not None and not hasattr(parent, part):
+        setattr(parent, part, module)
+    parent = module
+if not hasattr(parent, "context"):
+    parent._context = ContextVar("test_context", default=None)
+    parent.context = parent._context.get
+"#,
+        None,
+        None,
+    )
+}
+
+/// Restores `actor_mesh._context` to its state before
+/// [`CallerContext::decode`] set it (REPLY-2). `reset(token)` puts back the
+/// exact prior state, including "unset".
+struct InstalledContext<'py> {
+    token: Bound<'py, PyAny>,
+}
+
+impl Drop for InstalledContext<'_> {
     fn drop(&mut self) {
-        RECEIVER_INSTANCE.with(|cell| {
-            *cell.borrow_mut() = self.previous.take();
-        });
+        let py = self.token.py();
+        // A drop guard cannot return an error, so report it instead.
+        if let Err(err) = context_var(py).call_method1("reset", (&self.token,)) {
+            err.write_unraisable(py, None);
+        }
     }
-}
-
-/// Clone of the receiver installed for the current decode, if any.
-///
-/// Clones rather than consumes: one payload may carry several `Port`s and each
-/// must reconstruct against the same receiver.
-fn current_receiver_instance_raw() -> Option<Instance<PythonActor>> {
-    RECEIVER_INSTANCE.with(|cell| cell.borrow().as_ref().map(|i| i.clone_for_py()))
-}
-
-/// The receiver for the decode in progress, or `None` outside one.
-///
-/// `Port._reconstruct_port` prefers this and falls back to `context()`, which
-/// keeps reconstruction outside an endpoint reply decode unchanged.
-#[pyfunction]
-fn _current_receiver_instance() -> Option<PyInstance> {
-    // Clone out of the `RefCell` before building the Python wrapper: the
-    // conversion allocates a Python object, and holding the borrow across that
-    // risks a re-entrant borrow.
-    current_receiver_instance_raw().map(PyInstance::from)
 }
 
 /// State maintained during active pickling/unpickling operations.
@@ -482,10 +575,15 @@ impl PicklingState {
 
 /// Unpickle an endpoint reply for the actor that made the call.
 ///
-/// Reunite the pickle bytes with their mesh-reference table, and temporarily
-/// install `instance` so any `Port` is rebuilt for the calling actor. Restore
-/// the previous receiver on success or error. The caller must hold the GIL;
+/// Reunite the pickle bytes with their mesh-reference table, and unpickle them
+/// in `caller`'s context (REPLY-1). The previous context is restored on success
+/// or error (REPLY-2). The caller must hold the GIL;
 /// this function does not acquire it or schedule work.
+///
+/// A reply may contain a `Port`. Rebuilding it must use the calling actor's
+/// instance, because later sends through that Port come from this actor.
+/// Decoding can run on a Tokio worker rather than the actor's Python thread,
+/// and looking up `context()` there could create a new client instead.
 ///
 /// The supplied bytes and references are consumed. A caller retaining the
 /// original reply must pass a cloned `Part` and cloned references. Accepting
@@ -499,46 +597,15 @@ pub(crate) fn unpickle_reply(
     py: Python<'_>,
     message: Part,
     refs: impl IntoIterator<Item = MeshRef>,
-    instance: &Instance<PythonActor>,
+    caller: &CallerContext,
 ) -> PyResult<Py<PyAny>> {
     let mesh_references = refs.into_iter().map(Some).collect();
-    PicklingState::from_parts(message, VecDeque::new(), mesh_references)
-        .unpickle_with_receiver(py, instance)
+    let mut state = PicklingState::from_parts(message, VecDeque::new(), mesh_references);
+    // REPLY-1: the reply unpickles in the calling actor's context.
+    caller.decode(py, |py| state.unpickle(py))
 }
 
 impl PicklingState {
-    /// Decode an endpoint reply for the actor that made the call.
-    ///
-    /// The shared `unpickle_reply()` helper builds this state from the reply's
-    /// serialized payload and mesh references, then calls this method under the
-    /// GIL. `instance` is the calling actor, captured when it sent the request;
-    /// that actor is now receiving the reply.
-    ///
-    /// A reply may contain a `Port`. Rebuilding it must use the calling actor's
-    /// instance, because later sends through that Port come from this actor.
-    /// Decoding can run on a Tokio worker rather than the actor's Python thread,
-    /// and looking up `context()` there could create a new client instead. The
-    /// guard makes the calling actor's instance available to Port
-    /// reconstruction during decoding, then restores the previous receiver,
-    /// including on error.
-    /// Other unpickle hooks that call `context()` do not inherit the caller's
-    /// Monarch context on this path (T292966706).
-    ///
-    /// This consumes the stored payload and references and returns the decoded
-    /// Python object or a decoding error. The state remains consumed if decoding
-    /// fails; it cannot be retried. The collector interprets the object as a
-    /// return value or a remote exception according to the reply's message kind.
-    /// Callers hold the GIL throughout decoding; the guard is removed before
-    /// this method returns and never remains installed across an `await`.
-    pub(crate) fn unpickle_with_receiver(
-        &mut self,
-        py: Python<'_>,
-        instance: &Instance<PythonActor>,
-    ) -> PyResult<Py<PyAny>> {
-        let _guard = ReceiverInstanceGuard::enter(instance);
-        self.unpickle(py)
-    }
-
     /// Fill the reserved mesh slots from their pending creations, producing a
     /// PicklingState whose out-of-band `refs` table is fully populated.
     ///
@@ -929,7 +996,6 @@ pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(pop_tensor_engine_reference, module)?)?;
     module.add_function(wrap_pyfunction!(pop_mesh_reference, module)?)?;
-    module.add_function(wrap_pyfunction!(_current_receiver_instance, module)?)?;
     module.add_function(wrap_pyfunction!(reserve_mesh_reference, module)?)?;
     module.add_function(wrap_pyfunction!(_get_pending_reserve_count, module)?)?;
     module.add_function(wrap_pyfunction!(_reset_pending_reserve_count, module)?)?;
@@ -1059,72 +1125,86 @@ mod tests {
         }
     }
 
-    /// The receiver guard's three contracts: a lookup clones rather than
-    /// consumes, a nested guard overrides and then restores, and a guard
-    /// dropped by an unwinding error restores too.
+    /// REPLY-2: `CallerContext::decode` installs its context for one scope and
+    /// then restores exactly what was there before: on return, on error and on
+    /// unwind, under nesting, and when the variable was unset or set.
     // `#[tokio::test]` because `Proc::direct` needs a runtime. The body has no
-    // await, so it stays on one thread and the thread-local is observed there.
+    // await, so every scope opens and closes on one thread.
     #[tokio::test]
-    async fn receiver_instance_guard_clones_nests_and_restores() {
+    async fn caller_context_decode_installs_nests_and_restores() {
         use std::panic::AssertUnwindSafe;
 
         use hyperactor::Proc;
         use hyperactor::channel::ChannelTransport;
+        use pyo3::exceptions::PyValueError;
 
-        fn instance(name: &str) -> Instance<PythonActor> {
-            Proc::direct(ChannelTransport::Unix.any(), format!("{name}_proc"))
-                .unwrap()
-                .actor_instance::<PythonActor>(name)
-                .unwrap()
-                .instance
-        }
+        pyo3::Python::initialize();
+        let instance = Proc::direct(ChannelTransport::Unix.any(), "caller_proc".to_string())
+            .unwrap()
+            .actor_instance::<PythonActor>("caller")
+            .unwrap()
+            .instance;
+        monarch_with_gil_blocking(GilSite::Test, |py| -> PyResult<()> {
+            // A real `Context`, and stand-ins that are any Python object.
+            let outer = CallerContext::for_instance(py, instance)?;
+            let inner = CallerContext(py.eval(c"object()", None, None)?.unbind());
+            let previous = py.eval(c"object()", None, None)?;
+            let var = context_var(py);
+            let current = || var.call_method1("get", (py.None(),));
+            // `get()` cannot tell unset from `None`; membership can.
+            let is_set = || -> PyResult<bool> {
+                py.import("contextvars")?
+                    .call_method0("copy_context")?
+                    .contains(&var)
+            };
+            assert!(!is_set()?, "the variable starts unset");
 
-        let outer = instance("outer");
-        let inner = instance("inner");
-        let outer_id = outer.self_addr().clone();
-        let inner_id = inner.self_addr().clone();
+            outer.decode(py, |py| {
+                // Repeated lookups inside the scope agree.
+                for _ in 0..3 {
+                    assert!(current()?.is(outer.0.bind(py)), "the context is installed");
+                }
 
-        assert!(current_receiver_instance_raw().is_none(), "clean to start");
-
-        {
-            let _g = ReceiverInstanceGuard::enter(&outer);
-
-            // Non-consuming: a payload with several Ports looks up repeatedly.
-            for _ in 0..3 {
-                let got = current_receiver_instance_raw().expect("receiver installed");
-                assert_eq!(got.self_addr(), &outer_id);
-            }
-
-            {
-                let _nested = ReceiverInstanceGuard::enter(&inner);
-                assert_eq!(
-                    current_receiver_instance_raw().unwrap().self_addr(),
-                    &inner_id,
+                inner.decode(py, |py| {
+                    assert!(current()?.is(inner.0.bind(py)));
+                    Ok(())
+                })?;
+                assert!(
+                    current()?.is(outer.0.bind(py)),
+                    "a nested scope must restore its parent",
                 );
-            }
-            assert_eq!(
-                current_receiver_instance_raw().unwrap().self_addr(),
-                &outer_id,
-                "nested guard must restore its parent",
+
+                let failed = inner.decode(py, |_| -> PyResult<()> {
+                    Err(PyValueError::new_err("decode failed"))
+                });
+                assert!(failed.is_err());
+                assert!(
+                    current()?.is(outer.0.bind(py)),
+                    "a scope that returns an error must restore its parent",
+                );
+
+                let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    inner.decode(py, |_| -> PyResult<()> { panic!("decode blew up") })
+                }));
+                assert!(unwound.is_err());
+                assert!(
+                    current()?.is(outer.0.bind(py)),
+                    "a scope left by an unwind must restore its parent",
+                );
+                Ok(())
+            })?;
+            assert!(
+                !is_set()?,
+                "the outermost scope must restore the unset variable",
             );
 
-            // Drop on unwind restores the parent, not `None`.
-            let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let _failing = ReceiverInstanceGuard::enter(&inner);
-                panic!("decode blew up");
-            }));
-            assert!(unwound.is_err());
-            assert_eq!(
-                current_receiver_instance_raw().unwrap().self_addr(),
-                &outer_id,
-                "a guard dropped while unwinding must restore",
-            );
-        }
-
-        assert!(
-            current_receiver_instance_raw().is_none(),
-            "outermost guard must clear the receiver",
-        );
+            let token = var.call_method1("set", (&previous,))?;
+            outer.decode(py, |_| Ok(()))?;
+            assert!(current()?.is(&previous), "a set value must be restored");
+            var.call_method1("reset", (token,))?;
+            Ok(())
+        })
+        .expect("the scopes should run under the GIL");
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use hyperactor_mesh::ValueMesh;
@@ -20,6 +21,7 @@ use pyo3::types::PyList;
 use serde_multipart::Part;
 
 use crate::buffers::FrozenBuffer;
+use crate::pickle::CallerContext;
 use crate::pickle::unpickle;
 use crate::shape::PyShape;
 
@@ -29,7 +31,13 @@ use crate::shape::PyShape;
 /// deserialization.
 #[derive(Clone)]
 enum LazyPyObject {
-    Pickled(Part),
+    /// A reply still pickled, and the calling actor's context to unpickle it
+    /// in. A pickled cell cannot exist without its caller (REPLY-1, see
+    /// `pickle.rs`).
+    Pickled {
+        part: Part,
+        caller: Arc<CallerContext>,
+    },
     Unpickled(Py<PyAny>),
 }
 
@@ -43,14 +51,18 @@ impl LazyPyObject {
 
         match &*guard {
             LazyPyObject::Unpickled(obj) => Ok(obj.clone_ref(py)),
-            LazyPyObject::Pickled(part) => {
-                let py_obj = unpickle(
-                    py,
-                    FrozenBuffer {
-                        inner: part.clone().into_bytes(),
-                    },
-                )?
-                .unbind();
+            LazyPyObject::Pickled { part, caller } => {
+                // REPLY-1: the cell unpickles in the calling actor's context,
+                // whoever reads it.
+                let py_obj = caller.decode(py, |py| {
+                    unpickle(
+                        py,
+                        FrozenBuffer {
+                            inner: part.clone().into_bytes(),
+                        },
+                    )
+                    .map(Bound::unbind)
+                })?;
 
                 *guard = LazyPyObject::Unpickled(py_obj.clone_ref(py));
 
@@ -63,7 +75,8 @@ impl LazyPyObject {
 fn compress(inner: &mut ValueMesh<LazyCell>) {
     inner.compress_adjacent_in_place_by(|a, b| match (&*a.lock().unwrap(), &*b.lock().unwrap()) {
         (LazyPyObject::Unpickled(a), LazyPyObject::Unpickled(b)) => a.as_ptr() == b.as_ptr(),
-        (LazyPyObject::Pickled(a), LazyPyObject::Pickled(b)) => a == b,
+        // A mesh's pickled cells all share one caller, so compare the bytes.
+        (LazyPyObject::Pickled { part: a, .. }, LazyPyObject::Pickled { part: b, .. }) => a == b,
         _ => false,
     });
 }
@@ -171,14 +184,25 @@ impl PyValueMesh {
 
 impl PyValueMesh {
     /// Create a lazy `ValueMesh` from raw pickled parts, unpickled on demand at
-    /// `get()`/`values()`: the no-refs path for `.call()` `ValueMesh`
-    /// construction.
+    /// `get()`/`values()` in the calling actor's context (REPLY-1): the no-refs
+    /// path for `.call()` `ValueMesh` construction.
     /// See the out-of-band mesh-reference invariants in [`crate::pickle`] for
     /// why construction gates on refs and why this lazy decode is sound.
-    pub fn build_from_parts(extent: &Extent, parts: Vec<Part>) -> PyResult<Self> {
+    pub(crate) fn build_from_parts(
+        extent: &Extent,
+        parts: Vec<Part>,
+        caller: CallerContext,
+    ) -> PyResult<Self> {
+        // One shared caller for every pickled cell in the batch.
+        let caller = Arc::new(caller);
         let lazy_values: Vec<LazyCell> = parts
             .into_iter()
-            .map(|p| Mutex::new(LazyPyObject::Pickled(p)))
+            .map(|part| {
+                Mutex::new(LazyPyObject::Pickled {
+                    part,
+                    caller: Arc::clone(&caller),
+                })
+            })
             .collect();
         let mut inner = <ValueMesh<LazyCell> as BuildFromRegion<LazyCell>>::build_dense(
             ndslice::View::region(extent),

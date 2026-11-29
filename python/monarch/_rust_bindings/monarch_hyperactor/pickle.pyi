@@ -11,7 +11,6 @@ from monarch._rust_bindings.monarch_hyperactor.actor import (
     PythonMessageKind,
 )
 from monarch._rust_bindings.monarch_hyperactor.buffers import FrozenBuffer
-from monarch._rust_bindings.monarch_hyperactor.context import Instance
 from monarch._rust_bindings.monarch_hyperactor.handle import Handle
 
 class PicklingState:
@@ -186,19 +185,4 @@ def _get_mesh_pop_count() -> int:
 
 def _reset_mesh_pop_count() -> None:
     """Test helper: reset the mesh-pop counter to zero."""
-    ...
-
-def _current_receiver_instance() -> Instance | None:
-    """
-    The actor receiving the payload currently being decoded, or ``None``
-    outside payload decoding.
-
-    Set while rebuilding an endpoint reply, on its observer or collector, so a
-    ``Port`` in a reply reconstructs against the caller actor rather than
-    falling back to ``context()`` on a Tokio worker, which would bootstrap a
-    client inside a worker process.
-
-    Non-consuming: repeated calls within one decode all return the same
-    receiver, so a payload carrying several ``Port`` values works.
-    """
     ...

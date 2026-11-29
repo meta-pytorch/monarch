@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import gc
 import importlib
 import re
@@ -23,10 +24,9 @@ import psutil
 import pytest
 from monarch._rust_bindings.monarch_hyperactor.endpoint import Remote
 from monarch._rust_bindings.monarch_hyperactor.handle import _after, WouldBlockRuntime
-from monarch._rust_bindings.monarch_hyperactor.pickle import _current_receiver_instance
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
 from monarch._rust_bindings.monarch_hyperactor.testing import _call_in_tokio_context
-from monarch._src.actor.actor_mesh import ActorError, Channel, context, Instance, Port
+from monarch._src.actor.actor_mesh import _context, ActorError, Channel, context, Port
 from monarch._src.actor.future import Future
 from monarch._src.actor.host_mesh import this_host
 from monarch.actor import Actor, endpoint
@@ -51,6 +51,20 @@ def _probe_state() -> _ProbeState:
     return _ProbeState()
 
 
+_UNSET = object()
+
+
+def _observer_context() -> object:
+    """This thread's `actor_mesh._context`, or `_UNSET` when it is unset.
+
+    The variable defaults to `None`, so `get()` cannot tell unset from `None`.
+    Read it after sending, because `context()` sets it on the client's thread,
+    and compare right after the decode, on the decoding thread, before anything
+    else can call `context()` and reinstall it.
+    """
+    return contextvars.copy_context().get(_context, _UNSET)
+
+
 def _rebuild_probe(module: str, behavior: str) -> list[int]:
     # Resolve the caller's module explicitly: cloudpickle must not copy the
     # counter/events into an independent function-global dictionary.
@@ -58,12 +72,7 @@ def _rebuild_probe(module: str, behavior: str) -> list[int]:
     with state.lock:
         state.calls += 1
         attempt = state.calls
-        receiver = _current_receiver_instance()
-        state.receivers.append(
-            str(Instance._as_py(receiver).actor_id)
-            if receiver is not None
-            else "no receiver"
-        )
+        state.receivers.append(str(context().actor_instance.actor_id))
         state.threads.append(threading.get_ident())
     state.entered.set()
     if behavior == "gate":
@@ -242,14 +251,18 @@ def test_first_observation_reconstructs_one_shared_object(
     reply_actor: Any, adverb: Literal["call", "call_one", "choose"], remote: bool
 ) -> None:
     result = _reply(reply_actor, adverb, "success", remote)
+    before = _observer_context()
     first = result.get(timeout=10)
+    # REPLY-2 (see `pickle.rs`).
+    assert _observer_context() is before, (
+        "the decode must restore the observer's context"
+    )
     second = result.get(timeout=10)
     assert _probe_value(first, adverb) == [1, 2, 3]
     assert first is second
     assert result._as_handle().poll() is first
     assert _probe_state().calls == 1
     assert _probe_state().receivers == [str(context().actor_instance.actor_id)]
-    assert _current_receiver_instance() is None, "receiver context must be restored"
 
 
 @pytest.mark.timeout(60)
@@ -350,8 +363,13 @@ def test_unpickle_error_is_shared_between_get_and_await(
     reply_actor: Any, adverb: Literal["call", "call_one", "choose"]
 ) -> None:
     result = _reply(reply_actor, adverb, "error")
+    before = _observer_context()
     with pytest.raises(ValueError, match="^reply unpickle failed$") as first:
         result.get(timeout=10)
+    # REPLY-2 (see `pickle.rs`).
+    assert _observer_context() is before, (
+        "failed unpickling must restore the observer's context"
+    )
 
     async def again() -> None:
         with pytest.raises(ValueError, match="^reply unpickle failed$") as second:
@@ -364,9 +382,6 @@ def test_unpickle_error_is_shared_between_get_and_await(
         _after([handle], handle).get(timeout=10)
     assert first.value is readiness.value
     assert _probe_state().calls == 1
-    assert _current_receiver_instance() is None, (
-        "failed unpickling must restore the receiver"
-    )
 
 
 @pytest.mark.timeout(60)
@@ -375,13 +390,17 @@ def test_main_thread_interrupt_preserves_reply_for_a_later_get(
     reply_actor: Any, adverb: Literal["call", "call_one", "choose"]
 ) -> None:
     result = _reply(reply_actor, adverb, "interrupt_once")
+    before = _observer_context()
     with pytest.raises(KeyboardInterrupt, match="^reply unpickle interrupted$"):
         result.get(timeout=10)
-    assert _probe_value(result.get(timeout=10), adverb) == [1, 2, 3]
-    assert _probe_state().calls == 2
-    assert _current_receiver_instance() is None, (
-        "interrupted unpickling must restore the receiver"
+    # REPLY-2 (see `pickle.rs`).
+    assert _observer_context() is before, (
+        "interrupted unpickling must restore the observer's context"
     )
+    value = result.get(timeout=10)
+    assert _observer_context() is before  # REPLY-2 (see `pickle.rs`).
+    assert _probe_value(value, adverb) == [1, 2, 3]
+    assert _probe_state().calls == 2
 
 
 @pytest.mark.timeout(60)
@@ -448,7 +467,10 @@ def test_call_reconstructs_port_and_mesh_on_the_observing_thread(
 
     def observe() -> None:
         try:
+            # Check the thread that decodes.
+            before = _observer_context()
             value = result.get(timeout=10)
+            assert _observer_context() is before  # REPLY-2 (see `pickle.rs`).
             probe, sender, mesh = value.get(0)
             assert probe == [1, 2, 3]
             assert _probe_state().threads == [threading.get_ident()]
@@ -470,7 +492,6 @@ def test_call_reconstructs_port_and_mesh_on_the_observing_thread(
         observe()
     assert not errors
     assert reply_actor.received.call_one().get(timeout=10) == 73
-    assert _current_receiver_instance() is None
 
 
 @pytest.fixture
@@ -532,19 +553,20 @@ def test_call_interrupted_partial_build_retries_retained_batch(
     ranked_reply_actor: Any,
 ) -> None:
     result = ranked_reply_actor.ranked_reply.call("interrupt")
+    before = _observer_context()
     with pytest.raises(KeyboardInterrupt, match="partial ValueMesh interrupted"):
         result.get(timeout=20)
+    assert _observer_context() is before  # REPLY-2 (see `pickle.rs`).
     gc.collect()
     assert _probe_state().runs == [0, 1]
     assert _probe_state().live_partial == 0, (
         "discard objects from the incomplete attempt"
     )
-    assert _current_receiver_instance() is None
     value = result.get(timeout=20)
+    assert _observer_context() is before  # REPLY-2 (see `pickle.rs`).
     assert len(value) == 3
     assert _probe_state().runs == [0, 1, 0, 1, 2]
     assert _probe_state().live_partial == 3
-    assert _current_receiver_instance() is None
     del value, result
     gc.collect()
     assert _probe_state().live_partial == 0, "the completed mesh releases its values"
@@ -561,7 +583,6 @@ def test_call_ref_free_error_batch_does_not_unpickle_earlier_result(
     assert isinstance(error.value.exception, _MeshArgumentError)
     assert error.value.exception.args[0] == "remote rank 1"
     assert _probe_state().runs == [], "the ref-free Result must not be unpickled"
-    assert _current_receiver_instance() is None
 
 
 @pytest.mark.timeout(90)
@@ -734,3 +755,256 @@ def test_call_available_raw_batch_reconstructs_on_the_asyncio_loop(
 
     asyncio.run(observe())
     assert _probe_state().calls == 2
+
+
+def _rebuild_seen_actor() -> str:
+    # An unpickle hook that asks for the Monarch context, as user code may.
+    return str(context().actor_instance.actor_id)
+
+
+class _SeenActorProbe:
+    """Rebuild as the actor id the decoder's `context()` reports."""
+
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return _rebuild_seen_actor, ()
+
+
+class _SeenActorError(Exception):
+    """A remote exception whose reconstruction records the decoder's actor."""
+
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return _rebuild_seen_actor_error, ()
+
+
+def _rebuild_seen_actor_error() -> _SeenActorError:
+    return _SeenActorError(_rebuild_seen_actor())
+
+
+def _start_probe_call(target: Any, route: str) -> Future[Any]:
+    """Call the target so that its reply rebuilds through `_SeenActorProbe`.
+
+    `call` and `call_lazy` both use `call()`: a mesh reference in the reply
+    makes `call` rebuild the batch when it is observed, and `call_lazy` leaves
+    the probe in a lazy cell until the cell is read.
+    """
+    if route == "call":
+        return target.seen_actor_mesh_reply.call()
+    if route == "call_lazy":
+        return target.seen_actor_reply.call()
+    return getattr(target.seen_actor_reply, route)()
+
+
+def _seen_value(value: Any, route: str) -> Any:
+    """The probe's rebuilt value, from what `route`'s Future returned."""
+    if route == "call":
+        return value.get(0)[0]
+    if route == "call_lazy":
+        # Reading the cell is what unpickles it.
+        return value.get(0)
+    return value
+
+
+def _observe_on_plain_thread(result: Future[Any], route: str) -> Any:
+    """Observe `result` on a new thread with no Monarch context of its own.
+
+    `asyncio.to_thread` would copy the calling task's context into its worker.
+    The thread is a daemon and the join is timed, so a decode that hangs fails
+    this call instead of blocking teardown.
+    """
+    outcome: list[Any] = []
+
+    def observe() -> None:
+        try:
+            outcome.append(_seen_value(result.get(timeout=30), route))
+        except Exception as error:
+            outcome.append(error)
+
+    observer = threading.Thread(target=observe, daemon=True)
+    observer.start()
+    observer.join(timeout=40)
+    assert not observer.is_alive(), "the observing thread must finish"
+    (value,) = outcome
+    if isinstance(value, Exception):
+        raise value
+    return value
+
+
+@lru_cache(maxsize=1)
+def _handed_over() -> list[Any]:
+    """Futures the caller leaves for another actor in its process."""
+    return []
+
+
+class _ContextTarget(Actor):
+    @endpoint
+    def seen_actor_reply(self) -> Any:
+        return _SeenActorProbe()
+
+    @endpoint
+    def seen_actor_error(self) -> Any:
+        raise _SeenActorError()
+
+    @endpoint
+    def seen_actor_mesh_reply(self) -> Any:
+        # The mesh reference makes `call()` rebuild the batch when it is
+        # observed, rather than leave the probe in a lazy cell.
+        return _SeenActorProbe(), context().actor_instance.proc_mesh
+
+
+class _ContextCaller(Actor):
+    """Call the target from a worker process, which has no root client."""
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+
+    @endpoint
+    async def remote_error_seen_by(self, adverb: str) -> tuple[str, str]:
+        caller = str(context().actor_instance.actor_id)
+        try:
+            await getattr(self.target.seen_actor_error, adverb)()
+        except ActorError as error:
+            assert isinstance(error.exception, _SeenActorError), repr(error.exception)
+            return caller, error.exception.args[0]
+        raise AssertionError("the target endpoint must raise")
+
+    @endpoint
+    async def stream_item_seen_by(self) -> tuple[str, list[str]]:
+        caller = str(context().actor_instance.actor_id)
+        return caller, [await item for item in self.target.seen_actor_reply.stream()]
+
+    @endpoint
+    async def reply_on_another_thread_seen_by(self, route: str) -> tuple[str, str]:
+        caller = str(context().actor_instance.actor_id)
+        result = _start_probe_call(self.target, route)
+        return caller, _observe_on_plain_thread(result, route)
+
+    @endpoint
+    async def hand_over(self, route: str) -> str:
+        _handed_over().append(_start_probe_call(self.target, route))
+        return str(context().actor_instance.actor_id)
+
+
+class _OtherActor(Actor):
+    """An unrelated actor in the caller's process."""
+
+    @endpoint
+    def read_handed_over(self, route: str) -> tuple[str, str]:
+        (result,) = _handed_over()
+        reader = str(context().actor_instance.actor_id)
+        return reader, _seen_value(result.get(timeout=30), route)
+
+
+class _LaterObserver(Actor):
+    """Send a call in one message and observe its reply in a later one."""
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+
+    @endpoint
+    def send(self, route: str) -> None:
+        self.pending = _start_probe_call(self.target, route)
+
+    @endpoint
+    def observe(self, route: str) -> tuple[str, str, bool]:
+        observing_context = context()
+        seen = _seen_value(self.pending.get(timeout=30), route)
+        actor = str(observing_context.actor_instance.actor_id)
+        return actor, seen, context() is observing_context
+
+
+@pytest.fixture
+def later_observer() -> Iterator[Any]:
+    mesh = this_host().spawn_procs(per_host={"rank": 2})
+    try:
+        target = mesh.slice(rank=0).spawn("context_target", _ContextTarget)
+        yield mesh.slice(rank=1).spawn("later_observer", _LaterObserver, target)
+    finally:
+        mesh.stop().get(timeout=30)
+
+
+@pytest.fixture
+def context_caller() -> Iterator[Any]:
+    # Slice before spawning so the target and the caller are on different procs.
+    mesh = this_host().spawn_procs(per_host={"rank": 2})
+    try:
+        target = mesh.slice(rank=0).spawn("context_target", _ContextTarget)
+        yield mesh.slice(rank=1).spawn("context_caller", _ContextCaller, target)
+    finally:
+        mesh.stop().get(timeout=30)
+
+
+@pytest.fixture
+def caller_and_other() -> Iterator[tuple[Any, Any]]:
+    # The caller and the other actor share a proc, and so a Python process.
+    mesh = this_host().spawn_procs(per_host={"rank": 2})
+    try:
+        target = mesh.slice(rank=0).spawn("context_target", _ContextTarget)
+        caller_procs = mesh.slice(rank=1)
+        caller = caller_procs.spawn("context_caller", _ContextCaller, target)
+        yield caller, caller_procs.spawn("other_actor", _OtherActor)
+    finally:
+        mesh.stop().get(timeout=30)
+
+
+# The collector decodes a remote exception on a Tokio worker, where the worker
+# process has no Monarch context. An unpickle hook calling `context()` must see
+# the calling actor, not fail trying to bootstrap a client.
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("adverb", ["call", "call_one", "choose"])
+def test_remote_exception_unpickle_sees_the_calling_actor(
+    context_caller: Any, adverb: Literal["call", "call_one", "choose"]
+) -> None:
+    caller, seen = context_caller.remote_error_seen_by.call_one(adverb).get(timeout=60)
+    assert seen == caller  # REPLY-1 (see `pickle.rs`).
+
+
+# An awaited stream item is received and decoded on a Tokio worker.
+@pytest.mark.timeout(90)
+def test_awaited_stream_item_unpickle_sees_the_calling_actor(
+    context_caller: Any,
+) -> None:
+    caller, seen = context_caller.stream_item_seen_by.call_one().get(timeout=60)
+    assert seen == [caller]  # REPLY-1 (see `pickle.rs`).
+
+
+# A raw reply is rebuilt, and a lazy cell unpickled, on whichever thread
+# observes it. A plain thread in the caller's process has no Monarch context of
+# its own.
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("route", ["call", "call_lazy", "call_one", "choose"])
+def test_reply_observed_on_another_thread_unpickles_as_the_calling_actor(
+    context_caller: Any, route: Literal["call", "call_lazy", "call_one", "choose"]
+) -> None:
+    caller, seen = context_caller.reply_on_another_thread_seen_by.call_one(route).get(
+        timeout=60
+    )
+    assert seen == caller  # REPLY-1 (see `pickle.rs`).
+
+
+# Another actor in the caller's process reads the caller's reply. The reply
+# belongs to the caller, so it must not unpickle as the reader.
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("route", ["call", "call_lazy", "call_one", "choose"])
+def test_reply_read_by_another_actor_unpickles_as_the_calling_actor(
+    caller_and_other: tuple[Any, Any],
+    route: Literal["call", "call_lazy", "call_one", "choose"],
+) -> None:
+    caller, other = caller_and_other
+    calling_actor = caller.hand_over.call_one(route).get(timeout=60)
+    reader, seen = other.read_handed_over.call_one(route).get(timeout=60)
+    assert reader != calling_actor
+    assert seen == calling_actor  # REPLY-1 (see `pickle.rs`).
+
+
+# The observer's own thread runs a later message with its own context. The
+# reply must decode as the calling actor, and the observer's context must be
+# back afterwards.
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("route", ["call_lazy", "call_one"])
+def test_reply_decoded_in_a_later_message_sees_the_calling_actor(
+    later_observer: Any, route: Literal["call_lazy", "call_one"]
+) -> None:
+    later_observer.send.call_one(route).get(timeout=60)
+    actor, seen, restored = later_observer.observe.call_one(route).get(timeout=60)
+    assert seen == actor  # REPLY-1 (see `pickle.rs`).
+    assert restored  # REPLY-2 (see `pickle.rs`).

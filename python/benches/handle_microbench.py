@@ -356,6 +356,19 @@ def call_get(actor: ValueActor, count: int) -> Latencies:
     return time_operations(operation, count)
 
 
+def call_values(actor: ValueActor, count: int) -> Latencies:
+    def operation() -> int | None:
+        # A fresh one-cell mesh, so the timer covers only its first cell read,
+        # which unpickles that lazy cell.
+        values = actor.value.call().get()
+        start = time.perf_counter_ns()
+        cells = values.values()
+        elapsed = time.perf_counter_ns() - start
+        return elapsed if list(cells) == [VALUE] else None
+
+    return time_operations(operation, count)
+
+
 def stream_item_get(actor: ValueActor, count: int) -> Latencies:
     def operation() -> int | None:
         start = time.perf_counter_ns()
@@ -389,6 +402,7 @@ def paths(
         ),
         "call_one get": lambda: call_one_get(actor, operations),
         "call get": lambda: call_get(actor, operations),
+        "call values": lambda: call_values(actor, operations),
         "stream item get": lambda: stream_item_get(actor, operations),
     }
 

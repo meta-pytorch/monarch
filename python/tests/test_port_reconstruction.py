@@ -5,7 +5,8 @@
 # LICENSE file in the root directory of this source tree.
 
 import time
-from typing import List, Tuple, TypeVar
+from functools import lru_cache
+from typing import Any, List, Tuple, TypeVar
 
 import pytest
 from monarch._rust_bindings.monarch_hyperactor.mailbox import (
@@ -202,10 +203,10 @@ def test_port_returned_to_async_actor_does_not_bootstrap_client() -> None:
     """A Port returned by one remote actor to another must be reconstructed
     with the *caller actor's* instance, not by bootstrapping a client.
 
-    The reply is decoded by a Handle's reply collector on a Tokio worker
-    with no Monarch context, so the collector installs the caller instance as
-    the decode receiver and ``_reconstruct_port`` never reaches the
-    client-bootstrap branch of ``context()``.
+    ``await`` rebuilds the successful reply on the caller's asyncio loop. The
+    decoder installs the calling actor's context (REPLY-1, see ``pickle.rs``),
+    so ``_reconstruct_port`` never reaches the client-bootstrap branch of
+    ``context()``.
     """
     pm, owner, caller = _spawn_owner_and_caller(AsyncCaller)
     try:
@@ -223,7 +224,8 @@ def test_port_returned_to_sync_actor_does_not_bootstrap_client() -> None:
     """Reply reconstruction must retain the sync caller's instance.
 
     ``Future.get()`` rebuilds the reply on the actor's driver thread. The
-    decoder installs that caller instance while rebuilding a Port.
+    decoder installs the calling actor's context while rebuilding a Port
+    (REPLY-1, see ``pickle.rs``).
     """
     pm, owner, caller = _spawn_owner_and_caller(SyncCaller)
     try:
@@ -333,7 +335,7 @@ class RefBearingCaller(_CallerMixin, Actor):
 
 @pytest.mark.timeout(120)
 def test_port_reconstruction_through_stream_binds_caller_instance() -> None:
-    """``.stream()`` has its own collector, which must install the receiver too."""
+    """``.stream()`` has its own collector, which must install the caller's context too."""
     pm = this_host().spawn_procs(per_host={"gpus": 2})
     try:
         owner = pm.slice(gpus=0).spawn("owner", PortOwner)
@@ -369,5 +371,54 @@ def test_ref_bearing_call_decodes_port_and_mesh_on_observation() -> None:
             "a client context was bootstrapped inside the caller actor process"
         )
         assert mesh_pops > 0, "ValueMesh construction did not reunite mesh references"
+    finally:
+        pm.stop().get()
+
+
+@lru_cache(maxsize=1)
+def _handed_over() -> List[Any]:
+    """Futures one actor leaves for another actor on the same proc."""
+    return []
+
+
+class LazyPortActor(AsyncCaller):
+    """Gets a ``Port`` through ``call()``; with no mesh reference, it stays lazy."""
+
+    @endpoint
+    async def hand_over_doomed_port(self) -> None:
+        _handed_over().append(self._owner.make_doomed_port.call())
+
+    @endpoint
+    async def send_through_handed_over_port(self) -> None:
+        (result,) = _handed_over()
+        # Reading the cell is what rebuilds the Port.
+        port = (await result).get(0)
+        port.send(1)
+
+
+@pytest.mark.timeout(120)
+def test_port_in_lazy_cell_read_by_another_actor_sends_as_the_caller() -> None:
+    """A Port from a lazy cell sends as the calling actor, whoever reads it.
+
+    The caller and the reader share a proc, and so a Python process. The reader
+    reads the caller's lazy cell and sends through the Port. Where the send
+    bounces names the actor the Port was bound to.
+    """
+    pm = this_host().spawn_procs(per_host={"gpus": 2})
+    try:
+        owner = pm.slice(gpus=0).spawn("owner", PortOwner)
+        caller_procs = pm.slice(gpus=1)
+        caller = caller_procs.spawn("caller", LazyPortActor, owner)
+        reader = caller_procs.spawn("reader", LazyPortActor, owner)
+        caller.hand_over_doomed_port.call_one().get()
+        reader.send_through_handed_over_port.call_one().get()
+        observed, _ = _await_observed_sender(caller)
+        _, caller_actor_id = caller.collect_identity.call_one().get()
+        stray, reader_actor_id = reader.collect_identity.call_one().get()
+        # REPLY-1 (see `pickle.rs`): the Port is bound to the calling actor.
+        assert observed == caller_actor_id, (
+            f"the Port sent as {stray or 'nobody'}, expected the caller {caller_actor_id}"
+        )
+        assert not stray, f"the bounce reached the reader {reader_actor_id}"
     finally:
         pm.stop().get()
