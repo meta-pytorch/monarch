@@ -31,8 +31,9 @@
 //!
 //! ## Checked region construction (NDR-*)
 //!
-//! These guarantees apply to [`Region::try_from_parts`]. Existing constructors
-//! and derived deserialization do not enforce this full contract.
+//! These guarantees apply to [`Region::try_from_parts`] and to parsing a
+//! region's text form, which constructs through it. Other existing
+//! constructors and derived deserialization do not enforce this full contract.
 //!
 //! - **NDR-1 (reject invalid parts).** Checked construction rejects inconsistent
 //!   dimension counts, layouts rejected by [`Slice::new`], and arithmetic that
@@ -390,6 +391,18 @@ mod labels {
             s.to_string()
         } else {
             format!("{:?}", s)
+        }
+    }
+
+    /// Render a label in a region's text form so that it parses back
+    /// unchanged. An empty label, or one made only of digits, is quoted
+    /// as well: bare, the parser would find no label, or read the digits
+    /// as the region's offset.
+    pub(super) fn fmt_region_label(s: &str) -> String {
+        if s.is_empty() || s.chars().all(|c| c.is_ascii_digit()) {
+            format!("{:?}", s)
+        } else {
+            fmt_label(s)
         }
     }
 }
@@ -1384,7 +1397,7 @@ impl std::fmt::Display for Region {
             write!(
                 f,
                 "{}={}/{}",
-                labels::fmt_label(&self.labels[i]),
+                labels::fmt_region_label(&self.labels[i]),
                 self.slice.sizes()[i],
                 self.slice.strides()[i]
             )?;
@@ -1403,6 +1416,9 @@ pub enum RegionParseError {
 
     #[error(transparent)]
     SliceError(#[from] SliceError),
+
+    #[error(transparent)]
+    RegionError(#[from] RegionError),
 }
 
 /// Parses a `Region` from the textual form emitted by
@@ -1461,10 +1477,9 @@ impl std::str::FromStr for Region {
             strides.push(parser.try_parse()?);
         }
 
-        Ok(Region {
-            labels,
-            slice: Slice::new(offset, sizes, strides)?,
-        })
+        // NDR-1: the text comes from outside the program, so build the
+        // region through the checked constructor.
+        Ok(Region::try_from_parts(labels, offset, sizes, strides)?)
     }
 }
 
@@ -2042,6 +2057,67 @@ mod test {
                 Err(RegionError::SliceError(SliceError::ArithmeticOverflow))
             ));
         }
+    }
+
+    // NDR-1: parsing builds through the checked constructor, so overflowing
+    // text is an error, not a region with wrapped arithmetic.
+    #[test]
+    fn parsed_region_rejects_arithmetic_overflow() {
+        for text in [
+            format!("gpu=2/{}", usize::MAX),
+            format!("{}+gpu=2/1", usize::MAX),
+        ] {
+            assert!(
+                matches!(
+                    text.parse::<Region>(),
+                    Err(RegionParseError::RegionError(RegionError::SliceError(
+                        SliceError::ArithmeticOverflow
+                    )))
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    // NDR-2: parsing keeps the physical ranks of a non-contiguous region
+    // and the offset of a scalar one.
+    #[test]
+    fn parsed_region_round_trips_offset_and_strides() {
+        for region in [
+            Region::try_from_parts(vec!["gpu".into()], 1, vec![2], vec![2]).unwrap(),
+            Region::try_from_parts(vec![], 0, vec![], vec![]).unwrap(),
+            Region::try_from_parts(vec![], 3, vec![], vec![]).unwrap(),
+        ] {
+            let parsed: Region = region.to_string().parse().unwrap();
+            assert_eq!(parsed, region);
+        }
+    }
+
+    // NDR-2: every valid label survives the text form, including ones the
+    // parser could misread bare and ones that print with escapes.
+    #[test]
+    fn parsed_region_round_trips_any_label() {
+        for label in [
+            "1", "", "a b", "x\u{301}", "nul\0", "tab\t", "q\"", "b\\", "it's",
+        ] {
+            let region =
+                Region::try_from_parts(vec![label.to_string()], 2, vec![2], vec![3]).unwrap();
+            let text = region.to_string();
+            let parsed: Region = text.parse().unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(parsed, region, "{text}");
+        }
+    }
+
+    // A `\u{...}` escape names one Unicode scalar value with one to six hex
+    // digits, as Rust writes it. Anything else is an error, not a label.
+    #[test]
+    fn parsed_region_rejects_malformed_unicode_escapes() {
+        for escape in ["+41", "0000041", "", "zz", "110000"] {
+            let text = format!("\"\\u{{{escape}}}\"=2/1");
+            assert!(text.parse::<Region>().is_err(), "{text}");
+        }
+        let text = "\"\\u{41}\"=2/1";
+        assert_eq!(text.parse::<Region>().unwrap().labels(), &["A"]);
     }
 
     // NDR-2: preserve the physical ranks, not just the dimension sizes.
