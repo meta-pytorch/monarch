@@ -189,6 +189,22 @@ impl PyRegion {
         .into())
     }
 
+    /// The region in `Region`'s text form, `[offset+]label=size/stride,...`.
+    /// A scalar region at offset 0 prints as the empty string.
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+
+    /// Parse `Region`'s text form. Parsing builds the region through the
+    /// checked constructor, so malformed or overflowing text raises
+    /// `ValueError` instead of producing a region.
+    #[staticmethod]
+    fn from_str(text: &str) -> PyResult<Self> {
+        text.parse::<Region>()
+            .map(PyRegion::from)
+            .map_err(|e| PyValueError::new_err(format!("invalid region {text:?}: {e}")))
+    }
+
     fn point_of_base_rank(&self, rank: usize) -> PyResult<PyPoint> {
         self.inner
             .point_of_base_rank(rank)
