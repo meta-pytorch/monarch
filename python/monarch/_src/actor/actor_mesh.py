@@ -228,7 +228,14 @@ class Instance(abc.ABC):
     proc_mesh: "ProcMesh"
     _controller_controller: "_ControllerController"
     name: str  # the name this actor was given on spawn
-    class_name: str  # the fully qualified class name of the actor.
+    actor_class: "Optional[type[Actor]]"  # the actor's class, recorded at init.
+
+    @property
+    def class_name(self) -> Optional[str]:
+        """The fully qualified name of the actor's class, once it is recorded."""
+        cls = self.actor_class
+        return None if cls is None else f"{cls.__module__}.{cls.__qualname__}"
+
     creator: Optional[
         "CreatorInstance"
     ]  # information about the actor who spawned this actor
@@ -351,9 +358,15 @@ class CreatorInstance:
 
 
 def _qualified_name(ins: "CreatorInstance | Instance | None") -> str:
+    root_client = f"{RootClientActor.__module__}.{RootClientActor.__qualname__}"
     names = []
     while ins:
-        class_prefix = "" if ins.class_name is None else f"{ins.class_name} "
+        class_name = ins.class_name
+        # The root client's context never runs init, so it keeps the default
+        # name `root`, and is shown by that name alone, as `<root>`. The root
+        # client actor's own instance runs init as `client` and keeps its class.
+        root_context = ins.name == "root" and class_name == root_client
+        class_prefix = f"{class_name} " if class_name and not root_context else ""
         rank_postfix = str(ins.rank) if len(ins.rank) > 0 else ""
         names.append(f"<{class_prefix}{ins.name}{rank_postfix}>")
         ins = ins.creator
@@ -587,6 +600,7 @@ def _init_client_context(via: Optional[str] = None) -> Context:
         _reset_context(token)
 
     ctx.actor_instance.proc_mesh = py_proc_mesh
+    ctx.actor_instance.actor_class = RootClientActor
 
     # Register shutdown_context as an atexit handler. Python atexit handlers
     # run in LIFO order. shutdown_tokio_runtime was registered earlier (during
@@ -1913,7 +1927,7 @@ class _Actor:
                 ins.creator = init_args.creator
                 args = init_args.args
                 ins.rank = ctx.message_rank
-                ins.class_name = f"{Class.__module__}.{Class.__qualname__}"
+                ins.actor_class = Class
                 try:
                     self.instance = Class(*args, **kwargs)
                     # Check if there's a tensor engine mock registered for this actor class.

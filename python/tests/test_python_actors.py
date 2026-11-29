@@ -52,7 +52,14 @@ from monarch._rust_bindings.monarch_hyperactor.testing import (
     _post_delivery_failure,
 )
 from monarch._src.actor import actor_mesh
-from monarch._src.actor.actor_mesh import ActorError, ActorMesh, Channel, context, Port
+from monarch._src.actor.actor_mesh import (
+    ActorError,
+    ActorMesh,
+    Channel,
+    context,
+    Port,
+    RootClientActor,
+)
 from monarch._src.actor.host_mesh import _spawn_admin, HostMesh, this_host, this_proc
 from monarch._src.actor.logging import _pending_flush_tasks
 from monarch._src.actor.proc_mesh import get_or_spawn_controller
@@ -163,6 +170,36 @@ def test_mesh_region_and_actor_addrs() -> None:
             second.actor_addrs()
         second.initialized.get()
         assert second.actor_addrs() == [addrs[1]]
+    finally:
+        proc.stop().get()
+
+
+class ClassReporter(Actor):
+    @endpoint
+    def recorded_class(self) -> tuple[bool, str | None]:
+        instance = context().actor_instance
+        return instance.actor_class is type(self), instance.class_name
+
+
+@pytest.mark.timeout(60)
+def test_instances_record_their_actor_class() -> None:
+    """An actor's instance records its class at init, and the root client's
+    instance records `RootClientActor`. `class_name` is derived from it."""
+    root = context().actor_instance
+    assert root.actor_class is RootClientActor
+    # Only a class can be recorded.
+    with pytest.raises(TypeError):
+        root.actor_class = 1  # pyrefly: ignore [bad-assignment]
+    assert root.actor_class is RootClientActor
+    assert root.class_name == (
+        f"{RootClientActor.__module__}.{RootClientActor.__qualname__}"
+    )
+    proc = this_host().spawn_procs(per_host={"gpus": 1})
+    try:
+        reporter = proc.spawn("reporter", ClassReporter)
+        is_its_class, name = reporter.recorded_class.call_one().get()
+        assert is_its_class
+        assert name == f"{ClassReporter.__module__}.{ClassReporter.__qualname__}"
     finally:
         proc.stop().get()
 
@@ -2372,7 +2409,9 @@ def test_instance_name():
         .get()
     )
     assert "test_python_actors.Named the_name{'f': 0/2}>" in result
+    assert result.startswith("<root>.<")
     assert cr.name == "root"
+    assert str(cr) == "<root>"
     assert str(context().actor_instance) == "<root>"
 
     logs = CaptureLogs()
