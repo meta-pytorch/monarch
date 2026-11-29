@@ -56,6 +56,7 @@ from monarch._rust_bindings.monarch_hyperactor.actor import (
     QueuedUndeliverable,
     SyncCleanup,
 )
+from monarch._rust_bindings.monarch_hyperactor.actor_mesh import PythonActorMesh
 from monarch._rust_bindings.monarch_hyperactor.buffers import FrozenBuffer
 from monarch._rust_bindings.monarch_hyperactor.channel import BindSpec, ChannelTransport
 from monarch._rust_bindings.monarch_hyperactor.config import configure
@@ -77,7 +78,11 @@ from monarch._rust_bindings.monarch_hyperactor.pickle import (
 )
 from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
 from monarch._rust_bindings.monarch_hyperactor.runtime import _is_in_tokio_runtime
-from monarch._rust_bindings.monarch_hyperactor.shape import Point as HyPoint, Shape
+from monarch._rust_bindings.monarch_hyperactor.shape import (
+    Point as HyPoint,
+    Region,
+    Shape,
+)
 from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure
 from monarch._src.actor import config
 from monarch._src.actor.debugger.pdb_wrapper import PdbWrapper
@@ -2339,6 +2344,17 @@ class Actor(MeshTrait):
             "actor implementations are not meshes, but we can't convince the typechecker of it..."
         )
 
+    if TYPE_CHECKING:
+        # Declared only for the type checker: a runtime property here would
+        # stop an actor from assigning its own `self.region`.
+        @property
+        def region(self) -> Region: ...
+
+    def actor_addrs(self) -> list[ActorAddr]:
+        raise NotImplementedError(
+            "actor implementations are not meshes, but we can't convince the typechecker of it..."
+        )
+
     # Methods to be (optionally) overridden by user code
     @_doc_stub
     def _handle_delivery_failure_event(
@@ -2635,6 +2651,24 @@ class ActorMesh(MeshTrait, Generic[T]):
         """Return a Future for the mesh's name. Pending meshes wait for creation."""
         # Not called "name" to avoid clashing with a common endpoint name.
         return Future._from_handle(self._inner.name())
+
+    @property
+    def region(self) -> Region:
+        """The region of the mesh."""
+        return self._shape.region
+
+    def actor_addrs(self) -> list[ActorAddr]:
+        """The addresses of this mesh's actors, in rank order.
+
+        A pending mesh raises `ValueError`; wait for `initialized` first.
+        """
+        return self._python_actor_mesh().actor_addrs()
+
+    def _python_actor_mesh(self) -> PythonActorMesh:
+        """The native mesh behind this mesh. Any other inner raises `TypeError`."""
+        if not isinstance(self._inner, PythonActorMesh):
+            raise TypeError(f"not a native actor mesh: {self._inner!r}")
+        return self._inner
 
 
 class ActorError(Exception):

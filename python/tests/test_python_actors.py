@@ -137,6 +137,36 @@ async def test_stream():
     await proc.stop()
 
 
+class WhoAmI(Actor):
+    @endpoint
+    def actor_id(self) -> ActorAddr:
+        return context().actor_instance.actor_id
+
+
+@pytest.mark.timeout(60)
+def test_mesh_region_and_actor_addrs() -> None:
+    """A mesh reports its proc mesh's region and its actors' addresses in rank
+    order, and a slice reports only its own ranks' addresses."""
+    proc = this_host().spawn_procs(per_host={"gpus": 2})
+    try:
+        mesh = proc.spawn("whoami", WhoAmI)
+        mesh.initialized.get()
+        assert mesh.region == proc._region
+        addrs = [addr for _, addr in mesh.actor_id.call().get().items()]
+        assert mesh.actor_addrs() == addrs
+
+        # A slice knows its region at once, but its native reference, and so
+        # its addresses, wait for the slice's own `initialized`.
+        second = mesh.slice(gpus=1)
+        assert second.region == proc.slice(gpus=1)._region
+        with pytest.raises(ValueError):
+            second.actor_addrs()
+        second.initialized.get()
+        assert second.actor_addrs() == [addrs[1]]
+    finally:
+        proc.stop().get()
+
+
 class SlowEcho(Actor):
     @endpoint
     async def echo(self, value: str, delay: float) -> str:

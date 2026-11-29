@@ -48,7 +48,10 @@ class ActorMeshProtocol(Protocol):
 
 @final
 class PythonActorMesh(ActorMeshProtocol):
-    pass
+    def actor_addrs(self) -> list[ActorAddr]:
+        """The member addresses of a mesh that already exists, in rank order.
+        A pending mesh raises `ValueError`."""
+        ...
 
 @final
 class ActorSupervisionEvent:

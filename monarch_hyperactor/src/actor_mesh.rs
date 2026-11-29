@@ -288,6 +288,16 @@ impl PythonActorMesh {
         PyHandle::spawn(self.inner.name())
     }
 
+    /// The member addresses of a mesh that already exists, in rank order. A
+    /// pending mesh raises `ValueError`; wait for `initialized` first.
+    fn actor_addrs(&self) -> PyResult<Vec<PyActorAddr>> {
+        let mesh = self.inner.ready_mesh_ref()?;
+        Ok((0..mesh.region().num_ranks())
+            .filter_map(|rank| mesh.get(rank))
+            .map(|member| member.actor_addr().clone().into())
+            .collect())
+    }
+
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
         self.inner.__reduce__(py)
     }
