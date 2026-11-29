@@ -79,6 +79,7 @@ from monarch._rust_bindings.monarch_hyperactor.pickle import (
 from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
 from monarch._rust_bindings.monarch_hyperactor.runtime import _is_in_tokio_runtime
 from monarch._rust_bindings.monarch_hyperactor.shape import (
+    Extent,
     Point as HyPoint,
     Region,
     Shape,
@@ -250,6 +251,27 @@ class Instance(abc.ABC):
             self._children = [child]
         else:
             self._children.append(child)
+
+    @property
+    def region(self) -> Region:
+        """The one-rank region this instance occupies.
+
+        That is its own proc's region: its proc mesh selected at its
+        coordinates with a length-one slice in each dimension, which keeps
+        each label, the physical offset and the strides. Integer selection
+        would drop the dimensions. The root client's proc is a single proc,
+        so its region is the scalar region. An instance with no proc mesh
+        also has the scalar region.
+        """
+        proc_mesh = self.proc_mesh
+        if proc_mesh is None:
+            return Extent([], []).region
+        # Select on the shape by label, not through keyword arguments, which
+        # a dimension named like a parameter (`self`) would break.
+        shape = proc_mesh._region.as_shape()
+        for label, coordinate in self.rank.items():
+            shape = shape.select(label, slice(coordinate, coordinate + 1))
+        return shape.region
 
     def _as_rust(self) -> HyInstance:
         return cast(HyInstance, self)
@@ -2359,10 +2381,14 @@ class Actor(MeshTrait):
         )
 
     if TYPE_CHECKING:
-        # Declared only for the type checker: a runtime property here would
-        # stop an actor from assigning its own `self.region`.
+        # Declared only for the type checker: runtime properties here would
+        # stop an actor from assigning its own `self.region` or
+        # `self.actor_class`.
         @property
         def region(self) -> Region: ...
+
+        @property
+        def actor_class(self) -> "type[Actor]": ...
 
     def actor_addrs(self) -> list[ActorAddr]:
         raise NotImplementedError(
@@ -2677,6 +2703,13 @@ class ActorMesh(MeshTrait, Generic[T]):
         A pending mesh raises `ValueError`; wait for `initialized` first.
         """
         return self._python_actor_mesh().actor_addrs()
+
+    @property
+    def actor_class(self) -> Type[T]:
+        """The actor class Python uses to expose this mesh's endpoints: the
+        class it was spawned with, or for a mesh received from elsewhere, the
+        class it was received as."""
+        return self._class
 
     def _python_actor_mesh(self) -> PythonActorMesh:
         """The native mesh behind this mesh. Any other inner raises `TypeError`."""

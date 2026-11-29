@@ -47,6 +47,7 @@ from monarch._rust_bindings.monarch_hyperactor.mailbox import (
     UndeliverableReason,
 )
 from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
+from monarch._rust_bindings.monarch_hyperactor.shape import Extent
 from monarch._rust_bindings.monarch_hyperactor.testing import (
     _handle_observer_count,
     _post_delivery_failure,
@@ -202,6 +203,37 @@ def test_instances_record_their_actor_class() -> None:
         assert name == f"{ClassReporter.__module__}.{ClassReporter.__qualname__}"
     finally:
         proc.stop().get()
+
+
+class WhereAmI(Actor):
+    @endpoint
+    def own_region(self) -> str:
+        return str(context().actor_instance.region)
+
+
+@pytest.mark.timeout(60)
+def test_instance_region_and_mesh_actor_class() -> None:
+    """Each actor's instance occupies its own proc's one-rank region, keeping
+    the physical offset and stride of a strided spawn, even for a dimension
+    named like a Python parameter. The root client's is the scalar region, and
+    a mesh reports the class it was spawned with."""
+    assert context().actor_instance.region == Extent([], []).region
+    procs = this_host().spawn_procs(per_host={"self": 4})
+    try:
+        mesh = procs.spawn("where", WhereAmI)
+        assert mesh.actor_class is WhereAmI
+        regions = [region for _, region in mesh.own_region.call().get().items()]
+        # A region at offset 0 prints without the `0+` prefix.
+        assert regions == ["self=1/1", "1+self=1/1", "2+self=1/1", "3+self=1/1"]
+
+        # The second actor of a strided spawn is physical rank 3, stride 2.
+        strided = procs._new_with_shape(
+            procs._region.as_shape().select("self", slice(1, 4, 2))
+        ).spawn("strided", WhereAmI)
+        regions = [region for _, region in strided.own_region.call().get().items()]
+        assert regions == ["1+self=1/2", "3+self=1/2"]
+    finally:
+        procs.stop().get()
 
 
 class SlowEcho(Actor):
