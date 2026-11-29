@@ -34,6 +34,7 @@ pub mod proc_mesh;
 pub mod py_cell;
 pub mod pympsc;
 pub mod pywaker;
+pub mod rendezvous;
 pub mod runtime;
 pub mod selection;
 pub mod shape;

@@ -48,7 +48,6 @@ use hyperactor::Endpoint as _;
 use hyperactor::Instance;
 use hyperactor::PortReceiver;
 use hyperactor::PortRef;
-use hyperactor::actor::ActorStatus;
 use hyperactor_mesh::actor_mesh::ActorMeshRef;
 use hyperactor_remote::Token;
 use hyperactor_remote::TokenOptions;
@@ -68,6 +67,7 @@ use crate::actor_mesh::PythonActorMeshImpl;
 use crate::actor_mesh::SupervisableActorMesh;
 use crate::context::PyInstance;
 use crate::handle::PyHandle;
+use crate::rendezvous::with_owner_accepting_children;
 use crate::runtime::get_tokio_runtime;
 use crate::shape::PyRegion;
 
@@ -196,11 +196,6 @@ impl PyPublishedToken {
     }
 }
 
-/// Whether an actor with this status may still gain a child.
-fn accepts_children(status: &ActorStatus) -> bool {
-    !matches!(status, ActorStatus::Stopping(_)) && !status.is_terminal()
-}
-
 /// Create the rendezvous actor behind a token as a child of `owner`.
 /// `owner` is the actor instance publishing the token, not necessarily
 /// an actor in the mesh that the Python binding publishes.
@@ -212,13 +207,8 @@ fn accepts_children(status: &ActorStatus) -> bool {
 /// address; Rust lifecycle tests exchange actor addresses instead, testing
 /// ownership without building a Python mesh.
 ///
-/// Reject publication if the owner is stopping or has ended. Otherwise,
-/// hold its status read lock until the new child is linked to it. This
-/// prevents the owner from stopping between the check and child creation,
-/// which could leave the token running after its owner has stopped.
-///
-/// `before_create` lets tests request a stop inside that protected interval.
-/// Production callers pass a no-op.
+/// The ownership guard is `rendezvous::with_owner_accepting_children`,
+/// shared with the new rendezvous. `before_create` is its test hook.
 fn create_owned_rendezvous<A, C, J>(
     owner: &Instance<A>,
     value_from_owner: C,
@@ -230,31 +220,21 @@ where
     C: token::TokenPeer + Clone,
     J: token::TokenPeer,
 {
-    let status_receiver = owner.status();
-    // Read the current status and hold its read lock until this function returns.
-    let status_guard = status_receiver.borrow();
-    // PYTK-4: hold this status guard until the rendezvous is linked as a child.
-    anyhow::ensure!(
-        accepts_children(&status_guard),
-        "the token owner {} is {}",
-        owner.self_addr(),
-        *status_guard
-    );
-    // Tests can request a competing stop here, while we still hold the lock.
-    before_create();
-
-    // `token::create()` spawns a rendezvous actor as `owner`'s child and
-    // returns a token pointing to it. When another actor connects, the
-    // rendezvous sends that actor's supplied value to
-    // `connection_notifications`, then replies with `value_from_owner`.
-    // Keep the status lock held until the child is registered with `owner`,
-    // so the owner's shutdown cannot miss it.
-    token::create(
-        owner,
-        value_from_owner,
-        connection_notifications,
-        TokenOptions::default(),
-    )
+    // PYTK-4: the shared guard holds the owner's status lock around this.
+    with_owner_accepting_children(owner, before_create, || {
+        // `token::create()` spawns a rendezvous actor as `owner`'s child and
+        // returns a token pointing to it. When another actor connects, the
+        // rendezvous sends that actor's supplied value to
+        // `connection_notifications`, then replies with `value_from_owner`.
+        // Keep the status lock held until the child is registered with `owner`,
+        // so the owner's shutdown cannot miss it.
+        token::create(
+            owner,
+            value_from_owner,
+            connection_notifications,
+            TokenOptions::default(),
+        )
+    })
 }
 
 /// Publish a reference to `mesh` and return a `PublishedToken`.
@@ -433,6 +413,7 @@ mod tests {
     use async_trait::async_trait;
     use hyperactor::ActorRef;
     use hyperactor::Proc;
+    use hyperactor::actor::ActorStatus;
     use hyperactor::channel::ChannelAddr;
     use hyperactor::id::ActorId;
     use hyperactor::id::Label;
@@ -538,17 +519,6 @@ mod tests {
             let _ = self.cleaned_up.send(());
             Ok(())
         }
-    }
-
-    #[test]
-    fn stopping_and_stopped_owners_accept_no_children() {
-        // PYTK-4: see this module's publisher-ownership invariant.
-        assert!(accepts_children(&ActorStatus::Idle));
-        assert!(accepts_children(&ActorStatus::Client));
-        assert!(!accepts_children(&ActorStatus::stopping()));
-        assert!(!accepts_children(&ActorStatus::zombie("test")));
-        assert!(!accepts_children(&ActorStatus::Stopped("done".into())));
-        assert!(!accepts_children(&ActorStatus::generic_failure("failed")));
     }
 
     #[tokio::test]
