@@ -235,6 +235,21 @@ class Region:
         ...
 
     def __reduce__(self) -> Any: ...
+    def __str__(self) -> str:
+        """
+        The region in its text form, `[offset+]label=size/stride,...`.
+        A scalar region at offset 0 prints as the empty string.
+        """
+        ...
+
+    @staticmethod
+    def from_str(text: str) -> "Region":
+        """
+        Parse a region's text form. Malformed or overflowing text raises
+        `ValueError`.
+        """
+        ...
+
     def point_of_base_rank(self, rank: int) -> "Point":
         """
         Get the point in this region that corresponds to the given base rank
