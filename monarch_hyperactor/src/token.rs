@@ -93,8 +93,7 @@ struct ActorMeshToken {
 /// missing or different kind when reading. The tag identifies a Python
 /// actor-mesh token, not a bare rendezvous token.
 ///
-/// Decoding this payload does not validate its region. `ActorMeshToken`'s
-/// parser checks the region before constructing the usable token.
+/// Decoding this payload checks its region (PYTK-1).
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind")]
 enum ActorMeshTokenPayload {
@@ -102,7 +101,7 @@ enum ActorMeshTokenPayload {
     Mesh {
         /// The generic rendezvous token, encoded as its canonical string.
         token: Token<ActorMeshRef<PythonActor>, ActorAddr>,
-        /// The published mesh's region, still unchecked after decoding.
+        /// The published mesh's region.
         region: Region,
     },
 }
@@ -122,10 +121,6 @@ impl FromStr for ActorMeshToken {
             token: rendezvous_token,
             region,
         } = serde_json::from_slice(&json)?;
-        // PYTK-1: serde's Region/Slice derives bypass their constructors.
-        let (labels, slice) = region.into_inner();
-        let (offset, sizes, strides) = slice.into_inner();
-        let region = Region::try_from_parts(labels, offset, sizes, strides)?;
         Ok(Self {
             rendezvous_token,
             region,

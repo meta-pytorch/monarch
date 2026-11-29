@@ -147,9 +147,10 @@ impl PyRegion {
 impl PyRegion {
     #[new]
     fn new(labels: Vec<String>, slice: PySlice) -> PyResult<Self> {
-        Ok(PyRegion {
-            inner: Region::new(labels, slice.into()),
-        })
+        let (offset, sizes, strides) = Slice::from(slice).into_inner();
+        Region::try_from_parts(labels, offset, sizes, strides)
+            .map(|inner| PyRegion { inner })
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     fn as_shape(&self) -> PyShape {

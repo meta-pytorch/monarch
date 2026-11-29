@@ -29,5 +29,8 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 thiserror = "2.0.21"
 typeuri = { version = "0.0.0", path = "../typeuri" }
 
+[dev-dependencies]
+serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+
 [lints]
 workspace = true

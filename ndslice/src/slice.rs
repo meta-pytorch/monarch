@@ -97,15 +97,57 @@ impl Slice {
     /// strides. New performs validation to ensure that sizes and strides
     /// are compatible:
     ///   - They have to be the same length (i.e., same number of dimensions)
+    ///   - Their arithmetic has to fit in `usize`: each size times its stride,
+    ///     the element count, and the largest rank, to which a zero-size
+    ///     dimension adds nothing
     ///   - They have to be rectangular (i.e., stride n+1 has to evenly divide into stride n)
     ///   - Strides must be nonoverlapping (each stride has to be larger than the previous space)
+    ///
+    /// The last two rules apply only when every size is nonzero. An empty
+    /// slice has no ranks, so its strides can't overlap or misalign.
     pub fn new(offset: usize, sizes: Vec<usize>, strides: Vec<usize>) -> Result<Self, SliceError> {
+        // NDR-1 (see `crate::view`): check dimensions before pairing sizes
+        // and strides.
         if sizes.len() != strides.len() {
             return Err(SliceError::InvalidDims {
                 expected: sizes.len(),
                 got: strides.len(),
             });
         }
+
+        // NDR-1: the layout check below multiplies each size by its stride.
+        sizes.iter().zip(&strides).try_for_each(|(size, stride)| {
+            size.checked_mul(*stride)
+                .ok_or(SliceError::ArithmeticOverflow)
+                .map(|_| ())
+        })?;
+        // NDR-1: `len` and `CartesianIterator` multiply the sizes in this
+        // order, so a zero size after an overflowing prefix still overflows.
+        sizes.iter().try_fold(1usize, |count, size| {
+            count
+                .checked_mul(*size)
+                .ok_or(SliceError::ArithmeticOverflow)
+        })?;
+        // NDR-1: bound the rank of every in-bounds index, including on an
+        // empty slice's nonzero dimensions.
+        sizes
+            .iter()
+            .zip(&strides)
+            .try_fold(offset, |rank, (size, stride)| {
+                let span = size
+                    .saturating_sub(1)
+                    .checked_mul(*stride)
+                    .ok_or(SliceError::ArithmeticOverflow)?;
+                rank.checked_add(span).ok_or(SliceError::ArithmeticOverflow)
+            })?;
+        if sizes.contains(&0) {
+            return Ok(Slice {
+                offset,
+                sizes,
+                strides,
+            });
+        }
+
         let mut combined: Vec<(usize, usize)> =
             strides.iter().cloned().zip(sizes.iter().cloned()).collect();
         combined.sort();
@@ -386,7 +428,9 @@ impl Slice {
         // ⌈(end - begin) / stride⌉ — the number of steps that fit in
         // the half-open interval.
         sizes[dim] = (end - begin).div_ceil(step);
-        strides[dim] *= step;
+        strides[dim] = strides[dim]
+            .checked_mul(step)
+            .ok_or(SliceError::ArithmeticOverflow)?;
 
         let slice = Slice::new(offset, sizes, strides)?;
         Ok(slice)
@@ -400,17 +444,23 @@ impl Slice {
                 got: coord.len(),
             });
         }
-        Ok(self.offset
-            + coord
-                .iter()
-                .zip(&self.strides)
-                .map(|(pos, stride)| pos * stride)
-                .sum::<usize>())
+        coord
+            .iter()
+            .zip(&self.strides)
+            .try_fold(self.offset, |location, (pos, stride)| {
+                pos.checked_mul(*stride)
+                    .and_then(|step| location.checked_add(step))
+                    .ok_or(SliceError::ArithmeticOverflow)
+            })
     }
 
     /// Return the coordinates of the provided value in the n-d space of this
     /// Slice.
     pub fn coordinates(&self, value: usize) -> Result<Vec<usize>, SliceError> {
+        // An empty slice contains no value, and its strides may be zero.
+        if self.sizes.contains(&0) {
+            return Err(SliceError::ValueNotInSlice { value });
+        }
         let mut pos = value
             .checked_sub(self.offset)
             .ok_or(SliceError::ValueNotInSlice { value })?;
@@ -710,20 +760,19 @@ impl Slice {
         }
 
         for (d, (&start, &len)) in starts.iter().zip(lens).enumerate() {
-            if start + len > self.sizes[d] {
+            let end = start
+                .checked_add(len)
+                .ok_or(SliceError::ArithmeticOverflow)?;
+            if end > self.sizes[d] {
                 return Err(SliceError::IndexOutOfRange {
-                    index: start + len,
+                    index: end,
                     total: self.sizes[d],
                 });
             }
         }
 
         let offset = self.location(starts)?;
-        Ok(Slice {
-            offset,
-            sizes: lens.to_vec(),
-            strides: self.strides.clone(),
-        })
+        Slice::new(offset, lens.to_vec(), self.strides.clone())
     }
 
     /// Ensures that every storage offset used by `self` is valid in
@@ -897,6 +946,50 @@ mod tests {
     use std::vec;
 
     use super::*;
+
+    // NDR-1 (see `crate::view`): `Slice::new` accepts any empty layout but
+    // still bounds its arithmetic, and operations on the empty layouts it
+    // accepts return errors rather than overflowing or dividing by zero.
+    #[test]
+    fn empty_layouts_are_bounded() {
+        // The element count overflows before it reaches the zero size.
+        assert_matches!(
+            Slice::new(0, vec![usize::MAX, 2, 0], vec![0, 0, 0]),
+            Err(SliceError::ArithmeticOverflow)
+        );
+        // Index 1 on the first dimension would be rank `usize::MAX + 1`.
+        assert_matches!(
+            Slice::new(usize::MAX, vec![2, 0], vec![1, 0]),
+            Err(SliceError::ArithmeticOverflow)
+        );
+
+        let zero_strides = Slice::new(0, vec![0, 2], vec![0, 0]).unwrap();
+        assert_matches!(
+            zero_strides.coordinates(0),
+            Err(SliceError::ValueNotInSlice { value: 0 })
+        );
+        assert!(!zero_strides.contains(0));
+
+        // Step 3 would triple a stride of `usize::MAX / 2`.
+        let wide = Slice::new(0, vec![2, 0], vec![usize::MAX / 2, 0]).unwrap();
+        assert_matches!(wide.select(0, 0, 2, 3), Err(SliceError::ArithmeticOverflow));
+
+        // A zero-length subview may start at a dimension's end, here two
+        // past an offset of `usize::MAX - 1`.
+        let high = Slice::new(usize::MAX - 1, vec![2, 0], vec![1, 0]).unwrap();
+        assert_matches!(
+            high.subview(&[2, 0], &[0, 0]),
+            Err(SliceError::ArithmeticOverflow)
+        );
+
+        // Here the subview's origin is exactly `usize::MAX`, which fits, but
+        // its last dimension would reach one past it.
+        let edge = Slice::new(usize::MAX - 2, vec![2, 0, 2], vec![1, 0, 1]).unwrap();
+        assert_matches!(
+            edge.subview(&[2, 0, 0], &[0, 0, 2]),
+            Err(SliceError::ArithmeticOverflow)
+        );
+    }
 
     #[test]
     fn test_cartesian_iterator() {

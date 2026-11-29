@@ -7,12 +7,19 @@
 # pyre-strict
 
 import math
+import pickle
 import random
 from unittest import TestCase
 
 import pytest
 from monarch._rust_bindings.monarch_hyperactor.selection import Selection
-from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Point, Shape, Slice
+from monarch._rust_bindings.monarch_hyperactor.shape import (
+    Extent,
+    Point,
+    Region,
+    Shape,
+    Slice,
+)
 
 
 class TestNdslice(TestCase):
@@ -189,6 +196,23 @@ class TestShape(TestCase):
             repr(shape),
             'Shape { labels: ["label0", "label1"], slice: Slice { offset: 0, sizes: [2, 3], strides: [3, 1] } }',
         )
+
+
+class TestRegion(TestCase):
+    # NDR-1 (`ndslice::view`): the constructor builds through the checked
+    # constructor, so one label for a scalar slice is refused.
+    def test_constructor_rejects_mismatched_parts(self) -> None:
+        with self.assertRaises(ValueError):
+            Region(["gpus"], Slice(offset=0, sizes=[], strides=[]))
+
+    # NDR-2 (`ndslice::view`): unpickling decodes through the checked
+    # constructor and keeps an empty extent's zero-stride layout.
+    def test_pickle_keeps_an_empty_region(self) -> None:
+        region = Extent(["x", "y"], [2, 0]).region
+        restored = pickle.loads(pickle.dumps(region))
+        self.assertEqual(restored.labels, region.labels)
+        self.assertEqual(restored.slice(), region.slice())
+        self.assertEqual(region.slice().strides, [0, 1])
 
 
 class TestPoint(TestCase):
