@@ -132,7 +132,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse a double-quoted string literal, returning the unescaped
-    /// contents. Supports \" \\ \n \r \t escapes. Leaves the rest of
+    /// contents. Supports \" \\ \n \r \t escapes, and the \0, \' and
+    /// \u{...} escapes that Rust's debug formatting also writes, so a
+    /// label quoted with `{:?}` parses back unchanged. Leaves the rest of
     /// the input intact.
     pub fn parse_string_literal(&mut self) -> Result<String, ParserError> {
         let mut s = self.str;
@@ -164,6 +166,35 @@ impl<'a> Parser<'a> {
                             'n' => out.push('\n'),
                             'r' => out.push('\r'),
                             't' => out.push('\t'),
+                            '0' => out.push('\0'),
+                            '\'' => out.push('\''),
+                            'u' => {
+                                // `\u{HEX}`: up to six hex digits naming a
+                                // Unicode scalar value.
+                                let rest = chars.as_str();
+                                let escape = rest
+                                    .strip_prefix('{')
+                                    .and_then(|body| body.split_once('}'))
+                                    .filter(|(hex, _)| {
+                                        (1..=6).contains(&hex.len())
+                                            && hex.chars().all(|c| c.is_ascii_hexdigit())
+                                    })
+                                    .and_then(|(hex, _)| {
+                                        u32::from_str_radix(hex, 16)
+                                            .ok()
+                                            .and_then(char::from_u32)
+                                            .map(|ch| (ch, hex.len() + 2))
+                                    });
+                                let Some((ch, len)) = escape else {
+                                    return Err(ParserError::WrongToken {
+                                        expected: "unicode escape \\u{HEX}",
+                                        actual: rest.chars().take(10).collect(),
+                                    });
+                                };
+                                out.push(ch);
+                                consumed += len;
+                                chars = rest[len..].chars();
+                            }
                             other => {
                                 // Pass through unknown escapes
                                 // verbatim.
