@@ -6,72 +6,158 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! The ownership guard for rendezvous actors.
+//! Python's `serve` and `connect`: a rendezvous-facilitated exchange of actor
+//! mesh references.
 //!
-//! A rendezvous runs as a child of the actor that owns it. The guard creates
-//! that child only while the owner still accepts children, so the owner's
-//! shutdown always stops it.
+//! An actor opens a rendezvous and hands out its address. Each `serve`
+//! offers a mesh reference through it, and each `connect` asks for that
+//! reference while offering one of its own. Every call names the class and
+//! region it expects of the other side's mesh. The rendezvous checks both
+//! expectations, then swaps the two references.
+//!
+//! Both calls return a pending mesh at once, built from the region the call
+//! expects. Calls on it queue until the pairing supplies the reference.
+//!
+//! A side offers a reference it holds, or itself, and what it offers always
+//! crosses as a mesh reference. A mesh offers its own reference. The
+//! caller's own instance is offered as a one-rank data mesh over its own
+//! actor, which neither owns nor stops that actor, though its on-demand
+//! monitor can still report the actor's failure. Only the caller's own
+//! instance can be offered, so an instance offer always names the caller
+//! (TJ-1). A mesh offer names the offered actors.
+//!
+//! The native rendezvous is `hyperactor_remote::rendezvous`; this module
+//! gives it Python's protocol and the Python calls.
+//!
+//! See `monarch._src.actor.rendezvous` for a Python example showing
+//! `open_rendezvous`, `serve`, and `connect`.
 //!
 //! ## Token-join invariants (TJ-*)
 //!
+//! - **TJ-1 (check before sending).** An invalid address or timeout, or an
+//!   offered instance that isn't the caller's own, raises `ValueError`
+//!   before anything is sent. An offer that is neither a mesh nor an
+//!   instance raises `TypeError`, also before sending. An expected class is
+//!   checked before sending too: Python calls `_MeshInterface.of` on it
+//!   before the binding (SA-5 in `actor_mesh.py`), which raises `TypeError`
+//!   for a non-class and `ValueError` for a class that fails the checks.
+//!   Regions are checked where they are made, through
+//!   `Region::try_from_parts` (ndslice's NDR-1): `Region(labels, slice)`,
+//!   `Region.from_str` and unpickling a `Region` raise `ValueError` for bad
+//!   parts, and a request whose region fails to decode is rejected before
+//!   `check`, keeping the offer.
+//!   `Shape.region` on a `Shape` decoded from crafted bytes is not checked.
+//! - **TJ-2 (region checked twice).** Each side's expected region is checked
+//!   at the rendezvous before commit, and again by the receiver against the
+//!   reference it receives, before queued calls are released.
+//! - **TJ-3 (failures stay local).** A failed or abandoned pairing fails the
+//!   pending mesh's `initialized` and reply-bearing calls, never the calling
+//!   actor. A failed check reaches only the connector; the server's offer
+//!   stays for a matching one.
 //! - **TJ-4 (opener owns its rendezvous).** Opening neither changes mesh
 //!   ownership nor permits the rendezvous to outlive the actor that opened it.
+//! - **TJ-5 (serve through the opener).** `serve` names an address opened by
+//!   the calling actor in this process. Any other address raises `ValueError`.
+//! - **TJ-6 (class checked twice).** Each side's expected class must be in the
+//!   other side's offered ancestry: every class in the offered class's
+//!   `__mro__`, as `module.qualname`. So a base class matches, and `Actor`
+//!   matches any actor. The rendezvous checks it before commit, in both
+//!   directions, and a failure behaves as a region mismatch does (TJ-3). Like
+//!   the region (TJ-2), it is checked again by the receiver, against the class
+//!   names that arrive with the reference, before queued calls are released.
+//!   Both sides must import a class under the same name, and the check catches
+//!   programs that disagree, not a peer that misreports its ancestry.
+//! - **TJ-7 (a refused offer raises).** A `serve` whose offer the rendezvous
+//!   refuses raises `RuntimeError` at the call and returns no mesh. A
+//!   rendezvous refuses offers once stopping has closed it to new messages
+//!   (`hyperactor_remote`'s RDV-10), which has usually happened before its
+//!   opener's `__cleanup__` runs. An offer accepted just before that can go
+//!   unanswered if the rendezvous stops before handling it: stopping fails
+//!   only the offers in its queue (RDV-7).
 
-use hyperactor::Actor;
-use hyperactor::Instance;
-use hyperactor::actor::ActorStatus;
+mod exchange;
 
-/// Whether an actor with this status may still gain a child.
-pub(crate) fn accepts_children(status: &ActorStatus) -> bool {
-    !matches!(status, ActorStatus::Stopping(_)) && !status.is_terminal()
+use pyo3::prelude::*;
+use pyo3::types::PyType;
+
+use self::exchange::ConnectArgs;
+use self::exchange::Offered;
+use self::exchange::Opened;
+use self::exchange::ServeArgs;
+pub(crate) use self::exchange::with_owner_accepting_children;
+use crate::actor_mesh::PythonActorMesh;
+use crate::context::PyInstance;
+use crate::shape::PyRegion;
+
+/// Open a rendezvous owned by the calling actor and return its address.
+///
+/// Called by Python's `open_rendezvous()`. `instance` is the calling actor,
+/// or the process's root client outside an actor. Stopping that actor stops
+/// the rendezvous. A stopping or ended actor raises `RuntimeError` (TJ-4).
+#[pyfunction]
+fn open_rendezvous(instance: &PyInstance) -> PyResult<String> {
+    Opened::from_python(instance)?.register()
 }
 
-/// Create a child of `owner` with `create`, but only while `owner` accepts
-/// children. `owner` is the actor that will own the rendezvous, not
-/// necessarily an actor in the mesh it offers.
+/// Post one offer at `address` and return the connector's mesh, pending.
 ///
-/// Reject publication if the owner is stopping or has ended. Otherwise,
-/// hold its status read lock until the new child is linked to it. This
-/// prevents the owner from stopping between the check and child creation,
-/// which could leave the token running after its owner has stopped.
-///
-/// `before_create` lets tests request a stop inside that protected interval.
-/// Production callers pass a no-op.
-pub(crate) fn with_owner_accepting_children<A, T>(
-    owner: &Instance<A>,
-    before_create: impl FnOnce(),
-    create: impl FnOnce() -> anyhow::Result<T>,
-) -> anyhow::Result<T>
-where
-    A: Actor,
-{
-    let status_receiver = owner.status();
-    // Read the current status and hold its read lock until this function returns.
-    let status_guard = status_receiver.borrow();
-    // TJ-4 (PYTK-4): hold this status guard until the rendezvous is linked as a child.
-    anyhow::ensure!(
-        accepts_children(&status_guard),
-        "the token owner {} is {}",
-        owner.self_addr(),
-        *status_guard
-    );
-    // Tests can request a competing stop here, while we still hold the lock.
-    before_create();
-    create()
+/// Called by Python's `serve()`. The returned mesh has region `expects`, and
+/// its calls queue until a connector pairs. A connector whose mesh has
+/// another region, or whose class's ancestry lacks `expects_class`, is
+/// refused, and the offer stays (TJ-2, TJ-3, TJ-6). A rendezvous that
+/// refuses the offer raises `RuntimeError` here (TJ-7).
+#[pyfunction]
+fn serve(
+    instance: &PyInstance,
+    address: &str,
+    offered: Offered<'_>,
+    expects: PyRegion,
+    expects_class: &Bound<'_, PyType>,
+) -> PyResult<PythonActorMesh> {
+    // TJ-1/TJ-5: every check precedes posting the offer.
+    ServeArgs::from_python(instance, address, offered, expects, expects_class)?.post(instance)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Ask for the mesh offered at `address`, offering `offered` in return, and
+/// return it, pending.
+///
+/// Called by Python's `connect()`. Raise `ValueError` for an invalid timeout,
+/// address or offer before sending (TJ-1). The returned mesh has region
+/// `expects`; a rejection, an expiry, or a region or class mismatch fails
+/// it, not the caller (TJ-2, TJ-3, TJ-6). The timeout bounds the pairing,
+/// not endpoint calls.
+#[pyfunction]
+fn connect(
+    instance: &PyInstance,
+    address: &str,
+    offered: Offered<'_>,
+    expects: PyRegion,
+    expects_class: &Bound<'_, PyType>,
+    timeout_secs: f64,
+) -> PyResult<PythonActorMesh> {
+    // TJ-1: every check precedes sending.
+    ConnectArgs::from_python(
+        instance,
+        address,
+        offered,
+        expects,
+        expects_class,
+        timeout_secs,
+    )?
+    .start(instance)
+}
 
-    #[test]
-    fn stopping_and_stopped_owners_accept_no_children() {
-        // TJ-4: see this module's opener-ownership invariant.
-        assert!(accepts_children(&ActorStatus::Idle));
-        assert!(accepts_children(&ActorStatus::Client));
-        assert!(!accepts_children(&ActorStatus::stopping()));
-        assert!(!accepts_children(&ActorStatus::zombie("test")));
-        assert!(!accepts_children(&ActorStatus::Stopped("done".into())));
-        assert!(!accepts_children(&ActorStatus::generic_failure("failed")));
+pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    for function in [
+        wrap_pyfunction!(open_rendezvous, module)?,
+        wrap_pyfunction!(serve, module)?,
+        wrap_pyfunction!(connect, module)?,
+    ] {
+        function.setattr(
+            "__module__",
+            "monarch._rust_bindings.monarch_hyperactor.rendezvous",
+        )?;
+        module.add_function(function)?;
     }
+    Ok(())
 }
