@@ -1902,7 +1902,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
- "rand_core 0.6.4",
  "typenum",
 ]
 
@@ -5230,7 +5229,7 @@ dependencies = [
  "bincode 2.0.1",
  "clap",
  "dashmap",
- "digest 0.10.7",
+ "digest 0.11.3",
  "filetime",
  "futures 0.3.34",
  "globset",
@@ -5241,7 +5240,7 @@ dependencies = [
  "rattler_digest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tokio-util",
