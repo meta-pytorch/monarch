@@ -195,6 +195,11 @@
 //!   are refused. TCP aliases and listener-adopting `fd` ports are refused
 //!   before location parsing. A Chrysalis `?join=` suffix produces
 //!   [`AddressError::JoinUnsupported`].
+//! - **RDV-10 (serve reports an offer it can't post).** [`Server::serve`]
+//!   returns an error and posts nothing when the offered value can't be
+//!   encoded or the rendezvous actor can't accept the offer, as when it has
+//!   stopped. It never reports success for an offer the rendezvous's mailbox
+//!   refused.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -221,6 +226,7 @@ use hyperactor::actor::ActorError;
 use hyperactor::channel::ChannelAddr;
 use hyperactor::channel::DialAddrParseError;
 use hyperactor::context;
+use hyperactor::mailbox::MailboxSenderError;
 use hyperactor_config::global;
 use serde::Deserialize;
 use serde::Serialize;
@@ -591,24 +597,47 @@ impl<P: RendezvousProtocol> Server<P> {
 
     /// Post one offer. On a match, the rendezvous sends the connector's value
     /// to `result`. During orderly shutdown, it posts [`Served::Failed`] for
-    /// each offer in its offer queue. If encoding fails, `serve` posts nothing.
+    /// each offer in its offer queue.
+    ///
+    /// Returns [`ServeError::Encode`] if the value can't be encoded, and
+    /// [`ServeError::Delivery`] if the rendezvous refuses the offer, as it
+    /// does once stopping has closed it to new messages. Either way `serve`
+    /// posts nothing (RDV-10). Success means the rendezvous's mailbox
+    /// accepted the offer.
     pub fn serve(
         &self,
         cx: &impl context::Actor,
         offered: P::Provides,
         result: PortRef<Served<P::InExchangeFor>>,
-    ) -> Result<(), wirevalue::Error> {
+    ) -> Result<(), ServeError> {
         let value = wirevalue::Any::serialize(&offered)?;
-        self.handle.post(
+        self.handle.try_post(
             cx,
             Offer {
                 offered,
                 value,
                 result,
             },
-        );
+        )?;
         Ok(())
     }
+}
+
+/// Why [`Server::serve`] posted no offer.
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    /// Serialization of the offered value failed before `serve` could post it.
+    #[error("cannot encode the offered value: {0}")]
+    Encode(#[from] wirevalue::Error),
+    /// The rendezvous actor refused the offer, so it was never enqueued. A
+    /// stopping rendezvous refuses offers once it has closed itself to new
+    /// messages, and a stopped one refuses them all. An offer posted earlier
+    /// in its stop is accepted. An owner that stops normally waits for its
+    /// children to stop before its own cleanup runs, a wait bounded by
+    /// `CLEANUP_TIMEOUT`, so `serve` called from that cleanup usually gets
+    /// this error.
+    #[error("the rendezvous refused the offer: {0}")]
+    Delivery(#[from] MailboxSenderError),
 }
 
 /// Ask the rendezvous at `address` for an offer and supply `connector_value`
@@ -1229,6 +1258,8 @@ mod tests {
     //   test_a_departed_connector_does_not_fault_the_rendezvous.
     // - RDV-9: test_addresses_round_trip, test_unusable_addresses_are_refused,
     //   test_open_refuses_a_bind_only_location.
+    // - RDV-10: test_serve_reports_a_stopped_rendezvous,
+    //   test_an_offer_that_cannot_be_encoded_is_not_posted.
     // - The protocol is open to caller-written rendezvous:
     //   test_a_caller_written_rendezvous_answers_connect.
 
@@ -1492,40 +1523,40 @@ mod tests {
         f.assert_no_pairing().await;
     }
 
+    /// A value that encodes only when `can_encode` is set. It decodes with
+    /// `can_encode` set unless its byte is 0, so a zero byte decodes but
+    /// can't be encoded again.
+    #[derive(Debug, Named)]
+    struct ReencodeValue {
+        byte: u8,
+        can_encode: bool,
+    }
+
+    impl Serialize for ReencodeValue {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            if !self.can_encode {
+                return Err(serde::ser::Error::custom("test encoding failure"));
+            }
+            serializer.serialize_u8(self.byte)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for ReencodeValue {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let byte = u8::deserialize(deserializer)?;
+            Ok(Self {
+                byte,
+                can_encode: byte != 0,
+            })
+        }
+    }
+
     /// Upholds RDV-2.
     ///
     /// A value that decodes but fails to encode for the server leaves the
     /// offer available for a later request.
     #[tokio::test]
     async fn test_a_value_that_cannot_be_encoded_for_the_server_keeps_the_offer() {
-        use serde::Deserializer;
-        use serde::Serializer;
-
-        #[derive(Debug, Named)]
-        struct ReencodeValue {
-            byte: u8,
-            can_encode: bool,
-        }
-
-        impl Serialize for ReencodeValue {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                if !self.can_encode {
-                    return Err(serde::ser::Error::custom("test encoding failure"));
-                }
-                serializer.serialize_u8(self.byte)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for ReencodeValue {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let byte = u8::deserialize(deserializer)?;
-                Ok(Self {
-                    byte,
-                    can_encode: byte != 0,
-                })
-            }
-        }
-
         #[derive(Named)]
         struct ReencodeProtocol;
 
@@ -1920,6 +1951,72 @@ mod tests {
         }
         peers.sort();
         assert_eq!(peers, ["first", "second"]);
+    }
+
+    /// Upholds RDV-10.
+    ///
+    /// Serving through a rendezvous that has stopped returns a delivery
+    /// error, instead of reporting an offer that nothing will answer.
+    #[tokio::test]
+    async fn test_serve_reports_a_stopped_rendezvous() {
+        let f = Fixture::new();
+        let rendezvous = f.server.handle.clone();
+        rendezvous.stop("test").unwrap();
+        tokio::time::timeout(WAIT, rendezvous).await.unwrap();
+
+        let result = f
+            .server
+            .serve(&f.owner, "offer".to_string(), f.served.bind());
+        assert!(matches!(result, Err(ServeError::Delivery(_))), "{result:?}");
+    }
+
+    /// Upholds RDV-10.
+    ///
+    /// An offer whose value can't be encoded returns an encoding error and
+    /// takes no place in the queue: the next connector gets the offer posted
+    /// after it.
+    #[tokio::test]
+    async fn test_an_offer_that_cannot_be_encoded_is_not_posted() {
+        #[derive(Named)]
+        struct UnencodableOfferProtocol;
+
+        impl RendezvousProtocol for UnencodableOfferProtocol {
+            type Provides = ReencodeValue;
+            type InExchangeFor = String;
+        }
+
+        let proc = Proc::isolated();
+        let owner = proc.client("owner");
+        let (result, _result_rx) = owner.open_port::<Served<String>>();
+        let server = open::<UnencodableOfferProtocol>(&owner).unwrap();
+
+        let unencodable = server.serve(
+            &owner,
+            ReencodeValue {
+                byte: 1,
+                can_encode: false,
+            },
+            result.bind(),
+        );
+        assert!(
+            matches!(unencodable, Err(ServeError::Encode(_))),
+            "{unencodable:?}"
+        );
+        server
+            .serve(
+                &owner,
+                ReencodeValue {
+                    byte: 2,
+                    can_encode: true,
+                },
+                result.bind(),
+            )
+            .unwrap();
+        let received =
+            connect::<UnencodableOfferProtocol>(&owner, server.address(), "peer".to_string(), WAIT)
+                .await
+                .unwrap();
+        assert_eq!(received.byte, 2);
     }
 
     /// Upholds RDV-6.
