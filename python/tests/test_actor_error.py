@@ -17,7 +17,7 @@ import sys
 import time
 import warnings
 from typing import Callable, cast, IO, Optional
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 
 import monarch.actor
 import psutil
@@ -38,6 +38,7 @@ from monarch._src.actor.actor_mesh import (
     current_rank,
 )
 from monarch._src.actor.host_mesh import HostMesh, this_host
+from monarch._src.actor.proc_launcher import ProcLauncher
 from monarch._src.actor.proc_mesh import ProcMesh
 from monarch.actor import (
     Actor,
@@ -252,6 +253,22 @@ class NoEndpointActorWithSyncSupervise(Actor):
         return True
 
 
+class ActorWithInnerEndpoint(Actor):
+    """Has an endpoint named like the mesh field `_inner`."""
+
+    @endpoint
+    async def _inner(self) -> None:
+        pass
+
+
+class LauncherWithInnerEndpoint(ProcLauncher):
+    """A launcher with an endpoint named like the mesh field `_inner`."""
+
+    @endpoint
+    async def _inner(self) -> None:
+        pass
+
+
 def test_actor_kind() -> None:
     """SA-5: an actor is sync only when it has at least one endpoint and every
     endpoint is a plain `def`; anything else is async."""
@@ -271,15 +288,17 @@ def test_actor_kind() -> None:
         (SyncActorWithAsyncDeliveryFailure, "async _handle_delivery_failure_event"),
         (SyncActorWithAsyncInvalidReference, "async _handle_invalid_reference"),
         (SyncActorWithAsyncExpiredDelivery, "async _handle_expired_delivery"),
+        (ActorWithInnerEndpoint, "collides with an endpoint name: attribute=_inner,"),
     ],
 )
 @pytest.mark.timeout(60)
 @isolate_in_subprocess
-async def test_mismatched_actor_is_rejected_before_native_spawn(
+async def test_invalid_actor_is_rejected_before_native_spawn(
     actor_class: type[Actor], match: str
 ) -> None:
-    """SA-5: a class whose endpoints or hooks don't match its kind is rejected
-    before the native spawn is attempted."""
+    """SA-5: a class whose endpoints or hooks don't match its kind, or with an
+    endpoint whose name a mesh already uses, is rejected before the native
+    spawn is attempted."""
     proc = spawn_procs_on_this_host({"gpus": 1})
     with patch.object(proc_mesh_mod, "HyProcMesh") as native:
         with pytest.raises(ValueError, match=match):
@@ -287,6 +306,29 @@ async def test_mismatched_actor_is_rejected_before_native_spawn(
     native.spawn_async.assert_not_called()
 
     await proc.stop()
+
+
+@pytest.mark.timeout(60)
+def test_invalid_launcher_is_rejected_before_install() -> None:
+    """SA-5: a launcher with an endpoint whose name a mesh already uses is
+    rejected before it is installed, although installing builds no mesh."""
+    host = this_host()
+    native = MagicMock()
+    native.set_proc_launcher = AsyncMock(
+        side_effect=AssertionError("installed before the launcher was checked")
+    )
+
+    async def resolved() -> MagicMock:
+        return native
+
+    with patch.object(
+        HostMesh, "_hy_host_mesh", new_callable=PropertyMock, side_effect=resolved
+    ):
+        with pytest.raises(
+            ValueError, match="collides with an endpoint name: attribute=_inner,"
+        ):
+            host.set_proc_launcher(LauncherWithInnerEndpoint).get()
+    native.set_proc_launcher.assert_not_called()
 
 
 @pytest.mark.timeout(60)

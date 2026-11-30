@@ -30,9 +30,9 @@ stdin carries commands to the helper. Startup and cleanup waits are bounded.
 Cleanup requests exit; on timeout it kills the child and makes a bounded wait
 to reap it. It closes stdin even if cleanup fails.
 
-Other cases check malformed tokens and invalid timeouts. A separate two-rank
-test publishes a mesh directly and checks that connecting preserves both
-actor ranks and selection by a dimension label.
+Other cases check malformed tokens, invalid timeouts and invalid actor
+classes. A separate two-rank test publishes a mesh directly and checks that
+connecting preserves both actor ranks and selection by a dimension label.
 """
 
 import base64
@@ -47,13 +47,15 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import cast, Literal, NamedTuple
+from unittest.mock import patch
 
 import monarch.actor
 import pytest
 import token_owner
+from monarch._src.actor import token as token_mod
 from monarch._src.actor.actor_mesh import ActorMesh
 from monarch._src.actor.token import connect, publish
-from monarch.actor import MeshFailure, this_host, this_proc
+from monarch.actor import Actor, endpoint, MeshFailure, this_host, this_proc
 from token_owner import Probe
 
 # Seconds allowed for helper startup, ordinary endpoint calls, and each
@@ -254,6 +256,33 @@ def test_a_malformed_token_is_rejected_before_connecting() -> None:
     # PYTK-1: see monarch_hyperactor/src/token.rs.
     with pytest.raises(ValueError, match="invalid token"):
         connect("not a token", Probe)
+
+
+class ProbeWithInnerEndpoint(Actor):
+    """Has an endpoint named like the mesh field `_inner`."""
+
+    @endpoint
+    async def _inner(self) -> None:
+        pass
+
+
+@pytest.mark.timeout(120)
+def test_an_invalid_class_is_rejected_before_connecting() -> None:
+    """A class that fails the actor-class checks raises `ValueError` before
+    the join is sent, even with a valid token (SA-5)."""
+    probe = this_proc().spawn("probe", Probe)
+    probe.initialized.get()
+    published = publish(probe)
+    with patch.object(
+        token_mod,
+        "connect_token",
+        side_effect=AssertionError("the join was sent before the class was checked"),
+    ) as binding:
+        with pytest.raises(
+            ValueError, match="collides with an endpoint name: attribute=_inner,"
+        ):
+            connect(published.token, ProbeWithInnerEndpoint)
+    binding.assert_not_called()
 
 
 @pytest.mark.timeout(120)
