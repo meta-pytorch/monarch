@@ -190,7 +190,8 @@ def test_instances_record_their_actor_class() -> None:
     assert root.actor_class is RootClientActor
     # Only a class can be recorded.
     with pytest.raises(TypeError):
-        root.actor_class = 1  # pyrefly: ignore [bad-assignment]
+        # pyrefly: ignore [bad-assignment]
+        root.actor_class = 1  # pyright: ignore[reportAttributeAccessIssue]
     assert root.actor_class is RootClientActor
     assert root.class_name == (
         f"{RootClientActor.__module__}.{RootClientActor.__qualname__}"
