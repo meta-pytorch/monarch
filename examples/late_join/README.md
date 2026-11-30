@@ -1,8 +1,8 @@
 # Connect a Python client to a running trainer
 
-This is the Python version of `hyperactor_remote/example/late_join.rs`, and it runs the same way: a trainer and clients as separate processes on one machine, in two tmux panes. Start the trainer first, let it make progress, then start a client. The client connects, reads the training state, changes the learning rate, reads the state again, and exits. The trainer keeps running, and another client can connect later.
+This is the Python version of `hyperactor_remote/example/rendezvous_late_join.rs`, and it runs the same way: a trainer and clients as separate processes on one machine, in two tmux panes. Start the trainer first, let it make progress, then start a client. The client connects, reads the training state, changes the learning rate, reads the state again, and exits. The trainer keeps running, and another client can connect later.
 
-The training loop is an ordinary thread. The trainer spawns a `Probe` actor on its own proc, publishes it with `publish()`, and writes the token string to a file. A client calls `connect(token, Probe)` and gets a reference to that probe; it then calls the probe's endpoints directly. Connecting does not create actors or add them to the probe's mesh.
+The training loop is an ordinary thread. The trainer spawns a `Probe` actor on its own proc, opens a rendezvous with `open_rendezvous()`, and writes the rendezvous's address and the probe's region to a file. It offers the probe with `serve()`, one offer per pairing, and offers it again as soon as a client pairs. If an offer can't be made or fails, the trainer logs the error, stops accepting clients and keeps training. A client calls `connect(address, Probe, actor=..., region=...)`, offering its own root client, and gets a reference to that probe; it then calls the probe's endpoints directly. The rendezvous checks that the offered mesh is a `Probe` mesh with the region the client read. The trainer names `Actor`, which every actor class extends, so any client's root client matches. The trainer gets a reference to the client's root client and logs its address. Connecting does not create actors or add them to the probe's mesh.
 
 ## Sending a function
 
@@ -12,7 +12,7 @@ The client changes the learning rate by sending a function, not a fixed message:
 probe.run.call_one(lambda state: state.set_learning_rate(rate))
 ```
 
-`Probe.run(fn)` calls `fn` on the trainer's live state, in the trainer's process. Any function a client sends runs there with the trainer's authority. Use trusted tokens on a trusted network; even in this single-host procedure, the TCP listeners are not restricted to local clients.
+`Probe.run(fn)` calls `fn` on the trainer's live state, in the trainer's process. Any function a client sends runs there with the trainer's authority. Use trusted addresses on a trusted network; even in this single-host procedure, the TCP listeners are not restricted to local clients.
 
 ## Embedding the probe in a real trainer
 
@@ -20,7 +20,7 @@ Two parts of `late_join.py` carry over to a real training script. The trainer's 
 
 ## Automated test
 
-The shell test is the one the Rust example uses. It runs the trainer and two clients directly, without tmux, checks both learning-rate changes, and checks that a client fails with exit status 1 on the old token after the trainer exits.
+The shell test is the one the Rust example uses. It runs the trainer and two clients directly, without tmux, checks both learning-rate changes, and checks that a client fails with exit status 1 on the old address after the trainer exits.
 
 ```sh
 cd ~/fbsource
@@ -69,7 +69,7 @@ buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -
   trainer --token-file "$LATE_JOIN_TOKEN"
 ```
 
-Wait for `trainer: token written to ...`, then at least one `trainer: step ...` line, printed every 25 steps (about every five seconds). The trainer starts with learning rate `0.01`.
+Wait for `trainer: address and region written to ...`, then at least one `trainer: step ...` line, printed every 25 steps (about every five seconds). The trainer starts with learning rate `0.01`.
 
 ## 4. Connect from the right pane
 
@@ -90,9 +90,9 @@ buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -
 echo "client exit status: $?"
 ```
 
-This client reads `0.05`, changes it to `0.02`, reads `0.02`, and exits with status `0`. The token accepts any number of clients, and a client's exit does not stop the trainer.
+This client reads `0.05`, changes it to `0.02`, reads `0.02`, and exits with status `0`. The trainer serves again as soon as each client pairs, so the address accepts any number of clients, and a client's exit does not stop the trainer.
 
-## 6. Stop the trainer and check the old token
+## 6. Stop the trainer and check the old address
 
 Press `Ctrl-C` in the trainer pane and wait for its prompt. Then, in the client pane:
 
@@ -102,7 +102,7 @@ buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -
 echo "client exit status: $?"
 ```
 
-The client times out waiting for an answer and exits with status `1`. A new trainer writes a new token; clients must use that one.
+The client waits about fifteen seconds for an answer, the ten-second timeout it passes to `connect` plus the rendezvous's five-second reply margin, then times out and exits with status `1`. A new trainer writes a new address; clients must use that one.
 
 ## 7. Close the demo session
 
