@@ -37,7 +37,7 @@ from monarch._rust_bindings.monarch_hyperactor.token import (
     create_token,
     PublishedToken,
 )
-from monarch._src.actor.actor_mesh import Actor, ActorMesh, context
+from monarch._src.actor.actor_mesh import _MeshInterface, Actor, ActorMesh, context
 
 TActor = TypeVar("TActor", bound=Actor)
 
@@ -84,11 +84,13 @@ def connect(
     queue until the publisher replies. `timeout` bounds that join, not later
     endpoint calls; it starts without waiting for an observation.
 
-    Invalid tokens or timeouts raise `ValueError` here, before sending.
-    A rejected connection raises `ValueError` from `initialized` and
+    Invalid tokens, timeouts or actor classes raise `ValueError` here, before
+    sending. A rejected connection raises `ValueError` from `initialized` and
     reply-bearing calls; no reply within the deadline raises `TimeoutError`
     there. A receive error or a token whose region disagrees with the published
     mesh raises `RuntimeError` there. Fire-and-forget broadcasts return no error.
     """
+    # SA-5: an invalid class is rejected before the join is sent.
+    interface = _MeshInterface.of(Class)
     inner, region = connect_token(context().actor_instance._as_rust(), token, timeout)
-    return cast(TActor, ActorMesh(Class, name, inner, region.as_shape(), None))
+    return cast(TActor, ActorMesh(interface, name, inner, region.as_shape(), None))

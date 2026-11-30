@@ -1688,12 +1688,18 @@ def _finish_queued_message(msg: "QueuedMessage", panic_flag: _QueuePanicFlag) ->
 #   `SyncInbox.next()` fails, the driver kills the actor, reporting the
 #   failure, and ends; cleanup joins it and returns a driver-exited or
 #   producer-lost error without running `__cleanup__`.
-# SA-5 (kind before spawn): on the ProcMesh route, `_actor_kind` decides an
-#   actor class's kind before the native spawn, and rejects a class whose
-#   endpoints mix kinds or whose hooks don't match it: a sync actor's
-#   `__cleanup__`, `__supervise__`, and delivery-failure hooks must be
-#   sync, and an async-endpoint actor's `__cleanup__` must be async. The
-#   root-client and low-level routes state `ActorKind.ASYNC`.
+# SA-5 (class checked before use): `_MeshInterface.of` checks an actor class
+#   before any native side effect that spawns it on the ProcMesh route,
+#   installs it as a proc launcher, or joins a mesh of it. It rejects a class
+#   that doesn't subclass `Actor` or that has an endpoint whose name a mesh
+#   already uses. Through `_actor_kind`, it decides the class's kind and
+#   rejects a class whose endpoints mix kinds or whose hooks don't match it:
+#   a sync actor's `__cleanup__`, `__supervise__`, and delivery-failure hooks
+#   must be sync, and an async-endpoint actor's `__cleanup__` must be async.
+#   An `ActorMesh` is built only from the record `of` returns, so no mesh
+#   wraps an unchecked class; unpickling prepares the record in the
+#   receiving process. The root-client and low-level routes state
+#   `ActorKind.ASYNC`.
 
 
 # HOT PATH: Be mindful of performance when making changes here.
@@ -2550,6 +2556,88 @@ class Actor(MeshTrait):
         ...
 
 
+@dataclass(frozen=True)
+class _EndpointSpec:
+    """An actor class's endpoint, resolved for attaching to a mesh."""
+
+    # The name the endpoint is attached under.
+    name: str
+    # How the mesh invokes the endpoint.
+    specifier: MethodSpecifier
+    # The signature of the endpoint's method.
+    signature: inspect.Signature
+    # How the endpoint propagates its results.
+    propagator: Propagator
+
+
+@dataclass(frozen=True)
+class _MeshInterface(Generic[T]):
+    """An actor class checked for use as an actor, with its endpoints
+    resolved and its kind decided.
+
+    `of` runs every check that building an `ActorMesh` of the class can fail.
+    `ActorMesh` is built only from an interface, so building a mesh can't
+    fail on its class, and no mesh wraps an unchecked one. Being usable as a mesh
+    is part of being an actor class, so a path that runs a class without
+    building a mesh of it, such as installing a proc launcher, checks it
+    too. Each path that runs or wraps a class prepares its interface before
+    its first side effect (SA-5).
+    """
+
+    # The actor class.
+    actor_class: Type[T]
+    # Its endpoints, in `dir` order.
+    endpoints: Tuple[_EndpointSpec, ...]
+    # Whether the native actor runs it as a sync or an async actor.
+    kind: ActorKind
+
+    @staticmethod
+    def of(Class: Type[T]) -> "_MeshInterface[T]":
+        """Check `Class` for use as an actor, resolve its endpoints and decide
+        its kind. Raise `TypeError` for a non-class. Raise `ValueError` for
+        a class that doesn't subclass `Actor`, for an endpoint whose name
+        a mesh already uses or whose signature can't be read, or for
+        endpoints and hooks that don't match the actor's kind (SA-5)."""
+        if not isinstance(Class, type):
+            raise TypeError(f"expected an actor class, got {type(Class).__name__}")
+        if not issubclass(Class, Actor):
+            raise ValueError(f"{Class} must subclass monarch.actor.Actor.")
+        endpoints: list[_EndpointSpec] = []
+        for attr_name in dir(Class):
+            attr_value = getattr(Class, attr_name, None)
+            if isinstance(attr_value, EndpointProperty):
+                # The ActorMesh builtin methods may clash with user-defined endpoints,
+                # check for this and raise an explainable error.
+                if ActorMesh._defines(attr_name):
+                    existing_attr = getattr(ActorMesh, attr_name, "an instance field")
+                    raise ValueError(
+                        "ActorMesh has an attribute that collides with an endpoint name: "
+                        f"attribute={attr_name}, ActorMesh.{attr_name}={existing_attr}, endpoint={attr_value}"
+                    )
+                # Convert string method name to appropriate MethodSpecifier
+                kind = (
+                    MethodSpecifier.ExplicitPort
+                    if attr_value._explicit_response_port
+                    else MethodSpecifier.ReturnsResponse
+                )
+                try:
+                    signature = inspect.signature(attr_value._method)
+                except (TypeError, ValueError) as error:
+                    raise ValueError(
+                        f"cannot read the signature of endpoint {attr_name} of {Class}: {error}"
+                    ) from error
+                endpoints.append(
+                    _EndpointSpec(
+                        name=attr_name,
+                        # pyrefly: ignore [bad-argument-count, bad-argument-type]
+                        specifier=kind(attr_name),
+                        signature=signature,
+                        propagator=attr_value._propagator,
+                    )
+                )
+        return _MeshInterface(Class, tuple(endpoints), _actor_kind(Class))
+
+
 class ActorMesh(MeshTrait, Generic[T]):
     """
     A group of actor instances of the same class.
@@ -2560,51 +2648,46 @@ class ActorMesh(MeshTrait, Generic[T]):
     endpoints for method invocation across the mesh.
     """
 
+    # The fields `__init__` sets on every mesh. Like the class's own
+    # attributes, they are names an endpoint can't use.
+    _FIELDS: frozenset[str] = frozenset(
+        {"__name__", "_mesh_name", "_interface", "_inner", "_shape", "_proc_mesh"}
+    )
+
     def __init__(
         self,
-        Class: Type[T],
+        interface: _MeshInterface[T],
         name: str,
         inner: "ActorMeshProtocol",
         shape: Shape,
         proc_mesh: "Optional[ProcMesh]",
     ) -> None:
         # Class name of the actor.
-        self.__name__: str = Class.__name__
+        self.__name__: str = interface.actor_class.__name__
         # The name user gives when spawning the mesh
         self._mesh_name = name
-        self._class: Type[T] = Class
+        # Kept so that slices are built without checking the class again.
+        self._interface: _MeshInterface[T] = interface
         self._inner: "ActorMeshProtocol" = inner
         self._shape = shape
         self._proc_mesh = proc_mesh
 
-        for attr_name in dir(self._class):
-            attr_value = getattr(self._class, attr_name, None)
-            if isinstance(attr_value, EndpointProperty):
-                # The ActorMesh builtin methods may clash with user-defined endpoints,
-                # check for this and raise an explainable error.
-                existing_attr = getattr(self, attr_name, None)
-                if not isinstance(existing_attr, NotAnEndpoint):
-                    raise ValueError(
-                        "ActorMesh has an attribute that collides with an endpoint name: "
-                        f"attribute={attr_name}, ActorMesh.{attr_name}={getattr(self, attr_name)}, endpoint={attr_value}"
-                    )
-                # Convert string method name to appropriate MethodSpecifier
-                kind = (
-                    MethodSpecifier.ExplicitPort
-                    if attr_value._explicit_response_port
-                    else MethodSpecifier.ReturnsResponse
-                )
-                setattr(
-                    self,
-                    attr_name,
-                    self._endpoint(
-                        # pyrefly: ignore [bad-argument-count, bad-argument-type]
-                        kind(attr_name),
-                        attr_value._method,
-                        attr_value._propagator,
-                    ),
-                )
-        _actor_kind(self._class)
+        for endpoint in interface.endpoints:
+            setattr(
+                self,
+                endpoint.name,
+                self._bind(endpoint.specifier, endpoint.signature, endpoint.propagator),
+            )
+
+    @classmethod
+    def _defines(cls, name: str) -> bool:
+        """Whether every mesh already has an attribute `name`: one of its
+        fields, or an attribute of its class."""
+        return name in cls._FIELDS or any(name in vars(base) for base in cls.__mro__)
+
+    @property
+    def _class(self) -> Type[T]:
+        return self._interface.actor_class
 
     def __getattr__(self, attr: str) -> NotAnEndpoint:
         if attr in dir(self._class):
@@ -2617,20 +2700,28 @@ class ActorMesh(MeshTrait, Generic[T]):
         impl: Callable[Concatenate[Any, P], Awaitable[R]],
         propagator: Propagator,
     ) -> Any:
+        return self._bind(name, inspect.signature(impl), propagator)
+
+    def _bind(
+        self,
+        name: MethodSpecifier,
+        signature: inspect.Signature,
+        propagator: Propagator,
+    ) -> ActorEndpoint:
         return ActorEndpoint(
             self._inner,
             name,
             self._shape,
             self._mesh_name,
-            inspect.signature(impl),
+            signature,
             self._proc_mesh,
             propagator,
         )
 
     def __reduce_ex__(
         self, protocol: Any
-    ) -> "Tuple[Type[ActorMesh[T]], Tuple[Any, ...]]":
-        return ActorMesh, (
+    ) -> "Tuple[Callable[..., ActorMesh[T]], Tuple[Any, ...]]":
+        return _unpickle_actor_mesh, (
             self._class,
             self._mesh_name,
             self._inner,
@@ -2649,7 +2740,9 @@ class ActorMesh(MeshTrait, Generic[T]):
 
     def _new_with_shape(self, shape: Shape) -> "ActorMesh[T]":
         sliced = self._inner.new_with_region(shape.region)
-        return ActorMesh(self._class, self._mesh_name, sliced, shape, self._proc_mesh)
+        return ActorMesh(
+            self._interface, self._mesh_name, sliced, shape, self._proc_mesh
+        )
 
     def __repr__(self) -> str:
         return f"ActorMesh(class={self._class}, shape={self._shape}), inner={type(self._inner)})"
@@ -2716,6 +2809,18 @@ class ActorMesh(MeshTrait, Generic[T]):
         if not isinstance(self._inner, PythonActorMesh):
             raise TypeError(f"not a native actor mesh: {self._inner!r}")
         return self._inner
+
+
+def _unpickle_actor_mesh(
+    Class: Type[T],
+    name: str,
+    inner: "ActorMeshProtocol",
+    shape: Shape,
+    proc_mesh: "Optional[ProcMesh]",
+) -> ActorMesh[T]:
+    """Rebuild a mesh received by pickle. The record isn't pickled, so the
+    class is checked again in this process (SA-5)."""
+    return ActorMesh(_MeshInterface.of(Class), name, inner, shape, proc_mesh)
 
 
 class ActorError(Exception):
