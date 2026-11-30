@@ -15,14 +15,23 @@ This program has two roles, run in separate processes:
   rate by sending a function that runs inside the trainer, reads the state
   again, and exits. The trainer keeps running.
 
-The trainer spawns a `Probe` actor on its own proc and publishes it with
-`publish()`, writing the token string to a file. A client reads the file and
-calls `connect(token, Probe)` to get a reference to that same probe. Clients
-do not own the trainer or become its controller, and connecting does not add
-actors to the probe's mesh.
+The trainer spawns a `Probe` actor on its own proc, opens a rendezvous with
+`open_rendezvous()`, and writes the rendezvous's address and the probe's
+region to a file. It then offers the probe with `serve()`, one offer per
+pairing. As soon as a client pairs, it offers the probe again, so a later
+client can pair while an earlier one is still calling the probe. If an
+offer can't be made or fails, the trainer logs the error, stops accepting
+clients and keeps training. A client
+reads the file and calls `connect(address, Probe, ...)`, offering its own
+root client, to get a reference to that same probe. The rendezvous checks
+that the offered mesh is a `Probe` mesh with the region the client read; the
+trainer names `Actor`, so any client's root client matches. The trainer gets
+a reference to the client's root client and logs its address. Clients do not
+own the trainer or become its controller, and connecting does not add actors
+to the probe's mesh.
 
 `Probe.run(fn)` calls `fn` on the trainer's live state, in the trainer's
-process, with the trainer's authority. Use trusted tokens on a trusted
+process, with the trainer's authority. Use trusted addresses on a trusted
 network.
 """
 
@@ -33,15 +42,25 @@ import time
 from typing import Callable, cast, TypeVar
 
 import monarch.actor
+from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Region
 from monarch._src.actor.actor_mesh import ActorMesh
-from monarch._src.actor.token import connect, publish, PublishedToken
-from monarch.actor import Actor, enable_transport, endpoint, MeshFailure, this_proc
+from monarch._src.actor.rendezvous import connect, open_rendezvous, serve
+from monarch.actor import (
+    Actor,
+    context,
+    enable_transport,
+    endpoint,
+    MeshFailure,
+    this_proc,
+)
 
 TResult = TypeVar("TResult")
 
 # Delay between simulated training steps, in seconds.
 STEP_INTERVAL = 0.2
-# Maximum time the client waits for the connection reply or a probe reply.
+# How long the rendezvous holds the client's connection request, and the
+# limit on each probe reply, in seconds. The client waits for the connection
+# reply up to this plus the rendezvous's reply margin, five seconds by default.
 REPLY_TIMEOUT = 10.0
 
 
@@ -103,9 +122,23 @@ def train_forever() -> None:
             say(f"trainer: step {step} loss {loss:.4f} learning rate {rate}")
 
 
-def report_peers(published: PublishedToken) -> None:
+def serve_clients(address: str, probe: Probe) -> None:
+    # A client offers its root client, a single actor in no mesh, so expect
+    # the scalar region. Naming `Actor` accepts any class. Each `serve` offers
+    # the probe to one client. The loop serves again as soon as that client
+    # pairs, while it may still be calling the probe.
+    root_client = Extent([], []).region
     while True:
-        say(f"trainer: client {published.next_peer().get()} connected")
+        try:
+            client = serve(address, Actor, actor=probe, region=root_client)
+            client.initialized.get()
+        except RuntimeError as e:
+            # A post or result failure here would recur on another offer: the
+            # rendezvous or this process is stopping, or the fixed offer can't
+            # be encoded. Stop accepting clients; training continues.
+            say(f"trainer: no longer accepting clients: {e}")
+            return
+        say(f"trainer: client {client.actor_addrs()[0]} connected")
 
 
 def log_fault(failure: MeshFailure) -> None:
@@ -120,19 +153,27 @@ def run_trainer(token_file: str) -> None:
     # `this_proc()` is this process, so the probe shares `STATE` with the loop.
     probe = this_proc().spawn("probe", Probe)
     probe.initialized.get()
-    published = publish(probe)
+    # Clients need the address to meet at and the probe's exact region.
+    address = open_rendezvous()
     with open(token_file, "w") as f:
-        f.write(published.token + "\n")
-    say(f"trainer: token written to {token_file}")
+        f.write(f"{address}\n{probe.region}\n")
+    say(f"trainer: address and region written to {token_file}")
 
-    threading.Thread(target=report_peers, args=(published,), daemon=True).start()
+    threading.Thread(target=serve_clients, args=(address, probe), daemon=True).start()
     threading.Event().wait()
 
 
 def run_client(token_file: str, learning_rate: float) -> None:
+    # A scalar region prints as an empty line, so split lines, not words.
     with open(token_file) as f:
-        token = f.read().strip()
-    probe = connect(token, Probe, timeout=REPLY_TIMEOUT)
+        address, region_text = f.read().splitlines()
+    probe = connect(
+        address,
+        Probe,
+        actor=context().actor_instance,
+        region=Region.from_str(region_text),
+        timeout=REPLY_TIMEOUT,
+    )
     # The reference names the probe's mesh locally; this sends no message.
     say(f"client: connected; probe is {cast(ActorMesh, probe)._name.get()}")
 
