@@ -40,9 +40,9 @@ from monarch._rust_bindings.monarch_hyperactor.shape import Region, Shape, Slice
 from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure
 from monarch._src.actor.actor_mesh import (
     _Actor,
-    _actor_kind,
     _create_endpoint_message,
     _Lazy,
+    _MeshInterface,
     Actor,
     ActorInitArgs,
     ActorMesh,
@@ -521,12 +521,8 @@ class ProcMesh(MeshTrait):
         *args: Any,
         **kwargs: Any,
     ) -> TActor:
-        if not issubclass(Class, Actor):
-            raise ValueError(
-                f"{Class} must subclass monarch.service.Actor to spawn it."
-            )
-        # SA-5: a mismatched class is rejected before any native side effect.
-        kind = _actor_kind(Class)
+        # SA-5: an invalid class is rejected before any native side effect.
+        interface = _MeshInterface.of(Class)
 
         instance = context().actor_instance
         # The default name used has a UUID appended to it that is not useful for debugging.
@@ -560,12 +556,12 @@ class ProcMesh(MeshTrait):
             name,
             _Actor,
             init_message,
-            kind,
+            interface.kind,
             emulated=False,
             supervision_display_name=supervision_display_name,
         )
 
-        mesh = ActorMesh(Class, name, actor_mesh, self._region.as_shape(), self)
+        mesh = ActorMesh(interface, name, actor_mesh, self._region.as_shape(), self)
         self._pending_actor_spawns.append(mesh)
 
         # We don't start the supervision polling loop until the first call to

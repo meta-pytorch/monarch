@@ -19,8 +19,8 @@ from monarch._rust_bindings.monarch_hyperactor.proc_mesh import ProcMesh as HyPr
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Point, Region
 from monarch._src.actor.actor_mesh import (
     _Actor,
-    _actor_kind,
     _Lazy,
+    _MeshInterface,
     ActorInitArgs,
     context,
 )
@@ -464,7 +464,8 @@ class HostMesh(MeshTrait):
         """
         if not (isinstance(launcher, type) and issubclass(launcher, ProcLauncher)):
             raise TypeError(f"{launcher!r} is not a ProcLauncher subclass")
-        kind = _actor_kind(launcher)
+        # SA-5: an invalid launcher is rejected before it is installed.
+        kind = _MeshInterface.of(launcher).kind
         init_args = pickle(
             (
                 (

@@ -54,6 +54,7 @@ from monarch._rust_bindings.monarch_hyperactor.testing import (
 )
 from monarch._src.actor import actor_mesh
 from monarch._src.actor.actor_mesh import (
+    _MeshInterface,
     ActorError,
     ActorMesh,
     Channel,
@@ -234,6 +235,163 @@ def test_instance_region_and_mesh_actor_class() -> None:
         regions = [region for _, region in strided.own_region.call().get().items()]
         assert regions == ["1+self=1/2", "3+self=1/2"]
     finally:
+        procs.stop().get()
+
+
+@pytest.mark.timeout(60)
+def test_building_from_an_interface_or_slicing_does_not_check_again() -> None:
+    """A mesh built from a prepared interface, and a slice of it, reuse the
+    interface instead of preparing it again, so neither can fail. Their
+    endpoints reach the mesh they are given."""
+    procs = this_host().spawn_procs(per_host={"gpus": 2})
+    try:
+        mesh = procs.spawn("prepared", WhoAmI)
+        mesh.initialized.get()
+        addrs = [addr for _, addr in mesh.actor_id.call().get().items()]
+        native = cast(ActorMesh[WhoAmI], mesh)
+        interface = _MeshInterface.of(WhoAmI)
+        with unittest.mock.patch.object(
+            _MeshInterface, "of", side_effect=AssertionError("prepared again")
+        ):
+            built = cast(
+                WhoAmI,
+                ActorMesh(interface, "prepared", native._inner, native._shape, None),
+            )
+            second = built.slice(gpus=1)
+        assert built.actor_class is WhoAmI
+        assert [addr for _, addr in built.actor_id.call().get().items()] == addrs
+        assert second.actor_class is WhoAmI
+        assert second.actor_id.call_one().get() == addrs[1]
+    finally:
+        procs.stop().get()
+
+
+@pytest.mark.timeout(60)
+def test_reserved_fields_are_the_fields_a_mesh_sets() -> None:
+    """`ActorMesh._FIELDS` names exactly the attributes `__init__` sets besides
+    endpoints, so no endpoint can be attached over a field (SA-5)."""
+    mesh = cast(ActorMesh[WhoAmI], this_proc().spawn("fields", WhoAmI))
+    endpoints = {endpoint.name for endpoint in mesh._interface.endpoints}
+    assert endpoints == {"actor_id"}
+    assert set(vars(mesh)) - endpoints == ActorMesh._FIELDS
+
+
+class FieldNamedEndpoint(Actor):
+    """Has an endpoint named like one of a mesh's fields."""
+
+    @endpoint
+    def _inner(self) -> None:
+        pass
+
+
+class MethodNamedEndpoint(Actor):
+    """Has an endpoint named like one of a mesh's methods."""
+
+    @endpoint
+    def _python_actor_mesh(self) -> None:
+        pass
+
+
+class MixedKindEndpoints(Actor):
+    """Mixes a sync endpoint with an async one."""
+
+    @endpoint
+    def sync_ping(self) -> None:
+        pass
+
+    @endpoint
+    async def async_ping(self) -> None:
+        pass
+
+
+class UnreadableSignatureEndpoint(Actor):
+    """Has an endpoint whose method's `__signature__` isn't a signature."""
+
+    async def _unreadable(self) -> None:
+        pass
+
+    _unreadable.__dict__["__signature__"] = "not a signature"
+    unreadable = endpoint(_unreadable)
+
+
+@pytest.mark.parametrize(
+    "actor_class,match",
+    [
+        (int, "must subclass monarch.actor.Actor"),
+        (FieldNamedEndpoint, "collides with an endpoint name: attribute=_inner,"),
+        (
+            MethodNamedEndpoint,
+            "collides with an endpoint name: attribute=_python_actor_mesh,",
+        ),
+        (MixedKindEndpoints, "mixes both async and sync"),
+        (
+            UnreadableSignatureEndpoint,
+            "cannot read the signature of endpoint unreadable",
+        ),
+    ],
+)
+def test_preparing_an_interface_checks_the_class(actor_class: type, match: str) -> None:
+    """Preparing an interface refuses a class that isn't an actor class, an
+    endpoint whose name a mesh already uses, whether a field or a method, an
+    endpoint whose signature can't be read, and endpoints of mixed kinds
+    (SA-5)."""
+    with pytest.raises(ValueError, match=match):
+        _MeshInterface.of(actor_class)
+
+
+def test_preparing_an_interface_requires_a_class() -> None:
+    """A non-class raises `TypeError` before endpoint inspection (SA-5)."""
+    not_a_class: Any = 42
+    with pytest.raises(TypeError, match="expected an actor class, got int"):
+        _MeshInterface.of(not_a_class)
+
+
+class SyncPing(Actor):
+    """A sync actor."""
+
+    @endpoint
+    def ping(self) -> str:
+        return "base"
+
+
+class AsyncPong(Actor):
+    """An async actor."""
+
+    @endpoint
+    async def pong(self) -> str:
+        return "pong"
+
+
+class PingRelay(Actor):
+    """Calls `ping` on the mesh it is sent."""
+
+    @endpoint
+    async def relay(self, target: SyncPing) -> str:
+        return await target.ping.call_one()
+
+
+@pytest.mark.timeout(60)
+def test_a_class_valid_only_with_its_body_works_by_value() -> None:
+    """A function-local class is sent by value. Cloudpickle builds it from its
+    bases before installing its body, so a check made as the class is
+    created would see endpoints of mixed kinds: the bases have a sync `ping`
+    and an async `pong`, and only the body makes `ping` async. Spawning the
+    class, and calling it through its mesh from an actor in another process,
+    checks only the complete class (SA-5)."""
+
+    class BodyMakesPingAsync(SyncPing, AsyncPong):
+        @endpoint
+        async def ping(self) -> str:
+            return "body"
+
+    procs = this_host().spawn_procs(per_host={"gpus": 1})
+    relay_procs = this_host().spawn_procs(per_host={"gpus": 1})
+    try:
+        targets = procs.spawn("by_value", BodyMakesPingAsync)
+        relay = relay_procs.spawn("relay", PingRelay)
+        assert relay.relay.call_one(targets).get() == "body"
+    finally:
+        relay_procs.stop().get()
         procs.stop().get()
 
 
