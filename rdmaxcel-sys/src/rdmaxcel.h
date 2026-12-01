@@ -9,6 +9,8 @@
 #ifndef RDMAXCEL_H
 #define RDMAXCEL_H
 
+#include <stddef.h>
+
 #include <cuda.h>
 #include <cuda_runtime.h>
 #include <infiniband/efadv.h>
