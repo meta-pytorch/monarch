@@ -8,18 +8,24 @@
 
 #include "rdmaxcel.h"
 #include <cuda.h>
+#include <endian.h>
+#include <stdio.h>
 #include <unistd.h>
 #include <algorithm>
 #include <cerrno>
 #include <exception>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "driver_api.h"
+#include "infiniband/mlx5dv.h"
+#include "infiniband/verbs.h"
 #include "mlx5_ifc_subset.h"
 
 namespace {
