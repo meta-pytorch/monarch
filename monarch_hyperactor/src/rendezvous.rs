@@ -9,11 +9,13 @@
 //! Python's `serve` and `connect`: a rendezvous-facilitated exchange of actor
 //! mesh references.
 //!
-//! An actor opens a rendezvous and hands out its address. Each `serve`
-//! offers a mesh reference through it, and each `connect` asks for that
-//! reference while offering one of its own. Every call names the class and
-//! region it expects of the other side's mesh. The rendezvous checks both
-//! expectations, then swaps the two references.
+//! An actor opens a rendezvous and hands out its address. Python uses a
+//! `RendezvousAddr` for calls and its text form when passing it to another
+//! process. Each `serve` offers a mesh reference through the rendezvous, and
+//! each `connect` asks for that reference while offering one of its own.
+//! Every call names the class and region it expects of the other side's
+//! mesh. The rendezvous checks both expectations, then swaps the two
+//! references.
 //!
 //! Both calls return a pending mesh at once, built from the region the call
 //! expects. Calls on it queue until the pairing supplies the reference.
@@ -34,9 +36,11 @@
 //!
 //! ## Token-join invariants (TJ-*)
 //!
-//! - **TJ-1 (check before sending).** An invalid address or timeout, or an
-//!   offered instance that isn't the caller's own, raises `ValueError`
-//!   before anything is sent. An offer that is neither a mesh nor an
+//! - **TJ-1 (check before sending).** `RendezvousAddr.from_str` checks the
+//!   address text and raises `ValueError` if it cannot be parsed. Passing
+//!   text to `serve` or `connect` raises `TypeError` before sending. An
+//!   invalid timeout or an offered instance that isn't the caller's own
+//!   raises `ValueError` before sending. An offer that is neither a mesh nor an
 //!   instance raises `TypeError`, also before sending. An expected class is
 //!   checked before sending too: Python calls `_MeshInterface.of` on it
 //!   before the binding (SA-5 in `actor_mesh.py`), which raises `TypeError`
@@ -77,6 +81,8 @@
 
 mod exchange;
 
+use hyperactor_remote::rendezvous::RendezvousAddr;
+use monarch_types::MapPyErr;
 use pyo3::prelude::*;
 use pyo3::types::PyType;
 
@@ -89,14 +95,48 @@ use crate::actor_mesh::PythonActorMesh;
 use crate::context::PyInstance;
 use crate::shape::PyRegion;
 
+/// A parsed rendezvous address, `id@location`: a supported transport, a
+/// location you can dial, and no `?join=` suffix. Parsing checks the
+/// address's form, not that a rendezvous is running there; `connect` finds
+/// that out.
+#[pyclass(
+    name = "RendezvousAddr",
+    module = "monarch._rust_bindings.monarch_hyperactor.rendezvous",
+    frozen
+)]
+struct PyRendezvousAddr {
+    inner: RendezvousAddr,
+}
+
+#[pymethods]
+impl PyRendezvousAddr {
+    /// Parse address text with the native rendezvous parser (TJ-1, RDV-9).
+    #[staticmethod]
+    fn from_str(text: &str) -> PyResult<Self> {
+        let inner = text.parse::<RendezvousAddr>().map_pyerr()?;
+        Ok(Self { inner })
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+
+    /// Restore the address through the same parser after crossing an endpoint.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
+        let from_str = py.get_type::<Self>().getattr("from_str")?;
+        Ok((from_str, (self.inner.to_string(),)))
+    }
+}
+
 /// Open a rendezvous owned by the calling actor and return its address.
 ///
 /// Called by Python's `open_rendezvous()`. `instance` is the calling actor,
 /// or the process's root client outside an actor. Stopping that actor stops
 /// the rendezvous. A stopping or ended actor raises `RuntimeError` (TJ-4).
 #[pyfunction]
-fn open_rendezvous(instance: &PyInstance) -> PyResult<String> {
-    Opened::from_python(instance)?.register()
+fn open_rendezvous(instance: &PyInstance) -> PyResult<PyRendezvousAddr> {
+    let inner = Opened::from_python(instance)?.register();
+    Ok(PyRendezvousAddr { inner })
 }
 
 /// Post one offer at `address` and return the connector's mesh, pending.
@@ -109,27 +149,28 @@ fn open_rendezvous(instance: &PyInstance) -> PyResult<String> {
 #[pyfunction]
 fn serve(
     instance: &PyInstance,
-    address: &str,
+    address: &PyRendezvousAddr,
     offered: Offered<'_>,
     expects: PyRegion,
     expects_class: &Bound<'_, PyType>,
 ) -> PyResult<PythonActorMesh> {
     // TJ-1/TJ-5: every check precedes posting the offer.
-    ServeArgs::from_python(instance, address, offered, expects, expects_class)?.post(instance)
+    ServeArgs::from_python(instance, &address.inner, offered, expects, expects_class)?
+        .post(instance)
 }
 
 /// Ask for the mesh offered at `address`, offering `offered` in return, and
 /// return it, pending.
 ///
-/// Called by Python's `connect()`. Raise `ValueError` for an invalid timeout,
-/// address or offer before sending (TJ-1). The returned mesh has region
+/// Called by Python's `connect()`. Raise `ValueError` for an invalid timeout
+/// or offer before sending (TJ-1). The returned mesh has region
 /// `expects`; a rejection, an expiry, or a region or class mismatch fails
 /// it, not the caller (TJ-2, TJ-3, TJ-6). The timeout bounds the pairing,
 /// not endpoint calls.
 #[pyfunction]
 fn connect(
     instance: &PyInstance,
-    address: &str,
+    address: &PyRendezvousAddr,
     offered: Offered<'_>,
     expects: PyRegion,
     expects_class: &Bound<'_, PyType>,
@@ -138,7 +179,7 @@ fn connect(
     // TJ-1: every check precedes sending.
     ConnectArgs::from_python(
         instance,
-        address,
+        &address.inner,
         offered,
         expects,
         expects_class,
@@ -148,6 +189,7 @@ fn connect(
 }
 
 pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyRendezvousAddr>()?;
     for function in [
         wrap_pyfunction!(open_rendezvous, module)?,
         wrap_pyfunction!(serve, module)?,

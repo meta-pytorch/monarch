@@ -4,11 +4,27 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
+from typing import final
+
 from monarch._rust_bindings.monarch_hyperactor.actor_mesh import PythonActorMesh
 from monarch._rust_bindings.monarch_hyperactor.context import Instance
 from monarch._rust_bindings.monarch_hyperactor.shape import Region
 
-def open_rendezvous(instance: Instance) -> str:
+@final
+class RendezvousAddr:
+    """A parsed rendezvous address, `id@location`: a supported transport, a
+    location you can dial, and no `?join=` suffix. Parsing checks the
+    address's form, not that a rendezvous is running there; `connect` finds
+    that out."""
+
+    @staticmethod
+    def from_str(text: str) -> RendezvousAddr:
+        """Parse the published address, or raise `ValueError`."""
+        ...
+
+    def __str__(self) -> str: ...
+
+def open_rendezvous(instance: Instance) -> RendezvousAddr:
     """Open a rendezvous owned by the actor represented by `instance`.
 
     Called by Python's `open_rendezvous()`, which supplies the calling actor's
@@ -20,7 +36,7 @@ def open_rendezvous(instance: Instance) -> str:
 
 def serve(
     instance: Instance,
-    address: str,
+    address: RendezvousAddr,
     offered: Instance | tuple[PythonActorMesh, type],
     expects: Region,
     expects_class: type,
@@ -41,7 +57,7 @@ def serve(
 
 def connect(
     instance: Instance,
-    address: str,
+    address: RendezvousAddr,
     offered: Instance | tuple[PythonActorMesh, type],
     expects: Region,
     expects_class: type,
@@ -51,7 +67,7 @@ def connect(
 
     Called by Python's `connect()`. `offered` is a mesh with its Python class,
     or `instance` itself, offered over its one-rank region. Raise `ValueError`
-    for an invalid timeout, address or offer, including another instance,
+    for an invalid timeout or offer, including another instance,
     before sending. A rejection, an expiry, or a region or class mismatch
     fails the returned mesh, not the caller.
     """

@@ -17,8 +17,8 @@ The driver is the client, and it launches the workers the way a scheduler would.
    ```
 
    Each `serve` returns a pending `Generator` mesh at once.
-2. It starts N workers, giving each only the address and its index.
-3. Each worker spawns its `Generator` on its own proc, so the generator runs inside the process the scheduler started. It then connects, offering its generator and taking the driver's root client in return:
+2. It starts N workers, passing each `str(address)` and its index on the command line.
+3. Each worker parses that text with `RendezvousAddr.from_str`. It spawns its `Generator` on its own proc, so the generator runs inside the process the scheduler started. It then connects, offering its generator and taking the driver's root client in return:
 
    ```python
    connect(address, Actor, actor=generator, region=Extent([], []).region, timeout=...)

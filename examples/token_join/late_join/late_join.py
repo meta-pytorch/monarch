@@ -21,8 +21,8 @@ region to a file. It then offers the probe with `serve()`, one offer per
 pairing. As soon as a client pairs, it offers the probe again, so a later
 client can pair while an earlier one is still calling the probe. If an
 offer can't be made or fails, the trainer logs the error, stops accepting
-clients and keeps training. A client
-reads the file and calls `connect(address, Probe, ...)`, offering its own
+clients and keeps training. A client parses the address and region from the
+file and calls `connect(address, Probe, ...)`, offering its own
 root client, to get a reference to that same probe. The rendezvous checks
 that the offered mesh is a `Probe` mesh with the region the client read; the
 trainer names `Actor`, so any client's root client matches. The trainer gets
@@ -44,7 +44,12 @@ from typing import Callable, cast, TypeVar
 import monarch.actor
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Region
 from monarch._src.actor.actor_mesh import ActorMesh
-from monarch._src.actor.rendezvous import connect, open_rendezvous, serve
+from monarch._src.actor.rendezvous import (
+    connect,
+    open_rendezvous,
+    RendezvousAddr,
+    serve,
+)
 from monarch.actor import (
     Actor,
     context,
@@ -122,7 +127,7 @@ def train_forever() -> None:
             say(f"trainer: step {step} loss {loss:.4f} learning rate {rate}")
 
 
-def serve_clients(address: str, probe: Probe) -> None:
+def serve_clients(address: RendezvousAddr, probe: Probe) -> None:
     # A client offers its root client, a single actor in no mesh, so expect
     # the scalar region. Naming `Actor` accepts any class. Each `serve` offers
     # the probe to one client. The loop serves again as soon as that client
@@ -166,7 +171,8 @@ def run_trainer(token_file: str) -> None:
 def run_client(token_file: str, learning_rate: float) -> None:
     # A scalar region prints as an empty line, so split lines, not words.
     with open(token_file) as f:
-        address, region_text = f.read().splitlines()
+        address_text, region_text = f.read().splitlines()
+    address = RendezvousAddr.from_str(address_text)
     probe = connect(
         address,
         Probe,

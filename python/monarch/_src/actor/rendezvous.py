@@ -55,10 +55,11 @@ endpoints, and the rendezvous checks both the class and the region: the
 offered mesh must offer that class or a subclass of it.
 
 The server opens a rendezvous and writes its address and the probe's
-region to a file the connector can read. It offers the probe's mesh in
-exchange for any mesh with the scalar region. It names `Actor` because it
-only wants the address of whoever joins. The connector below offers its
-own instance, so `client.actor_addrs()` gives the connector's address.
+region as text to a file the connector can read. It offers the probe's
+mesh in exchange for any mesh with the scalar region. It names `Actor`
+because it only wants the address of whoever joins. The connector below
+offers its own instance, so `client.actor_addrs()` gives the connector's
+address.
 
 ```python
 from pathlib import Path
@@ -76,20 +77,21 @@ client.initialized.get()
 print(client.actor_addrs()[0])
 ```
 
-The connector runs in a separate process. Here it chooses to offer its
-root client, which has the scalar region, and asks for a `Probe` with
-the region it read from the file.
+The connector runs in a separate process. It parses the address and
+region from the file, offers its root client, and asks for a `Probe` with
+that region.
 
 ```python
 from pathlib import Path
 
 from monarch._rust_bindings.monarch_hyperactor.shape import Region
-from monarch._src.actor.rendezvous import connect
+from monarch._src.actor.rendezvous import connect, RendezvousAddr
 from monarch.actor import context
 
-address, probe_region = Path("probe.address").read_text(encoding="utf-8").splitlines()
+address_text, region_text = Path("probe.address").read_text(encoding="utf-8").splitlines()
+address = RendezvousAddr.from_str(address_text)
 probe: Probe = connect(
-    address, Probe, actor=context().actor_instance, region=Region.from_str(probe_region)
+    address, Probe, actor=context().actor_instance, region=Region.from_str(region_text)
 )
 print(probe.snapshot.call_one().get())
 ```
@@ -98,6 +100,9 @@ print(probe.snapshot.call_one().get())
 from typing import cast, TypeVar
 
 from monarch._rust_bindings.monarch_hyperactor import rendezvous as _rendezvous
+from monarch._rust_bindings.monarch_hyperactor.rendezvous import (
+    RendezvousAddr as RendezvousAddr,
+)
 from monarch._rust_bindings.monarch_hyperactor.shape import Region
 from monarch._src.actor.actor_mesh import (
     _MeshInterface,
@@ -113,18 +118,21 @@ T = TypeVar("T", bound=Actor)
 DEFAULT_TIMEOUT: float = 10.0
 
 
-def open_rendezvous() -> str:
+def open_rendezvous() -> RendezvousAddr:
     """Open a rendezvous owned by the calling actor and return its address.
 
-    Hand the address to connectors before the first `serve`. The calling
-    actor owns the rendezvous, or the process's root client outside an actor.
-    Stopping that actor stops the rendezvous. A stopping or ended actor
-    raises `RuntimeError`.
+    Hand the address to connectors before the first `serve`. Use `str(address)`
+    to share it as text and `RendezvousAddr.from_str` to read that text. The
+    calling actor owns the rendezvous, or the process's root client outside
+    an actor. Stopping that actor stops the rendezvous. A stopping or ended
+    actor raises `RuntimeError`.
     """
     return _rendezvous.open_rendezvous(context().actor_instance._as_rust())
 
 
-def serve(address: str, Peer: type[T], *, actor: Actor | Instance, region: Region) -> T:
+def serve(
+    address: RendezvousAddr, Peer: type[T], *, actor: Actor | Instance, region: Region
+) -> T:
     """Offer `actor` at `address` and return the connector's mesh, pending.
 
     `address` must come from `open_rendezvous()` called by this same actor;
@@ -143,12 +151,12 @@ def serve(address: str, Peer: type[T], *, actor: Actor | Instance, region: Regio
     class other than the expected one, after that connector has taken the
     offer.
 
-    These raise here, before anything is posted. A `Peer` that isn't a class
-    raises `TypeError`, and one that isn't an actor class or can't be a mesh
-    raises `ValueError`. A pending mesh offered as `actor` raises
-    `ValueError`; wait for its `initialized` first. An instance other than
-    the caller's own raises `ValueError`, and an `actor` that is neither a
-    mesh nor an instance raises `TypeError`.
+    These raise here, before anything is posted. Passing address text or a
+    `Peer` that isn't a class raises `TypeError`. A class that isn't an actor
+    class or can't be a mesh raises `ValueError`. A pending mesh offered as
+    `actor` raises `ValueError`; wait for its `initialized` first. An
+    instance other than the caller's own raises `ValueError`, and an `actor`
+    that is neither a mesh nor an instance raises `TypeError`.
 
     A rendezvous that stopping has closed to new messages refuses the offer,
     and `serve` raises `RuntimeError` here. The opener waits, for a bounded
@@ -177,7 +185,7 @@ def serve(address: str, Peer: type[T], *, actor: Actor | Instance, region: Regio
 
 
 def connect(
-    address: str,
+    address: RendezvousAddr,
     Served: type[T],
     *,
     actor: Actor | Instance,
@@ -199,14 +207,14 @@ def connect(
     Cancelling a wait on `initialized` leaves the request running, so a later
     wait on the same mesh still sees the pairing.
 
-    These raise here, before sending. An invalid address or timeout raises
-    `ValueError`. A `Served` that isn't a class raises `TypeError`, and one
-    that isn't an actor class or can't be a mesh raises `ValueError`. A
-    pending mesh offered as `actor` raises `ValueError`, as does an instance
-    other than the caller's own, and an `actor` that is neither a mesh nor
-    an instance raises `TypeError`. `Region(labels, slice)`,
-    `Region.from_str` and unpickling raise `ValueError` for a region's bad
-    parts when it is built.
+    These raise here, before sending. Passing address text raises `TypeError`.
+    An invalid timeout raises `ValueError`. A `Served` that isn't a class
+    raises `TypeError`, and one that isn't an actor class or can't be a mesh
+    raises `ValueError`. A pending mesh offered as `actor` raises
+    `ValueError`, as does an instance other than the caller's own, and an
+    `actor` that is neither a mesh nor an instance raises `TypeError`.
+    `Region(labels, slice)`, `Region.from_str` and unpickling raise
+    `ValueError` for a region's bad parts when it is built.
 
     Later failures arrive through `initialized` and reply-bearing calls. A
     connection the rendezvous refuses raises `ValueError` there. It refuses
