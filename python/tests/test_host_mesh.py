@@ -72,6 +72,7 @@ from monarch._src.job.telemetry_actor import TelemetryActor
 from monarch.actor import MeshFailure
 from monarch.config import configured, parametrize_config
 from monarch.distributed_telemetry.engine import QueryEngine
+from rdma_test_utils import requires_native_rdma
 from scoped_state import scoped_state
 
 
@@ -2439,6 +2440,7 @@ def test_client_attach_addr_this_host_spawns_locally() -> None:
         assert relay.relay.call_one("through-remote").get() == "through-remote"
 
 
+@requires_native_rdma
 @pytest.mark.timeout(300)
 def test_rdma_singleton_survives_requester_and_resets_with_host() -> None:
     """The per-proc `rdma_manager` singleton is owned by the host.
