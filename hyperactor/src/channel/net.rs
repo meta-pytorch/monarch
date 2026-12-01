@@ -4458,6 +4458,92 @@ mod tests {
         }
     }
 
+    /// Yields `DuplexStream`s to the accept loop as the test sends
+    /// them, so a test can open a connection after an earlier one has
+    /// ended.
+    struct ChannelListener {
+        streams: tokio::sync::mpsc::UnboundedReceiver<DuplexStream>,
+        addr: ChannelAddr,
+    }
+
+    #[async_trait]
+    impl super::Listener for ChannelListener {
+        type Stream = DuplexStream;
+
+        async fn accept(&mut self) -> Result<(DuplexStream, ChannelAddr), ServerError> {
+            match self.streams.recv().await {
+                Some(s) => Ok((s, self.addr.clone())),
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// An ack written on a connection that breaks before the client
+    /// reads it is lost. The client retransmits its unacked messages on
+    /// the next connection; the server must ack them again, without
+    /// delivering them twice, or the client times them out although
+    /// they were delivered.
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_reack_after_lost_ack() {
+        let config = hyperactor_config::global::lock();
+        let _g_msg = config.override_key(config::MESSAGE_ACK_EVERY_N_MESSAGES, 1);
+        let _g_time = config.override_key(
+            config::MESSAGE_ACK_TIME_INTERVAL,
+            Duration::from_millis(100),
+        );
+        let max_len = hyperactor_config::global::get(config::CODEC_MAX_FRAME_LENGTH);
+
+        let session_id = SessionId::random();
+        let addr = ChannelAddr::Local(u64::MAX - 7);
+        let (conn_tx, conn_rx) = tokio::sync::mpsc::unbounded_channel();
+        let listener = ChannelListener {
+            streams: conn_rx,
+            addr: addr.clone(),
+        };
+        let (_addr, mut rx) = super::server::serve_with_listener::<u64, _>(listener, addr).unwrap();
+
+        // Connection 1 delivers seq 0, and the server acks it.
+        let c1 = prepare_connection(session_id, 0, super::ProtocolKind::Simplex, &[(0, 100)]).await;
+        conn_tx.send(c1.server_side).unwrap();
+        assert_eq!(rx.recv().await.unwrap(), 100);
+        let mut r1 = FrameReader::new(c1.client_r, max_len);
+        let (_, bytes) = tokio::time::timeout(Duration::from_secs(5), r1.next())
+            .await
+            .expect("server should ack seq 0 on connection 1")
+            .unwrap()
+            .unwrap();
+        let acked = super::deserialize_response(bytes)
+            .unwrap()
+            .into_ack()
+            .unwrap();
+        assert_eq!(acked, 0, "connection 1 should ack seq 0");
+
+        // The connection breaks before the client reads the ack.
+        drop(r1);
+        drop(c1._client_w);
+
+        // Connection 2 retransmits seq 0.
+        let c2 = prepare_connection(session_id, 0, super::ProtocolKind::Simplex, &[(0, 100)]).await;
+        conn_tx.send(c2.server_side).unwrap();
+        let mut r2 = FrameReader::new(c2.client_r, max_len);
+        let (_, bytes) = tokio::time::timeout(Duration::from_secs(3), r2.next())
+            .await
+            .expect("server should re-ack seq 0 on connection 2")
+            .unwrap()
+            .unwrap();
+        let acked = super::deserialize_response(bytes)
+            .unwrap()
+            .into_ack()
+            .unwrap();
+        assert_eq!(acked, 0, "connection 2 should re-ack seq 0");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "the retransmitted seq 0 must not be delivered twice"
+        );
+    }
+
     /// Stream wrapper that gates writes (server-side terminal cleanup)
     /// until the test releases the gate. Reads pass through. Used by
     /// the mux drain-aware regression tests to make the dispatch's
