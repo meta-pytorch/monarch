@@ -808,6 +808,14 @@ pub(super) async fn recv_connected<
     let mut last_ack_time = tokio::time::Instant::now();
     let mut pending_ack: Option<(Completion<W, Bytes>, u64)> = None;
 
+    // The ack for what an earlier connection delivered may have been
+    // lost with that connection.
+    if next.seq > 0 {
+        let ack = serialize_response(NetRxResponse::Ack(next.seq - 1))
+            .map_err(|e| RecvLoopError::Io(e.into()))?;
+        pending_ack = Some((stream.write(ack), next.seq));
+    }
+
     loop {
         let ack_behind = next.ack + ack_msg_interval <= next.seq
             || (next.ack < next.seq && last_ack_time.elapsed() > ack_time_interval);
