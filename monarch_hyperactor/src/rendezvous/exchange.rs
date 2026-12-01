@@ -11,7 +11,6 @@
 //! invariants are registered in the parent module.
 
 use std::collections::HashMap;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
@@ -34,7 +33,6 @@ use hyperactor_remote::rendezvous::RendezvousAddr;
 use hyperactor_remote::rendezvous::RendezvousProtocol;
 use hyperactor_remote::rendezvous::Served;
 use hyperactor_remote::rendezvous::Server;
-use monarch_types::MapPyErr;
 use ndslice::Region;
 use ndslice::view::Ranked;
 use pyo3::exceptions::PyRuntimeError;
@@ -173,13 +171,13 @@ impl Opened {
 
     /// Record this rendezvous in [`OPENED`], so its opener can serve through
     /// it (TJ-5), and return its address for Python.
-    pub(super) fn register(self) -> PyResult<String> {
+    pub(super) fn register(self) -> RendezvousAddr {
         let address = self.server.address().clone();
         OPENED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(address.clone(), Arc::new(self));
-        Ok(address.to_string())
+        address
     }
 
     /// Open a rendezvous as a child of `owner`, under the ownership guard (TJ-4).
@@ -340,20 +338,19 @@ pub(super) struct ServeArgs {
 
 impl ServeArgs {
     /// Prepare a `serve` call from Python's arguments. Errors come in this
-    /// order: the address, then whether this actor opened it (TJ-5), then the
-    /// offer (TJ-1). Nothing is posted.
+    /// order: whether this actor opened the address (TJ-5), then whether
+    /// the offer is valid (TJ-1). Nothing is posted.
     pub(super) fn from_python(
         instance: &PyInstance,
-        address: &str,
+        address: &RendezvousAddr,
         offered: Offered<'_>,
         expects: PyRegion,
         expects_class: &Bound<'_, PyType>,
     ) -> PyResult<Self> {
-        let address = RendezvousAddr::from_str(address).map_pyerr()?;
         let opened = OPENED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&address)
+            .get(address)
             .cloned()
             .filter(|opened| &opened.owner == instance.self_addr())
             .ok_or_else(|| {
@@ -415,21 +412,19 @@ pub(super) struct ConnectArgs {
 
 impl ConnectArgs {
     /// Prepare a `connect` call from Python's arguments. Errors come in this
-    /// order: the timeout, then the address, then the offer (TJ-1). Nothing
-    /// is sent.
+    /// order: the timeout, then the offer (TJ-1). Nothing is sent.
     pub(super) fn from_python(
         instance: &PyInstance,
-        address: &str,
+        address: &RendezvousAddr,
         offered: Offered<'_>,
         expects: PyRegion,
         expects_class: &Bound<'_, PyType>,
         timeout_secs: f64,
     ) -> PyResult<Self> {
         let wait = Self::parse_wait(timeout_secs)?;
-        let address = RendezvousAddr::from_str(address).map_pyerr()?;
         let side = ExchangeSide::from_python(instance, offered, expects, expects_class)?;
         Ok(Self {
-            address,
+            address: address.clone(),
             wait,
             side,
         })

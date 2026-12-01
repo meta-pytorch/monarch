@@ -16,9 +16,10 @@ The client listens and the workers dial in. The driver, which is the client
 and launches the workers as a scheduler would, opens one rendezvous. Before it
 starts any worker, it posts one offer per expected worker:
 `serve(address, Generator, ...)`, offering its own root client. Each worker
-gets only that address and its index. It spawns its `Generator` in its own
-process and calls `connect(address, Actor, actor=generator, ...)`, offering
-its generator and taking the driver's root client in return.
+gets only the address as text and its index. The worker parses the address,
+spawns its `Generator` in its own process and calls
+`connect(address, Actor, actor=generator, ...)`, offering its generator and
+taking the driver's root client in return.
 
 The generators that have joined when the driver stops waiting make its
 pool. The driver holds a separate one-rank reference to each, not a mesh, so
@@ -50,7 +51,12 @@ from typing import NamedTuple, TypeVar
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
 from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
 from monarch._src.actor.future import Future
-from monarch._src.actor.rendezvous import connect, open_rendezvous, serve
+from monarch._src.actor.rendezvous import (
+    connect,
+    open_rendezvous,
+    RendezvousAddr,
+    serve,
+)
 from monarch.actor import (
     Actor,
     ActorError,
@@ -145,7 +151,7 @@ def wait_for(future: Future[R], deadline: float, stop: StopRequest) -> R:
 
 
 def start_worker(
-    address: str,
+    address: RendezvousAddr,
     index: int,
     stall: bool,
     log_dir: str,
@@ -155,7 +161,7 @@ def start_worker(
     the driver's address and the worker's index, and add it to `workers` at
     once. It stays in the driver's process group, so a Ctrl-C at the terminal
     reaches it too."""
-    command = [sys.argv[0], "worker", address, str(index)]
+    command = [sys.argv[0], "worker", str(address), str(index)]
     if stall:
         command.append("--stall")
     with open(f"{log_dir}/worker-{index}.log", "wb") as log:
@@ -314,7 +320,7 @@ def run_driver(
     return report(batch, rollouts, alive, reaped)
 
 
-def run_worker(address: str, index: int, stall: bool) -> None:
+def run_worker(address: RendezvousAddr, index: int, stall: bool) -> None:
     # `this_proc()` is this process, so the generator runs inside the process
     # the scheduler started.
     generator = this_proc().spawn("generator", Generator, index)
@@ -387,7 +393,7 @@ def main() -> None:
             sys.exit(
                 run_driver(args.workers, args.stall, args.deadline, args.log_dir, stop)
             )
-        run_worker(args.address, args.index, args.stall)
+        run_worker(RendezvousAddr.from_str(args.address), args.index, args.stall)
     except Exception as e:
         print(f"{args.role}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
         sys.exit(1)

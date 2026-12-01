@@ -27,7 +27,7 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
-from monarch._src.actor.rendezvous import open_rendezvous, serve
+from monarch._src.actor.rendezvous import open_rendezvous, RendezvousAddr, serve
 from monarch.actor import Actor, context, endpoint, this_proc
 
 TResult = TypeVar("TResult")
@@ -93,7 +93,7 @@ def write(path: str, text: str) -> None:
         f.write(text)
 
 
-def serve_connectors(address: str, probe: Probe, path: str) -> None:
+def serve_connectors(address: RendezvousAddr, probe: Probe, path: str) -> None:
     """Offer the probe to one connector at a time and record each one.
 
     Runs in this helper's background thread. Each connector offers its root

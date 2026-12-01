@@ -41,7 +41,12 @@ import rendezvous_owner
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Region
 from monarch._src.actor import rendezvous as rendezvous_mod
 from monarch._src.actor.actor_mesh import ActorMesh, context, Instance
-from monarch._src.actor.rendezvous import connect, open_rendezvous, serve
+from monarch._src.actor.rendezvous import (
+    connect,
+    open_rendezvous,
+    RendezvousAddr,
+    serve,
+)
 from monarch.actor import Actor, endpoint, this_host, this_proc
 from rendezvous_owner import Probe
 
@@ -61,7 +66,7 @@ class Owner(NamedTuple):
     # Temporary directory shared by this test and the helper through file paths.
     directory: str
     # The rendezvous address read from `directory/address`.
-    address: str
+    address: RendezvousAddr
     # The probe's region, read from the same file.
     region: Region
 
@@ -75,7 +80,7 @@ class Peer(Actor):
         return os.getpid()
 
     @endpoint
-    def connect_back(self, address: str, region_text: str) -> str:
+    def connect_back(self, address: RendezvousAddr, region_text: str) -> str:
         """Connect to `address`, offering this actor's own instance.
 
         Return this actor's address, so the test can compare it with what the
@@ -156,8 +161,13 @@ def _owner() -> Iterator[Owner]:
         process = _launch(directory)
         try:
             text = _wait_for_file(os.path.join(directory, "address"), process)
-            address, region_text = text.splitlines()
-            yield Owner(process, directory, address, Region.from_str(region_text))
+            address_text, region_text = text.splitlines()
+            yield Owner(
+                process,
+                directory,
+                RendezvousAddr.from_str(address_text),
+                Region.from_str(region_text),
+            )
         finally:
             try:
                 process.communicate("exit\n", timeout=WAIT)
@@ -278,17 +288,38 @@ def test_connections_share_the_served_actor_and_the_server_sees_each_connector()
         assert _peers(owner) == [_root_id(), _root_id()]
 
 
-def test_a_malformed_address_is_rejected_before_connecting() -> None:
+def test_a_malformed_address_is_rejected_when_parsed() -> None:
     """Malformed or bind-only address text raises `ValueError`."""
     # TJ-1: see this module's docstring.
     for address in ["not an address", "rendezvous.x@tcp://0.0.0.0:0"]:
         with pytest.raises(ValueError, match="rendezvous address"):
-            connect(
-                address,
-                Probe,
-                actor=context().actor_instance,
-                region=ROOT_CLIENT,
-            )
+            RendezvousAddr.from_str(address)
+
+
+@pytest.mark.timeout(120)
+def test_an_opened_address_round_trips_through_text() -> None:
+    """An opener can serve through the address it parsed from its own text."""
+    # TJ-1 and TJ-5: see this module's docstring.
+    address = open_rendezvous()
+    parsed = RendezvousAddr.from_str(str(address))
+    assert str(parsed) == str(address)
+
+    root = context().actor_instance
+    served = serve(parsed, Actor, actor=root, region=ROOT_CLIENT)
+    connected = connect(address, Actor, actor=root, region=ROOT_CLIENT)
+    served.initialized.get(timeout=WAIT)
+    connected.initialized.get(timeout=WAIT)
+
+
+def test_serve_and_connect_require_a_typed_address() -> None:
+    """Even valid address text must be parsed before use."""
+    # TJ-1: see this module's docstring. Pass the wrong type on purpose.
+    address_text: Any = str(open_rendezvous())
+    root = context().actor_instance
+    with pytest.raises(TypeError, match="RendezvousAddr"):
+        serve(address_text, Actor, actor=root, region=ROOT_CLIENT)
+    with pytest.raises(TypeError, match="RendezvousAddr"):
+        connect(address_text, Actor, actor=root, region=ROOT_CLIENT)
 
 
 @pytest.mark.timeout(120)
@@ -365,7 +396,7 @@ class Intruder(Actor):
     """Tries to serve at an address another actor in its process opened."""
 
     @endpoint
-    def try_serve(self, address: str) -> str:
+    def try_serve(self, address: RendezvousAddr) -> str:
         try:
             serve(address, Actor, actor=context().actor_instance, region=ROOT_CLIENT)
         except ValueError as e:
@@ -398,7 +429,7 @@ class Offerer(Actor):
     """Tries to offer an instance that isn't its own."""
 
     @endpoint
-    def offer_root(self, address: str) -> str:
+    def offer_root(self, address: RendezvousAddr) -> str:
         try:
             connect(address, Probe, actor=_ROOT[0], region=ROOT_CLIENT)
         except ValueError as e:
@@ -420,7 +451,7 @@ class SelfOfferer(Actor):
         return "accepted"
 
     @endpoint
-    def connect_self(self, address: str) -> str:
+    def connect_self(self, address: RendezvousAddr) -> str:
         try:
             connect(address, Probe, actor=self, region=ROOT_CLIENT)
         except TypeError as e:
@@ -460,14 +491,15 @@ def test_a_class_that_cannot_be_a_mesh_never_reaches_the_binding(
     class that can't be a mesh raise without posting or sending anything."""
     # TJ-1: see this module's docstring.
     root = context().actor_instance
+    address = open_rendezvous()
     binding = MagicMock()
     binding.serve.side_effect = AssertionError("posted before checking the class")
     binding.connect.side_effect = AssertionError("sent before checking the class")
     with patch.object(rendezvous_mod, "_rendezvous", binding):
         with pytest.raises(error):
-            serve("unused", expected, actor=root, region=ROOT_CLIENT)
+            serve(address, expected, actor=root, region=ROOT_CLIENT)
         with pytest.raises(error):
-            connect("unused", expected, actor=root, region=ROOT_CLIENT)
+            connect(address, expected, actor=root, region=ROOT_CLIENT)
     binding.serve.assert_not_called()
     binding.connect.assert_not_called()
 
@@ -500,7 +532,7 @@ class CleanupServer(Actor):
     """Opens a rendezvous, then serves through it from its own cleanup."""
 
     def __init__(self) -> None:
-        self._address: str | None = None
+        self._address: RendezvousAddr | None = None
 
     @endpoint
     def open_address(self) -> None:
