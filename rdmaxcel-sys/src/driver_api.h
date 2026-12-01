@@ -7,6 +7,9 @@
  */
 
 #pragma once
+
+#include <stddef.h>
+
 #include <cuda.h>
 
 // ROCm/HIP compatibility: hipify_torch converts most CUDA->HIP automatically,
