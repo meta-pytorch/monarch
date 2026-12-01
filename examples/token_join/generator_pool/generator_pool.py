@@ -32,10 +32,10 @@ Here, the client opens the rendezvous and the generators dial it. In both
 examples, the client gets a reference to an actor already running in the
 other process.
 
-The driver reaches each generator at the address its reference carries, so
-the driver and the workers must reach each other over TCP. Use trusted
-addresses on a trusted network: connected callers can invoke the offered
-actors' endpoints.
+The driver starts every worker on its own host, so they all talk over Unix
+domain sockets. The driver reaches each generator at the address its
+reference carries. Use trusted addresses: connected callers can invoke the
+offered actors' endpoints.
 """
 
 import argparse
@@ -372,10 +372,10 @@ def main() -> None:
         if not (math.isfinite(args.deadline) and args.deadline > 0):
             parser.error("--deadline must be a positive number of seconds")
 
-    # Plaintext TCP on a non-loopback address resolved from the hostname, so
-    # the driver and its workers can reach each other on this machine or
-    # across hosts.
-    enable_transport("tcp")
+    # Unix domain sockets: the driver starts every worker on this host, so
+    # they reach each other locally, with no host name to resolve. Workers on
+    # other hosts would need a network transport instead.
+    enable_transport("ipc")
     try:
         if args.role == "driver":
             # SIGINT and SIGTERM only ask the driver to stop. It notices at its

@@ -34,11 +34,11 @@ The rendezvous checks both directions before it pairs a worker. The worker's off
 
 In [late join](../late_join/README.md), the trainer opens the rendezvous and the client dials it. Here, the client opens the rendezvous and the generators dial it. In both examples, the client gets a reference to an actor already running in the other process.
 
-## Network
+## Transport
 
-The driver reaches each generator at the address its reference carries, so the driver and its workers must reach each other over TCP. Both call `enable_transport("tcp")`, which binds to an address resolved from the hostname, so the host's name must resolve to a usable address. Workers that can only make outbound connections are a later stage.
+The driver starts every worker on its own host, so both roles call `enable_transport("ipc")` and talk over Unix domain sockets. Nothing depends on the host's name or network. The driver reaches each generator at the address its reference carries. Workers that a scheduler places on other hosts would need a network transport such as `"tcp"`, reachable in both directions; workers that can only make outbound connections are a later stage.
 
-Use trusted addresses on a trusted network. Connected callers can invoke the offered actors' endpoints.
+Use trusted addresses. Connected callers can invoke the offered actors' endpoints.
 
 ## Run it
 
