@@ -6,12 +6,13 @@
 
 """Restart a crashed client without losing supervision of its workers.
 
-This is an experimental example, not public API guidance. Python token-join
-still lives in the private `monarch._src.actor.token` module; this program uses
-it to evaluate a concrete restartable-client design before that API is
-ready for promotion. Token strings grant access to the published actor
-endpoints and appear in client command lines, so run this example only with
-trusted processes on a trusted devvm.
+This is an experimental example, not public API guidance. Python token-join,
+`serve` and `connect`, still lives in the private
+`monarch._src.actor.rendezvous` module; this program uses it to evaluate a
+concrete restartable-client design before that API is ready for promotion.
+Whoever connects at a rendezvous address while an offer is posted can call
+the served actors' endpoints. The addresses appear in client command lines,
+so run this example only with trusted processes on a trusted devvm.
 
 A client drives a toy RL loop with one trainer and two generators. The
 client crashes during step 3; a new client reconnects to the same
@@ -24,21 +25,22 @@ The process you launch is the keeper. On one host it creates this topology:
 - one client child process at a time.
 
 The keeper's Monarch root owns both worker-process meshes and actor meshes. It
-publishes each actor mesh through a keeper-owned rendezvous token. Each
-client joins those tokens to receive references to the existing trainer
-and generator actors, then reads the trainer's progress and drives the toy
-loop. Each rendezvous also reports the joining client's root actor address
-through `PublishedToken.next_peer`; the keeper logs those notifications and
-checks that both joins came from the same root.
+opens a keeper-owned rendezvous for each actor mesh, and before each client
+starts, it serves both meshes, one offer each. The client connects to both
+addresses to receive references to the existing trainer and generator
+actors, then reads the trainer's progress and drives the toy loop. The client
+offers its root client in return, so each `serve` gives the keeper a
+reference to that root client; the keeper logs its address from
+`actor_addrs()` and checks that both pairings came from the same root.
 
-Inside the keeper process, token publication creates this actor hierarchy::
+Inside the keeper process, `open_rendezvous` creates this actor hierarchy::
 
     keeper Hyperactor proc (`this_proc()`)
     `-- root client actor
         |-- trainer rendezvous actor
         `-- generator rendezvous actor
 
-The rendezvous actors are children of the root client. The published trainer
+The rendezvous actors are children of the root client. The served trainer
 and generator actors remain in the separate worker procs shown above.
 
 `main` selects the process role from the command line. The initial invocation
@@ -52,12 +54,12 @@ client generation::
     initial keeper process
     main
     `-- keeper_main
-        |-- spawn and publish trainer and generator meshes
+        |-- spawn trainer and generator meshes; open a rendezvous for each
         `-- run_client_generations
-            |-- launch client generation 1 process
+            |-- serve both meshes; launch client generation 1 process
             |   `-- main -> client_main -> run_client_generation
             |       `-- run_training_steps -> SIGKILL client 1
-            `-- launch client generation 2 process
+            `-- serve both meshes; launch client generation 2 process
                 `-- main -> client_main -> run_client_generation
                     |-- run_training_steps
                     `-- run_post_restart_checks
@@ -83,7 +85,7 @@ During the normal run, client 2 checks that:
 
 The keeper checks that:
 
-- each client joined both tokens from the same root actor address;
+- each client connected to both rendezvous from the same root client address;
 - it received `MeshFailure` for the generator mesh;
 - cleanup left no client or worker process running.
 
@@ -95,8 +97,9 @@ supervision check must fail. `FTC_INJECT=hang` makes client 2 exceed its
 deadline, so the keeper must kill it. Both runs must exit non-zero.
 
 The keeper waits for each client process to exit before launching the next,
-so this run has no client overlap. Token-join admits multiple joiners,
-however, and this example does not fence an old client that remains alive
+so this run has no client overlap. Each `serve` admits one client, but the
+keeper serves again for every generation, and an earlier client keeps its
+references; this example does not fence an old client that remains alive
 when a replacement starts.
 """
 
@@ -116,6 +119,9 @@ from typing import cast
 
 import monarch.actor
 
+# `Region` is not exported from `monarch.actor`.
+from monarch._rust_bindings.monarch_hyperactor.shape import Region
+
 # `SupervisionError` is not exported from `monarch.actor`.
 from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
 
@@ -124,13 +130,20 @@ from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionErr
 from monarch._src.actor.actor_mesh import ActorMesh
 
 # Token-join does not yet have a public Python module.
-from monarch._src.actor.token import connect, publish, PublishedToken
+from monarch._src.actor.rendezvous import (
+    connect,
+    open_rendezvous,
+    RendezvousAddr,
+    serve,
+)
 
 # Public Monarch APIs.
 from monarch.actor import (
     Actor,
+    context,
     current_rank,
     endpoint,
+    Extent,
     MeshFailure,
     ProcMesh,
     shutdown_context,
@@ -150,7 +163,7 @@ STEPS = 6
 # Client 1 exits after generating rollouts at this step, before
 # `Trainer.train`.
 CRASH_AT_STEP = 3
-# Maximum wait for an ordinary token join or actor call.
+# Maximum wait for a rendezvous pairing or an ordinary actor call.
 CALL_TIMEOUT = 30.0
 # This prototype has one original client and one replacement.
 CLIENT_GENERATIONS = 2
@@ -251,8 +264,9 @@ class Trainer(Actor):
 
 # The client
 #
-# Clients are disposable. The keeper gives each one tokens for the
-# existing trainer and generator meshes, plus their expected process ids.
+# Clients are disposable. The keeper gives each one the rendezvous addresses
+# and regions of the existing trainer and generator meshes, plus their
+# expected process ids.
 #
 # Client 1 completes steps 0-2, generates rollouts for step 3, then exits
 # before the trainer applies them. Client 2 reconnects, reads step 3 from
@@ -478,8 +492,8 @@ def run_client_generation(
         generation: Client generation number, starting at 1. The first
             crashes at `CRASH_AT_STEP`; a restarted client verifies
             recovery.
-        trainer: Connected one-actor `Trainer` mesh published by the keeper.
-        generators: Connected `Generator` mesh published by the keeper.
+        trainer: Connected one-actor `Trainer` mesh served by the keeper.
+        generators: Connected `Generator` mesh served by the keeper.
         failure_marker_path: File marking the start of the intentional
             generator-failure check.
         trainer_pid: Trainer process ID recorded by the keeper before any
@@ -533,8 +547,10 @@ def run_client_generation(
 
 
 def client_main(
-    trainer_token: str,
-    generators_token: str,
+    trainer_address: RendezvousAddr,
+    trainer_region: Region,
+    generators_address: RendezvousAddr,
+    generators_region: Region,
     generation: int,
     failure_marker_path: str,
     trainer_pid: int,
@@ -542,17 +558,20 @@ def client_main(
 ) -> int:
     """Connect to the keeper's meshes and run one client generation.
 
-    The keeper starts this OS process with both tokens, the generation number,
-    its failure-marker path and the worker process ids recorded before any
-    client started. This process joins both tokens, drives training, runs
-    the checks assigned to its generation and shuts down only its local Monarch
-    context; it never owns or stops the worker meshes.
+    The keeper starts this OS process with both meshes' rendezvous addresses
+    and regions, the generation number, its failure-marker path and the
+    worker process ids recorded before any client started. This process
+    connects to both meshes, drives training, runs the checks assigned to its
+    generation and shuts down only its local Monarch context; it never owns
+    or stops the worker meshes.
 
     Args:
-        trainer_token: Opaque token string published by the keeper for the
-            trainer mesh.
-        generators_token: Opaque token string published by the keeper for the
+        trainer_address: Address of the keeper's rendezvous for the trainer
+            mesh.
+        trainer_region: Region of the trainer mesh.
+        generators_address: Address of the keeper's rendezvous for the
             generator mesh.
+        generators_region: Region of the generator mesh.
         generation: Client generation number, starting at 1.
         failure_marker_path: Keeper-created path marking the intentional
             generator failure.
@@ -564,8 +583,23 @@ def client_main(
         The generation's process exit code.
     """
     log(generation, f"pid {os.getpid()}")
-    trainer = connect(trainer_token, Trainer, timeout=CALL_TIMEOUT)
-    generators = connect(generators_token, Generator, timeout=CALL_TIMEOUT)
+    # Offer this process's root client to both rendezvous, so the keeper can
+    # check that one client took both meshes.
+    root_client = context().actor_instance
+    trainer = connect(
+        trainer_address,
+        Trainer,
+        actor=root_client,
+        region=trainer_region,
+        timeout=CALL_TIMEOUT,
+    )
+    generators = connect(
+        generators_address,
+        Generator,
+        actor=root_client,
+        region=generators_region,
+        timeout=CALL_TIMEOUT,
+    )
     status = run_client_generation(
         generation,
         trainer,
@@ -587,7 +621,7 @@ def client_main(
 # The keeper
 #
 # The keeper spawns the trainer and the generators, so it owns them, and
-# publishes both meshes. It runs the client as a child process and
+# serves both meshes to each client. It runs the client as a child process and
 # restarts it only after a crash (a signal); a client that exits with an
 # error has failed a check, and restarting it would only repeat the check.
 #
@@ -664,25 +698,30 @@ def evaluate_keeper_faults(keeper_faults: KeeperFaultLog) -> int:
     return 0
 
 
-def consume_join_notifications(
-    generation: int,
-    publications: tuple[PublishedToken, PublishedToken],
-) -> bool:
-    """Log and compare the keeper-side notifications for one client join.
+def check_pairings(generation: int, clients: tuple[Actor, Actor]) -> bool:
+    """Log and compare who paired with the keeper's offers for one generation.
 
-    Each client joins the trainer token and generator token from its root
-    client actor. `PublishedToken.next_peer` returns that actor's address. Both
-    publications must therefore report the same address for this generation.
+    Each client connects to the trainer and generator rendezvous offering its
+    root client, so each `serve` returns a one-rank mesh of that root client,
+    and `actor_addrs()` gives its address. Both must therefore name the same
+    address for this generation.
+
+    Args:
+        generation: Client generation number used in log messages.
+        clients: The meshes the trainer and generator offers returned, in that
+            order.
 
     Returns:
-        Whether both notifications arrived and named the same client root.
+        Whether both offers paired and named the same client root.
     """
     try:
-        trainer_peer = publications[0].next_peer().get(timeout=CALL_TIMEOUT)
-        generator_peer = publications[1].next_peer().get(timeout=CALL_TIMEOUT)
+        clients[0].initialized.get(timeout=CALL_TIMEOUT)
+        clients[1].initialized.get(timeout=CALL_TIMEOUT)
+        trainer_peer = clients[0].actor_addrs()[0]
+        generator_peer = clients[1].actor_addrs()[0]
     except Exception as error:
         print(
-            f"[keeper] client {generation} join notification failed: "
+            f"[keeper] client {generation} pairing failed: "
             f"{type(error).__name__}: {error}",
             flush=True,
         )
@@ -813,7 +852,8 @@ def cleanup_keeper_resources(
 
 
 def run_client_generations(
-    publications: tuple[PublishedToken, PublishedToken],
+    meshes: tuple[Trainer, Generator],
+    mesh_rendezvous: tuple[RendezvousAddr, RendezvousAddr],
     failure_marker_path: str,
     trainer_pid: int,
     generator_pids: list[int],
@@ -827,9 +867,11 @@ def run_client_generations(
     it without another restart.
 
     Args:
-        publications: Trainer and generator publications, in that order. Their
-            token strings go to clients; `next_peer` reports which
-            client root joined each token.
+        meshes: The keeper's trainer and generator meshes, in that order.
+        mesh_rendezvous: Where each client connects to receive the trainer and
+            generator meshes, in that order. The keeper passes each address
+            with the corresponding mesh's region. Each offer's result
+            identifies the client root that took it.
         failure_marker_path: Keeper-created path passed to every client.
         trainer_pid: Trainer process id recorded before clients start.
         generator_pids: Generator process ids recorded in mesh-rank order.
@@ -841,13 +883,27 @@ def run_client_generations(
         or one when a client times out, fails a check or both generations
         crash.
     """
+    trainer, generators = meshes
+    trainer_address, generators_address = mesh_rendezvous
+    # A client offers its root client, a single actor in no mesh, so expect
+    # the scalar region. Naming `Actor` accepts any class.
+    scalar = Extent([], []).region
     for generation in range(1, CLIENT_GENERATIONS + 1):
+        # Each `serve` offers its mesh to one client. Post both offers before
+        # the launch, because the keeper reads the pairings only after the
+        # client exits.
+        clients = (
+            serve(trainer_address, Actor, actor=trainer, region=scalar),
+            serve(generators_address, Actor, actor=generators, region=scalar),
+        )
         # Relaunch this binary; `main` parses these fields in this exact order.
         command = [
             sys.argv[0],  # This same Buck executable.
             "client",  # Role selecting `client_main`.
-            publications[0].token,  # Trainer-mesh rendezvous token.
-            publications[1].token,  # Generator-mesh rendezvous token.
+            str(trainer_address),  # Trainer-mesh rendezvous address.
+            str(trainer.region),  # Trainer-mesh region.
+            str(generators_address),  # Generator-mesh rendezvous address.
+            str(generators.region),  # Generator-mesh region.
             str(generation),  # Client generation number.
             failure_marker_path,  # Created before the intentional worker kill.
             str(trainer_pid),  # Keeper-recorded trainer process id.
@@ -856,19 +912,19 @@ def run_client_generations(
         code: int | None
         try:
             # The keeper's main thread waits here, while Monarch's runtime keeps
-            # serving rendezvous joins and owned-mesh supervision in background.
+            # serving rendezvous pairings and owned-mesh supervision in background.
             code = subprocess.run(command, timeout=CLIENT_DEADLINE).returncode
         except subprocess.TimeoutExpired:
             # `subprocess.run` has killed and reaped the overdue client.
             print(f"[keeper] client {generation} timed out; killed", flush=True)
             code = None
         if code is not None:
-            # Attribute an early client failure before waiting for join
-            # notifications that may never arrive.
+            # Attribute an early client failure before waiting for pairings
+            # that may never complete.
             print(f"[keeper] client {generation} exited with {code}", flush=True)
-        # Both joins queued keeper-side notifications while the client ran.
-        # Consume them now and prove they came from one client root actor.
-        if not consume_join_notifications(generation, publications):
+        # Both offers paired while the client ran, if it connected to both.
+        # Check them now and prove they came from one client root actor.
+        if not check_pairings(generation, clients):
             return fail_keeper_check(
                 f"client {generation} did not join both meshes from one root"
             )
@@ -882,7 +938,9 @@ def run_client_generations(
             # The client reported a failed check or local shutdown failure.
             return fail_keeper_check(f"client {generation} failed a check")
         # A negative return code means a signal killed the client. Continue
-        # the loop to start the next generation with the same tokens.
+        # the loop to start the next generation at the same addresses. This
+        # client took both offers, so the next generation's offers are the
+        # only ones waiting there.
     return fail_keeper_check(
         f"no client completed after {CLIENT_GENERATIONS} generations"
     )
@@ -892,10 +950,11 @@ def keeper_main() -> int:
     """Run the long-lived process that owns workers and restarts clients.
 
     The keeper spawns the trainer and generator process meshes, records their
-    process identities, publishes their actor meshes and launches client
-    generations with the resulting tokens. Its fault hook verifies that worker
-    supervision remains active while clients come and go. Cleanup always
-    stops the owned meshes and reaps any worker that Monarch did not stop.
+    process identities, opens a rendezvous for each actor mesh and launches
+    client generations, serving both meshes to each. Its fault hook verifies
+    that worker supervision remains active while clients come and go. Cleanup
+    always stops the owned meshes and reaps any worker that Monarch did not
+    stop.
 
     Returns:
         Zero only when client restart, supervision and cleanup checks all
@@ -971,13 +1030,11 @@ def keeper_main() -> int:
         for pid in generator_pids:
             identities.append(capture_worker_identity(pid, run_id))
 
-        # Each call spawns a rendezvous actor under the keeper's root client and
-        # returns a `PublishedToken` to the keeper.
-        trainer_publication = publish(trainer)
-        generator_publication = publish(generators)
-        publications = (trainer_publication, generator_publication)
         status = run_client_generations(
-            publications,
+            (trainer, generators),
+            # Each call spawns a rendezvous actor under the keeper's root
+            # client and returns its address to the keeper.
+            (open_rendezvous(), open_rendezvous()),
             failure_marker_path,
             trainer_pid,
             generator_pids,
@@ -1016,15 +1073,18 @@ def main() -> None:
     role, *client_args = args
     if role != "client":
         raise SystemExit(f"unknown role {role!r}; expected 'client' or no role")
-    if len(client_args) != 6:
+    if len(client_args) != 8:
         raise SystemExit(
-            "client role expects trainer token, generator token, generation, "
-            "failure marker path, trainer pid and generator pids"
+            "client role expects trainer address, trainer region, generator "
+            "address, generator region, generation, failure marker path, "
+            "trainer pid and generator pids"
         )
 
     (
-        trainer_token,
-        generators_token,
+        trainer_address,
+        trainer_region,
+        generators_address,
+        generators_region,
         generation,
         failure_marker_path,
         trainer_pid,
@@ -1032,8 +1092,10 @@ def main() -> None:
     ) = client_args
     sys.exit(
         client_main(
-            trainer_token,
-            generators_token,
+            RendezvousAddr.from_str(trainer_address),
+            Region.from_str(trainer_region),
+            RendezvousAddr.from_str(generators_address),
+            Region.from_str(generators_region),
             int(generation),
             failure_marker_path,
             int(trainer_pid),
