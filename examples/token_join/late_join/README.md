@@ -24,7 +24,7 @@ The shell test is the one the Rust example uses. It runs the trainer and two cli
 
 ```sh
 cd ~/fbsource
-buck2 test @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join_test
+buck2 test @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:late_join_test
 ```
 
 ## 1. Build the program
@@ -33,7 +33,7 @@ Use a host with an fbsource checkout, Buck2, and tmux installed. Start in a term
 
 ```sh
 cd ~/fbsource
-buck2 build @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join
+buck2 build @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:late_join
 ```
 
 Both processes listen on a non-loopback TCP address resolved from the machine's hostname. Check its resolution with `getent ahosts "$(hostname)"`.
@@ -65,7 +65,7 @@ The trainer pane is on the left and the client pane on the right. With tmux's de
 ## 3. Start the trainer in the left pane
 
 ```sh
-buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -- \
+buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:late_join -- \
   trainer --token-file "$LATE_JOIN_TOKEN"
 ```
 
@@ -75,7 +75,7 @@ Wait for `trainer: address and region written to ...`, then at least one `traine
 
 ```sh
 test -s "$LATE_JOIN_TOKEN" && \
-buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -- \
+buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:late_join -- \
   client --token-file "$LATE_JOIN_TOKEN" --learning-rate 0.05
 echo "client exit status: $?"
 ```
@@ -85,7 +85,7 @@ The client prints `client: connected; probe is ...` with the probe mesh's ID, a 
 ## 5. Connect again without restarting the trainer
 
 ```sh
-buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -- \
+buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:late_join -- \
   client --token-file "$LATE_JOIN_TOKEN" --learning-rate 0.02
 echo "client exit status: $?"
 ```
@@ -97,7 +97,7 @@ This client reads `0.05`, changes it to `0.02`, reads `0.02`, and exits with sta
 Press `Ctrl-C` in the trainer pane and wait for its prompt. Then, in the client pane:
 
 ```sh
-buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/late_join:late_join -- \
+buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:late_join -- \
   client --token-file "$LATE_JOIN_TOKEN" --learning-rate 0.03
 echo "client exit status: $?"
 ```
