@@ -51,7 +51,6 @@
 #![feature(btree_cursors)]
 #![feature(exact_size_is_empty)]
 #![feature(impl_trait_in_assoc_type)]
-#![feature(never_type)]
 #![feature(once_cell_try)]
 #![feature(panic_update_hook)]
 #![feature(type_alias_impl_trait)]
