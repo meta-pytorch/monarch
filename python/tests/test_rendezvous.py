@@ -47,7 +47,15 @@ from monarch._src.actor.rendezvous import (
     RendezvousAddr,
     serve,
 )
-from monarch.actor import Actor, endpoint, this_host, this_proc
+from monarch.actor import (
+    Actor,
+    ClientHooks,
+    endpoint,
+    MeshFailure,
+    set_client_hooks,
+    this_host,
+    this_proc,
+)
 from rendezvous_owner import Probe
 
 # Seconds allowed for helper startup, ordinary endpoint calls, and each
@@ -566,6 +574,60 @@ def test_serve_from_the_openers_cleanup_raises() -> None:
     assert _CLEANUP_SERVES[0].startswith(
         "RuntimeError: the rendezvous refused the offer"
     ), _CLEANUP_SERVES
+
+
+class Opener(Actor):
+    """Opens a rendezvous and serves a mesh it was given, not itself."""
+
+    @endpoint
+    def open_and_serve(self, probe: Probe) -> RendezvousAddr:
+        address = open_rendezvous()
+        serve(address, Actor, actor=probe, region=ROOT_CLIENT)
+        return address
+
+
+class RecordingHooks(ClientHooks):
+    """Records the failures that reach this process's root client."""
+
+    def __init__(self) -> None:
+        self.failures: list[MeshFailure] = []
+
+    def __supervise__(self, failure: MeshFailure) -> bool:
+        self.failures.append(failure)
+        return True
+
+
+@pytest.mark.timeout(120)
+def test_a_rendezvous_ends_with_the_actor_that_opened_it() -> None:
+    """Once its opener has stopped, the rendezvous pairs no connector, even one
+    matching the offer it accepted, and the failure stays on the connector's
+    pending mesh."""
+    # TJ-3/TJ-4: see this module's docstring.
+    hooks = RecordingHooks()
+    set_client_hooks(hooks)
+    try:
+        # Spawned here rather than by the opener, so it outlives the opener.
+        probe = this_proc().spawn("outliving_probe", Probe)
+        probe.initialized.get(timeout=WAIT)
+        opener = this_proc().spawn("opener", Opener)
+        address = opener.open_and_serve.call_one(probe).get(timeout=WAIT)
+        opener.stop().get(timeout=WAIT)
+
+        # A rendezvous that outlived its opener would pair this connector with
+        # the probe offer, whether it queued the offer before the stop or after.
+        connected = connect(
+            address,
+            Probe,
+            actor=context().actor_instance,
+            region=probe.region,
+            timeout=3.0,
+        )
+        with pytest.raises(TimeoutError, match="no reply from the rendezvous"):
+            connected.initialized.get(timeout=WAIT)
+        assert probe.read.call_one().get(timeout=WAIT) == 0
+        assert hooks.failures == [], hooks.failures
+    finally:
+        set_client_hooks(None)
 
 
 @pytest.mark.timeout(120)
