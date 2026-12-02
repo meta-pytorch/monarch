@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["EndpointCommand","Error","ShutdownState"],"fn":["certificate_pid"],"struct":["ConnectionStats","ConnectionStatsHandle","Endpoint","EndpointCommands","EndpointHandle","EndpointIdentity","EndpointLimits","EndpointStats","EndpointStatsHandle"],"trait":["PacketIo","PacketSendSlot"]};

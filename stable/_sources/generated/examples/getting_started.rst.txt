@@ -478,37 +478,35 @@ every actor has a single owner to report errors to.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 333-337
+.. GENERATED FROM PYTHON SOURCE LINES 333-336
 
 If a MeshFailure is not handled by any __supervise__ in the supervision tree,
-it will reach the client, where monarch.actor.unhandled_fault_hook will be
-called with the MeshFailure object. By default, this function exits the process
-with a KeyboardInterrupt.
+it reaches the client. By default, the client then exits the process with a
+KeyboardInterrupt.
 
-.. GENERATED FROM PYTHON SOURCE LINES 337-355
+.. GENERATED FROM PYTHON SOURCE LINES 336-353
 
 .. code-block:: Python
 
 
-    # You can overwrite the global unhandled_fault_hook function to customize this
-    # behavior. The function can either:
-    # - raise any exception (including BaseException) to indicate that the failure was not handled
-    # - return any value (including None) to indicate that the failure was handled
+    # To customize this, subclass ClientHooks and pass an instance to
+    # set_client_hooks. Its __supervise__ receives the failures that reach the
+    # client: return True to handle a failure, or False to leave it to the default.
 
-    import monarch.actor
-
-
-    def my_unhandled_fault_hook(failure: MeshFailure) -> None:
-        # Log it, add metrics, etc.
-        print(f"Mesh failure was not handled: {failure}")
-        # The failure will be ignored unless this hook returns an exception.
+    from monarch.actor import ClientHooks, set_client_hooks
 
 
-    # pyre-ignore[9]: Callable is compatible.
-    monarch.actor.unhandled_fault_hook = my_unhandled_fault_hook
+    class LoggingClientHooks(ClientHooks):
+        def __supervise__(self, failure: MeshFailure) -> bool:
+            # Log it, add metrics, etc.
+            print(f"Mesh failure was not handled: {failure}")
+            return True
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 356-368
+    set_client_hooks(LoggingClientHooks())
+
+
+.. GENERATED FROM PYTHON SOURCE LINES 354-366
 
 Point-to-Point RDMA
 ====================
@@ -523,7 +521,7 @@ RDMA transfers use libibverbs to transfer data over infiniband or RoCE.
 Unlike traditional NCCL collectives where a send must be matched to a receive,
 once an actor has a handle to a buffer, it can read or write to the buffer without the owner of the buffer.
 
-.. GENERATED FROM PYTHON SOURCE LINES 368-409
+.. GENERATED FROM PYTHON SOURCE LINES 366-407
 
 .. code-block:: Python
 
@@ -569,14 +567,14 @@ once an actor has a handle to a buffer, it can read or write to the buffer witho
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 410-414
+.. GENERATED FROM PYTHON SOURCE LINES 408-412
 
 RDMABuffers are intentionally low-level: they do just the data movement when requested. It is up
 to the caller to ensure that the data is not modified until the movement is complete. We intend to
 build higher-level libraries for transferring tensors or implementing collective operations
 on top of these primitives.
 
-.. GENERATED FROM PYTHON SOURCE LINES 417-423
+.. GENERATED FROM PYTHON SOURCE LINES 415-421
 
 Distributed Tensors
 ===================
@@ -585,7 +583,7 @@ This lets a single actor directly compute with tensors distributed across a mesh
 
 We can use distributed features by 'activating' a ProcMesh:
 
-.. GENERATED FROM PYTHON SOURCE LINES 423-429
+.. GENERATED FROM PYTHON SOURCE LINES 421-427
 
 .. code-block:: Python
 
@@ -596,12 +594,12 @@ We can use distributed features by 'activating' a ProcMesh:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 430-432
+.. GENERATED FROM PYTHON SOURCE LINES 428-430
 
 The tensor `t` is now a distributed tensor with a unique value across each process in the mesh.
 we can examine the values on each proc using built in functions:
 
-.. GENERATED FROM PYTHON SOURCE LINES 432-439
+.. GENERATED FROM PYTHON SOURCE LINES 430-437
 
 .. code-block:: Python
 
@@ -613,11 +611,11 @@ we can examine the values on each proc using built in functions:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 440-441
+.. GENERATED FROM PYTHON SOURCE LINES 438-439
 
 and compute with the tensors using any torch function:
 
-.. GENERATED FROM PYTHON SOURCE LINES 441-448
+.. GENERATED FROM PYTHON SOURCE LINES 439-446
 
 .. code-block:: Python
 
@@ -629,13 +627,13 @@ and compute with the tensors using any torch function:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 449-452
+.. GENERATED FROM PYTHON SOURCE LINES 447-450
 
 A distributed tensor can be passed to any mesh of actors that is located on the same mesh
 of processes as the tensors. Each actor will receive the shard of the distributed tensor
 that is on the same process as the actor:
 
-.. GENERATED FROM PYTHON SOURCE LINES 452-456
+.. GENERATED FROM PYTHON SOURCE LINES 450-454
 
 .. code-block:: Python
 
@@ -644,11 +642,11 @@ that is on the same process as the actor:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 457-458
+.. GENERATED FROM PYTHON SOURCE LINES 455-456
 
 And actors themselves can define their own distributed tensors with the `rref` adverb:
 
-.. GENERATED FROM PYTHON SOURCE LINES 458-479
+.. GENERATED FROM PYTHON SOURCE LINES 456-477
 
 .. code-block:: Python
 
@@ -674,7 +672,7 @@ And actors themselves can define their own distributed tensors with the `rref` a
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 480-488
+.. GENERATED FROM PYTHON SOURCE LINES 478-486
 
 The ``rref`` adverb invokes the endpoint and then makes the output of the endpoint into a distributed tensor that can be used in
 further distributed computation.
@@ -685,7 +683,7 @@ We eventually want it to be possible for an entirely training framework to be wr
 However, currently the performance of messaging for distributed tensors is not optimized enough to make this practice. They are
 still useful for interactive debugging.
 
-.. GENERATED FROM PYTHON SOURCE LINES 491-505
+.. GENERATED FROM PYTHON SOURCE LINES 489-503
 
 Summary
 =======
@@ -702,7 +700,7 @@ clear semantics for distribution, fault tolerance, and communication patterns.
 The remaining sections fill in more details about how to accomplish common patterns
 with the above features.
 
-.. GENERATED FROM PYTHON SOURCE LINES 507-513
+.. GENERATED FROM PYTHON SOURCE LINES 505-511
 
 Actor Context
 =============
@@ -711,7 +709,7 @@ when initializing torch.distributed, it will need a RANK/WORLD_SIZE. In monarch,
 'what' is always what actor is currently running the code. The 'where' can be
 looked up using the `context()` API:
 
-.. GENERATED FROM PYTHON SOURCE LINES 513-530
+.. GENERATED FROM PYTHON SOURCE LINES 511-528
 
 .. code-block:: Python
 
@@ -733,12 +731,12 @@ looked up using the `context()` API:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 531-533
+.. GENERATED FROM PYTHON SOURCE LINES 529-531
 
 Ranks are always multidimensional and reported as Point objects (dict-like mappings)
 of the dimension names to the index within that dimension.
 
-.. GENERATED FROM PYTHON SOURCE LINES 536-541
+.. GENERATED FROM PYTHON SOURCE LINES 534-539
 
 Free Remote Functions
 ====================
@@ -746,7 +744,7 @@ It is possible to run functions on a process mesh that are not associated with a
 These can be useful to set up state on a process, or perform pre-post processing of
 data before sending it to an actor:
 
-.. GENERATED FROM PYTHON SOURCE LINES 541-555
+.. GENERATED FROM PYTHON SOURCE LINES 539-553
 
 .. code-block:: Python
 
@@ -765,7 +763,7 @@ data before sending it to an actor:
         print(check_memory.call().get())
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 556-561
+.. GENERATED FROM PYTHON SOURCE LINES 554-559
 
 Channels and Low-level messaging
 ================================
@@ -773,13 +771,13 @@ It is sometimes useful to establish direct channels between two points,
 or forward the handling of some messages from one actor to another.
 To enable this, all messaging in monarch is built out of port objects.
 
-.. GENERATED FROM PYTHON SOURCE LINES 563-566
+.. GENERATED FROM PYTHON SOURCE LINES 561-564
 
 An actor can create a new channel, which provides a Port for sending and
 a PortReceiver for receiving messages. The Port object can then be sent
 to any endpoint.
 
-.. GENERATED FROM PYTHON SOURCE LINES 566-575
+.. GENERATED FROM PYTHON SOURCE LINES 564-573
 
 .. code-block:: Python
 
@@ -793,13 +791,13 @@ to any endpoint.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 576-579
+.. GENERATED FROM PYTHON SOURCE LINES 574-577
 
 Ports can be passed as arguments to actors and sent a response
 remotely. We can also directly ask an endpoint to send its response to a port using
 the  ``send`` messaging primitive.
 
-.. GENERATED FROM PYTHON SOURCE LINES 579-586
+.. GENERATED FROM PYTHON SOURCE LINES 577-584
 
 .. code-block:: Python
 
@@ -811,11 +809,11 @@ the  ``send`` messaging primitive.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 587-588
+.. GENERATED FROM PYTHON SOURCE LINES 585-586
 
 The port will receive a response from each actor send the message:
 
-.. GENERATED FROM PYTHON SOURCE LINES 588-593
+.. GENERATED FROM PYTHON SOURCE LINES 586-591
 
 .. code-block:: Python
 
@@ -825,12 +823,12 @@ The port will receive a response from each actor send the message:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 594-596
+.. GENERATED FROM PYTHON SOURCE LINES 592-594
 
 The other adverbs like ``call``, ``stream``, and ``broadcast`` are just
 implemented in terms of ports and send.
 
-.. GENERATED FROM PYTHON SOURCE LINES 599-612
+.. GENERATED FROM PYTHON SOURCE LINES 597-610
 
 Message Ordering
 ======================
@@ -846,7 +844,7 @@ before the next message on the actor is called.
 
 Different actors in the same process handle messages concurrently.
 
-.. GENERATED FROM PYTHON SOURCE LINES 614-626
+.. GENERATED FROM PYTHON SOURCE LINES 612-624
 
 Responding Out of Order
 =============================
@@ -861,7 +859,7 @@ where we use an explicit reponse port for the `infer` endpoint
 so that we can make sure that we always use the most recent version of the weights
 even if update_weights was called after infer:
 
-.. GENERATED FROM PYTHON SOURCE LINES 626-668
+.. GENERATED FROM PYTHON SOURCE LINES 624-666
 
 .. code-block:: Python
 

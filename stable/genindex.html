@@ -7,7 +7,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Index &#8212; Monarch v0.8.0 documentation</title>
+    <title>Index &#8212; Monarch v0.8.1 documentation</title>
   
   
   
@@ -41,7 +41,7 @@
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="_static/documentation_options.js?v=b3dab91b"></script>
+    <script src="_static/documentation_options.js?v=17a23d02"></script>
     <script src="_static/doctools.js?v=888ff710"></script>
     <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="_static/js/search-tuning.js?v=87be1517"></script>
@@ -409,7 +409,7 @@ window.runMermaid = runMermaid;</script>
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://meta-pytorch.org/monarch/versions.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v0.8.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v0.8.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner = true;
         </script>
     <link rel="canonical" href="https://meta-pytorch.org/monarch/genindex.html" />
@@ -433,7 +433,7 @@ window.runMermaid = runMermaid;</script>
 
 <meta name="llm:navigation-file" content="https://meta-pytorch.org/monarch/llms.txt">
 <meta name="llm:sitemap" content="https://meta-pytorch.org/monarch/sitemap.xml">
-<meta name="llm:version" content="v0.8.0">
+<meta name="llm:version" content="v0.8.1">
 <meta name="llm:project" content="Monarch">
 <meta name="llm:page-type" content="documentation">
 <link rel="alternate" type="text/plain" href="https://meta-pytorch.org/monarch/llms.txt" title="LLM Navigation Guide">
@@ -547,7 +547,7 @@ window.runMermaid = runMermaid;</script>
   fbq('track', 'PageView');
 </script>
 <script>
-  document.documentElement.setAttribute('data-version', 'v0.8.0');
+  document.documentElement.setAttribute('data-version', 'v0.8.1');
 </script>
 <noscript>
   <img height="1" width="1" src="https://www.facebook.com/tr?id=243028289693773&ev=PageView&noscript=1" />
@@ -1757,6 +1757,8 @@ document.write(`
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.Actor">Actor (class in monarch.actor)</a>
 </li>
+      <li><a href="api/monarch.actor.html#monarch.actor.Actor.actor_addrs">actor_addrs() (monarch.actor.Actor method)</a>
+</li>
       <li><a href="api/monarch.actor.html#monarch.actor.Context.actor_instance">actor_instance (monarch.actor.Context attribute)</a>
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.ActorError">ActorError (class in monarch.actor)</a>
@@ -1767,10 +1769,10 @@ document.write(`
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.InvalidReferenceReason.ActorStopped">ActorStopped (monarch.actor.InvalidReferenceReason attribute)</a>
 </li>
-      <li><a href="api/monarch.html#monarch.Future.add_callback">add_callback() (monarch.Future method)</a>
-</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="api/monarch.html#monarch.Future.add_callback">add_callback() (monarch.Future method)</a>
+</li>
       <li><a href="api/monarch.job.html#monarch.job.kubernetes.KubernetesJob.add_mesh">add_mesh() (monarch.job.kubernetes.KubernetesJob method)</a>
 
       <ul>
@@ -1852,6 +1854,8 @@ document.write(`
       <li><a href="api/monarch.config.html#monarch.config.clear_runtime_config">clear_runtime_config() (in module monarch.config)</a>
 </li>
       <li><a href="api/monarch.job.html#monarch.job.TelemetryConfig.client_persist_dir">client_persist_dir (monarch.job.TelemetryConfig attribute)</a>
+</li>
+      <li><a href="api/monarch.actor.html#monarch.actor.ClientHooks">ClientHooks (class in monarch.actor)</a>
 </li>
       <li><a href="api/monarch.html#monarch.coalescing">coalescing() (in module monarch)</a>
 </li>
@@ -2101,10 +2105,10 @@ document.write(`
       </ul></li>
       <li><a href="api/monarch.html#monarch.inspect">inspect() (in module monarch)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.actor.html#monarch.actor.DeliveryFailure.invalid_reference_reason">invalid_reference_reason (monarch.actor.DeliveryFailure attribute)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.actor.html#monarch.actor.DeliveryFailureKind.InvalidReference">InvalidReference (monarch.actor.DeliveryFailureKind attribute)</a>
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.InvalidReferenceReason">InvalidReferenceReason (class in monarch.actor)</a>
@@ -2112,6 +2116,8 @@ document.write(`
       <li><a href="api/monarch.actor.html#monarch.actor.HostMesh.is_fake_in_process">is_fake_in_process (monarch.actor.HostMesh property)</a>
 </li>
       <li><a href="api/monarch.rdma.html#monarch.rdma.is_ibverbs_available">is_ibverbs_available() (in module monarch.rdma)</a>
+</li>
+      <li><a href="api/monarch.actor.html#monarch.actor.MeshFailure.is_injected">is_injected (monarch.actor.MeshFailure attribute)</a>
 </li>
       <li><a href="api/monarch.rdma.html#monarch.rdma.is_rdma_available">is_rdma_available() (in module monarch.rdma)</a>
 </li>
@@ -2406,6 +2412,8 @@ document.write(`
 </li>
       </ul></li>
       <li><a href="api/monarch.actor.html#monarch.actor.UndeliverableMessageEnvelope.sender">sender() (monarch.actor.UndeliverableMessageEnvelope method)</a>
+</li>
+      <li><a href="api/monarch.actor.html#monarch.actor.set_client_hooks">set_client_hooks() (in module monarch.actor)</a>
 </li>
       <li><a href="api/monarch.html#monarch.set_meta">set_meta() (in module monarch)</a>
 </li>

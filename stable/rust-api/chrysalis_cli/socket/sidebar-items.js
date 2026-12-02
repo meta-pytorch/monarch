@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["advertised_udp_address","generated_path","remove_unix_path","resolve_udp","temporary_directory"],"struct":["BoundSockets","UnixPathCleanup"]};

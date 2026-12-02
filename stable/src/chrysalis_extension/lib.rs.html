@@ -1,0 +1,959 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `chrysalis/crates/chrysalis-extension/src/lib.rs`."><title>lib.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="chrysalis_extension" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">chrysalis_extension/</div>lib.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">/*
+<a href=#2 id=2 data-nosnippet>2</a> * Copyright (c) Meta Platforms, Inc. and affiliates.
+<a href=#3 id=3 data-nosnippet>3</a> * All rights reserved.
+<a href=#4 id=4 data-nosnippet>4</a> *
+<a href=#5 id=5 data-nosnippet>5</a> * This source code is licensed under the BSD-style license found in the
+<a href=#6 id=6 data-nosnippet>6</a> * LICENSE file in the root directory of this source tree.
+<a href=#7 id=7 data-nosnippet>7</a> */
+<a href=#8 id=8 data-nosnippet>8</a>
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="doccomment">//! Minimal asyncio bindings for Chrysalis nodes and streams.
+<a href=#10 id=10 data-nosnippet>10</a>//!
+<a href=#11 id=11 data-nosnippet>11</a>//! This is an internal, version-zero API. It contains only the identity, node
+<a href=#12 id=12 data-nosnippet>12</a>//! and stream operations needed by the first Python programs. Both the Python
+<a href=#13 id=13 data-nosnippet>13</a>//! surface and its runtime bridge are experimental and subject to change.
+<a href=#14 id=14 data-nosnippet>14</a>//!
+<a href=#15 id=15 data-nosnippet>15</a>//! This version uses `pyo3-async-runtimes` directly and exposes only asyncio.
+<a href=#16 id=16 data-nosnippet>16</a>//! Future bindings may instead use the shared "get or await" completion model,
+<a href=#17 id=17 data-nosnippet>17</a>//! which supports blocking, polling, and awaiting the same Rust operation.
+<a href=#18 id=18 data-nosnippet>18</a>//!
+<a href=#19 id=19 data-nosnippet>19</a>//! For now, Python enters each async method while holding the GIL. The method
+<a href=#20 id=20 data-nosnippet>20</a>//! validates its arguments and moves owned Rust values into `future_into_py`,
+<a href=#21 id=21 data-nosnippet>21</a>//! which creates an asyncio future and schedules the Chrysalis operation on
+<a href=#22 id=22 data-nosnippet>22</a>//! the Tokio runtime owned by `pyo3-async-runtimes`.
+<a href=#23 id=23 data-nosnippet>23</a>//!
+<a href=#24 id=24 data-nosnippet>24</a>//! The Rust operation runs without the GIL and holds no Python borrows across
+<a href=#25 id=25 data-nosnippet>25</a>//! an `.await`. When it finishes, the bridge briefly reacquires the GIL to
+<a href=#26 id=26 data-nosnippet>26</a>//! resolve the asyncio future.
+<a href=#27 id=27 data-nosnippet>27</a>//!
+<a href=#28 id=28 data-nosnippet>28</a>//! `Node(...)` is a normal synchronous Python constructor. Its Rust setup must
+<a href=#29 id=29 data-nosnippet>29</a>//! start background Tokio tasks, so it briefly enters the runtime owned by
+<a href=#30 id=30 data-nosnippet>30</a>//! `pyo3-async-runtimes`. It leaves that runtime before returning to Python.
+<a href=#31 id=31 data-nosnippet>31</a>//!
+<a href=#32 id=32 data-nosnippet>32</a>//! A node binds one carrier, or a pair. `UdpCarrier`, the default, sends each
+<a href=#33 id=33 data-nosnippet>33</a>//! QUIC packet as one UDP datagram. `VsockCarrier` exists for Firecracker,
+<a href=#34 id=34 data-nosnippet>34</a>//! whose vsock device provides byte streams rather than the datagrams
+<a href=#35 id=35 data-nosnippet>35</a>//! Chrysalis expects. It preserves packet boundaries by framing each datagram
+<a href=#36 id=36 data-nosnippet>36</a>//! onto that stream. Its Unix-stream mode exercises the same adapter without a
+<a href=#37 id=37 data-nosnippet>37</a>//! VM.
+<a href=#38 id=38 data-nosnippet>38</a>//!
+<a href=#39 id=39 data-nosnippet>39</a>//! A node at a VM boundary needs two communication paths: one toward the rest
+<a href=#40 id=40 data-nosnippet>40</a>//! of the mesh, and one toward nodes that are local to it. A carrier pair
+<a href=#41 id=41 data-nosnippet>41</a>//! provides those paths.
+<a href=#42 id=42 data-nosnippet>42</a>//!
+<a href=#43 id=43 data-nosnippet>43</a>//! The first carrier faces the rest of the mesh. If the node has a parent, it
+<a href=#44 id=44 data-nosnippet>44</a>//! joins through this carrier. Other nodes also use it to reach this node and
+<a href=#45 id=45 data-nosnippet>45</a>//! everything below it. The second carrier is the additional path normally
+<a href=#46 id=46 data-nosnippet>46</a>//! used by local children. Both paths carry traffic in both directions.
+<a href=#47 id=47 data-nosnippet>47</a>//!
+<a href=#48 id=48 data-nosnippet>48</a>//! Inside a guest, Alice uses `(VsockCarrier, UdpCarrier)`: vsock reaches the
+<a href=#49 id=49 data-nosnippet>49</a>//! host Relay, while UDP reaches Carol over guest loopback. A host Relay uses
+<a href=#50 id=50 data-nosnippet>50</a>//! `(UdpCarrier, VsockCarrier)`: UDP reaches other Relays, while vsock reaches
+<a href=#51 id=51 data-nosnippet>51</a>//! its VMs.
+<a href=#52 id=52 data-nosnippet>52</a>//!
+<a href=#53 id=53 data-nosnippet>53</a>//! `DatagramSocketSet` receives from both carriers. When sending, the
+<a href=#54 id=54 data-nosnippet>54</a>//! destination address selects UDP or vsock. `node:`, `unix:`, `native:`, and
+<a href=#55 id=55 data-nosnippet>55</a>//! `hybrid:` addresses all select the vsock carrier.
+<a href=#56 id=56 data-nosnippet>56</a>//!
+<a href=#57 id=57 data-nosnippet>57</a>//! Cancelling a Python awaitable drops its Rust future. Work already completed
+<a href=#58 id=58 data-nosnippet>58</a>//! by that operation is not undone.
+<a href=#59 id=59 data-nosnippet>59</a>//!
+<a href=#60 id=60 data-nosnippet>60</a>//! ## Invariants (CPY-*)
+<a href=#61 id=61 data-nosnippet>61</a>//!
+<a href=#62 id=62 data-nosnippet>62</a>//! Code that enforces or relies on these guarantees is tagged `// CPY-N`.
+<a href=#63 id=63 data-nosnippet>63</a>//! Each test that witnesses one names its IDs and points back to this registry.
+<a href=#64 id=64 data-nosnippet>64</a>//!
+<a href=#65 id=65 data-nosnippet>65</a>//! - **CPY-1 (async boundary):** Every operation that waits returns an asyncio
+<a href=#66 id=66 data-nosnippet>66</a>//!   future. Rust owns everything carried across an `.await`, runs without the
+<a href=#67 id=67 data-nosnippet>67</a>//!   GIL, and reacquires the GIL only to complete the Python future. Synchronous
+<a href=#68 id=68 data-nosnippet>68</a>//!   `Node` construction enters the Tokio runtime only while starting native
+<a href=#69 id=69 data-nosnippet>69</a>//!   work and leaves it before returning to Python.
+<a href=#70 id=70 data-nosnippet>70</a>//! - **CPY-2 (typed identity):** Python PIDs are complete, validated 32-digit
+<a href=#71 id=71 data-nosnippet>71</a>//!   values. `Identity.pid`, parent configuration, `dial`, and `accept` use the
+<a href=#72 id=72 data-nosnippet>72</a>//!   `Pid` type rather than unvalidated strings. An identity's leaf certificate
+<a href=#73 id=73 data-nosnippet>73</a>//!   determines its PID.
+<a href=#74 id=74 data-nosnippet>74</a>//! - **CPY-3 (carriers, address roles and parent authentication):** A node
+<a href=#75 id=75 data-nosnippet>75</a>//!   binds one carrier, or a pair: a primary carrier and one carrier of the
+<a href=#76 id=76 data-nosnippet>76</a>//!   other kind. A `UdpCarrier` binds one specific IP and port. A
+<a href=#77 id=77 data-nosnippet>77</a>//!   `VsockCarrier` listens only on Unix or native-vsock addresses. A parent
+<a href=#78 id=78 data-nosnippet>78</a>//!   address must belong to the node's carrier: `udp://&lt;ip&gt;:&lt;port&gt;` with a
+<a href=#79 id=79 data-nosnippet>79</a>//!   specific IP and a non-zero port for UDP, and Unix, native-vsock, or
+<a href=#80 id=80 data-nosnippet>80</a>//!   hybrid-vsock for vsock. A pair node joins its parent over its primary, by
+<a href=#81 id=81 data-nosnippet>81</a>//!   that carrier's rule. The child requires its parent to authenticate as the
+<a href=#82 id=82 data-nosnippet>82</a>//!   configured PID. `node:` values name connected peers and are not
+<a href=#83 id=83 data-nosnippet>83</a>//!   caller-supplied addresses.
+<a href=#84 id=84 data-nosnippet>84</a>//! - **CPY-4 (stream behavior):** A stream's send and receive sides have
+<a href=#85 id=85 data-nosnippet>85</a>//!   separate locks, so one read and one send can run together while calls in
+<a href=#86 id=86 data-nosnippet>86</a>//!   the same direction take turns. An empty read means the peer finished;
+<a href=#87 id=87 data-nosnippet>87</a>//!   connection loss before that is an error.
+<a href=#88 id=88 data-nosnippet>88</a>//! - **CPY-5 (cancellation does not roll back):** Cancelling a Python future
+<a href=#89 id=89 data-nosnippet>89</a>//!   drops the Rust future. Work already completed may remain visible. A
+<a href=#90 id=90 data-nosnippet>90</a>//!   cancelled stream operation gives no guarantee about that stream's state.
+<a href=#91 id=91 data-nosnippet>91</a>//! - **CPY-6 (one-way close):** `close` changes the node to closing only after
+<a href=#92 id=92 data-nosnippet>92</a>//!   it has created a Python future. From then on, new `dial` and `accept` calls
+<a href=#93 id=93 data-nosnippet>93</a>//!   fail. At most one shutdown attempt runs at a time. Once it finishes, later
+<a href=#94 id=94 data-nosnippet>94</a>//!   `close` calls return the stored completion; if an attempt is cancelled, a
+<a href=#95 id=95 data-nosnippet>95</a>//!   later call continues shutdown. If future creation fails, the node remains
+<a href=#96 id=96 data-nosnippet>96</a>//!   open.
+<a href=#97 id=97 data-nosnippet>97</a>//! - **CPY-7 (Python errors):** Invalid PID text, addresses, PEM bundles, and
+<a href=#98 id=98 data-nosnippet>98</a>//!   read sizes raise `ValueError`. Wrong Python types and out-of-range integers
+<a href=#99 id=99 data-nosnippet>99</a>//!   raise PyO3's `TypeError` or `OverflowError`, and a carrier pair of one kind
+<a href=#100 id=100 data-nosnippet>100</a>//!   raises `TypeError`. Chrysalis node and transport failures raise
+<a href=#101 id=101 data-nosnippet>101</a>//!   `ChrysalisError`.
+<a href=#102 id=102 data-nosnippet>102</a>//! - **CPY-8 (private Python identity):** Native types and exceptions belong to
+<a href=#103 id=103 data-nosnippet>103</a>//!   `chrysalis._rust_bindings`. The module is private and experimental; no
+<a href=#104 id=104 data-nosnippet>104</a>//!   stable top-level `chrysalis` package API is provided.
+<a href=#105 id=105 data-nosnippet>105</a>//! - **CPY-9 (UDP by default, and UDP nodes forward):** A node given no carrier
+<a href=#106 id=106 data-nosnippet>106</a>//!   binds a fresh UDP socket on 127.0.0.1, on a port the system chooses.
+<a href=#107 id=107 data-nosnippet>107</a>//!   Every single-carrier UDP node is built with `TransportConfig::routed_udp`,
+<a href=#108 id=108 data-nosnippet>108</a>//!   so it forwards PID-routed packets for its children. A pair node is built
+<a href=#109 id=109 data-nosnippet>109</a>//!   as a `DatagramSocketSet` on the switch backend, which forwards by
+<a href=#110 id=110 data-nosnippet>110</a>//!   connection ID across both carriers. A UDP node's `Node.addresses` is the
+<a href=#111 id=111 data-nosnippet>111</a>//!   address it actually bound, which other nodes dial; a `VsockCarrier`
+<a href=#112 id=112 data-nosnippet>112</a>//!   node's is its configured listen addresses, whose dial form depends on the
+<a href=#113 id=113 data-nosnippet>113</a>//!   deployment. A pair node's advertised locator is its primary's address, and
+<a href=#114 id=114 data-nosnippet>114</a>//!   its `Node.addresses` is the primary's addresses followed by the other
+<a href=#115 id=115 data-nosnippet>115</a>//!   carrier's.
+<a href=#116 id=116 data-nosnippet>116</a>
+<a href=#117 id=117 data-nosnippet>117</a></span><span class="kw">use </span>std::borrow::Cow;
+<a href=#118 id=118 data-nosnippet>118</a><span class="kw">use </span>std::fmt::Display;
+<a href=#119 id=119 data-nosnippet>119</a><span class="kw">use </span>std::io;
+<a href=#120 id=120 data-nosnippet>120</a><span class="kw">use </span>std::net::SocketAddr;
+<a href=#121 id=121 data-nosnippet>121</a><span class="kw">use </span>std::str::FromStr;
+<a href=#122 id=122 data-nosnippet>122</a><span class="kw">use </span>std::sync::Arc;
+<a href=#123 id=123 data-nosnippet>123</a><span class="kw">use </span>std::sync::atomic::AtomicBool;
+<a href=#124 id=124 data-nosnippet>124</a><span class="kw">use </span>std::sync::atomic::Ordering;
+<a href=#125 id=125 data-nosnippet>125</a>
+<a href=#126 id=126 data-nosnippet>126</a><span class="kw">use </span>chrysalis::DatagramAddr;
+<a href=#127 id=127 data-nosnippet>127</a><span class="kw">use </span>chrysalis::DatagramSocket;
+<a href=#128 id=128 data-nosnippet>128</a><span class="kw">use </span>chrysalis::DatagramSocketSet;
+<a href=#129 id=129 data-nosnippet>129</a><span class="kw">use </span>chrysalis::NamespaceConfig;
+<a href=#130 id=130 data-nosnippet>130</a><span class="kw">use </span>chrysalis::Node;
+<a href=#131 id=131 data-nosnippet>131</a><span class="kw">use </span>chrysalis::NodeConfig;
+<a href=#132 id=132 data-nosnippet>132</a><span class="kw">use </span>chrysalis::ParentEndpoint;
+<a href=#133 id=133 data-nosnippet>133</a><span class="kw">use </span>chrysalis::Pid;
+<a href=#134 id=134 data-nosnippet>134</a><span class="kw">use </span>chrysalis::PidPrefix;
+<a href=#135 id=135 data-nosnippet>135</a><span class="kw">use </span>chrysalis::QuicIdentity;
+<a href=#136 id=136 data-nosnippet>136</a><span class="kw">use </span>chrysalis::RecvStream;
+<a href=#137 id=137 data-nosnippet>137</a><span class="kw">use </span>chrysalis::ResolveConsistency;
+<a href=#138 id=138 data-nosnippet>138</a><span class="kw">use </span>chrysalis::SendStream;
+<a href=#139 id=139 data-nosnippet>139</a><span class="kw">use </span>chrysalis::Stream;
+<a href=#140 id=140 data-nosnippet>140</a><span class="kw">use </span>chrysalis::TransportConfig;
+<a href=#141 id=141 data-nosnippet>141</a><span class="kw">use </span>chrysalis::UdpSocket;
+<a href=#142 id=142 data-nosnippet>142</a><span class="kw">use </span>chrysalis::VsockDatagramAddr;
+<a href=#143 id=143 data-nosnippet>143</a><span class="kw">use </span>chrysalis::VsockDatagramSocket;
+<a href=#144 id=144 data-nosnippet>144</a><span class="kw">use </span>pyo3::create_exception;
+<a href=#145 id=145 data-nosnippet>145</a><span class="kw">use </span>pyo3::exceptions::PyException;
+<a href=#146 id=146 data-nosnippet>146</a><span class="kw">use </span>pyo3::exceptions::PyTypeError;
+<a href=#147 id=147 data-nosnippet>147</a><span class="kw">use </span>pyo3::exceptions::PyValueError;
+<a href=#148 id=148 data-nosnippet>148</a><span class="kw">use </span>pyo3::prelude::<span class="kw-2">*</span>;
+<a href=#149 id=149 data-nosnippet>149</a><span class="kw">use </span>pyo3_async_runtimes::tokio::future_into_py;
+<a href=#150 id=150 data-nosnippet>150</a><span class="kw">use </span>pyo3_async_runtimes::tokio::get_runtime;
+<a href=#151 id=151 data-nosnippet>151</a><span class="kw">use </span>rcgen::BasicConstraints;
+<a href=#152 id=152 data-nosnippet>152</a><span class="kw">use </span>rcgen::CertificateParams;
+<a href=#153 id=153 data-nosnippet>153</a><span class="kw">use </span>rcgen::CertifiedIssuer;
+<a href=#154 id=154 data-nosnippet>154</a><span class="kw">use </span>rcgen::ExtendedKeyUsagePurpose;
+<a href=#155 id=155 data-nosnippet>155</a><span class="kw">use </span>rcgen::IsCa;
+<a href=#156 id=156 data-nosnippet>156</a><span class="kw">use </span>rcgen::KeyPair;
+<a href=#157 id=157 data-nosnippet>157</a><span class="kw">use </span>rcgen::KeyUsagePurpose;
+<a href=#158 id=158 data-nosnippet>158</a><span class="kw">use </span>tokio::io::AsyncReadExt <span class="kw">as _</span>;
+<a href=#159 id=159 data-nosnippet>159</a><span class="kw">use </span>tokio::io::AsyncWriteExt <span class="kw">as _</span>;
+<a href=#160 id=160 data-nosnippet>160</a><span class="kw">use </span>tokio::sync::Mutex;
+<a href=#161 id=161 data-nosnippet>161</a><span class="kw">use </span>tokio::sync::OnceCell;
+<a href=#162 id=162 data-nosnippet>162</a>
+<a href=#163 id=163 data-nosnippet>163</a><span class="doccomment">/// TLS server name currently used when loading every identity.
+<a href=#164 id=164 data-nosnippet>164</a>///
+<a href=#165 id=165 data-nosnippet>165</a>/// Generated test certificates name `localhost`. A future revision will derive
+<a href=#166 id=166 data-nosnippet>166</a>/// this name from the certificate so identities with other names can be used.
+<a href=#167 id=167 data-nosnippet>167</a></span><span class="kw">const </span>SERVER_NAME: <span class="kw-2">&amp;</span>str = <span class="string">"localhost"</span>;
+<a href=#168 id=168 data-nosnippet>168</a>
+<a href=#169 id=169 data-nosnippet>169</a><span class="doccomment">/// Python-bindings policy limiting one `Stream.read` allocation.
+<a href=#170 id=170 data-nosnippet>170</a>///
+<a href=#171 id=171 data-nosnippet>171</a>/// Python controls `max_bytes`; cap it so an accidental large value cannot
+<a href=#172 id=172 data-nosnippet>172</a>/// allocate an equally large Rust buffer. This is not a transport limit.
+<a href=#173 id=173 data-nosnippet>173</a></span><span class="kw">const </span>READ_BUFFER_LIMIT: usize = <span class="number">1 </span>&lt;&lt; <span class="number">20</span>;
+<a href=#174 id=174 data-nosnippet>174</a>
+<a href=#175 id=175 data-nosnippet>175</a><span class="doccomment">/// Default bind for `UdpCarrier()` and for `Node` when no carrier is supplied.
+<a href=#176 id=176 data-nosnippet>176</a>///
+<a href=#177 id=177 data-nosnippet>177</a>/// This is Python-binding policy, not a transport default. `127.0.0.1` makes
+<a href=#178 id=178 data-nosnippet>178</a>/// the default node reachable only by programs sharing the Python process's
+<a href=#179 id=179 data-nosnippet>179</a>/// loopback network; it does not expose the node on an external network
+<a href=#180 id=180 data-nosnippet>180</a>/// interface. Port 0 lets the system choose an available port. Callers that
+<a href=#181 id=181 data-nosnippet>181</a>/// need another interface pass `UdpCarrier(bind=...)`.
+<a href=#182 id=182 data-nosnippet>182</a></span><span class="kw">const </span>DEFAULT_UDP_BIND: <span class="kw-2">&amp;</span>str = <span class="string">"127.0.0.1:0"</span>;
+<a href=#183 id=183 data-nosnippet>183</a>
+<a href=#184 id=184 data-nosnippet>184</a><span class="doccomment">/// Prefix used to expose and parse UDP addresses in the Python API.
+<a href=#185 id=185 data-nosnippet>185</a>///
+<a href=#186 id=186 data-nosnippet>186</a>/// This private parser mirrors the established spelling used by other
+<a href=#187 id=187 data-nosnippet>187</a>/// Chrysalis clients. Moving it into the transport requires a shared concrete
+<a href=#188 id=188 data-nosnippet>188</a>/// UDP address type; bind specifications and bootstrap locators have different
+<a href=#189 id=189 data-nosnippet>189</a>/// validation rules and cannot simply share this constant.
+<a href=#190 id=190 data-nosnippet>190</a></span><span class="kw">const </span>UDP_PREFIX: <span class="kw-2">&amp;</span>str = <span class="string">"udp://"</span>;
+<a href=#191 id=191 data-nosnippet>191</a>
+<a href=#192 id=192 data-nosnippet>192</a><span class="comment">// CPY-7, CPY-8: defines `chrysalis._rust_bindings.ChrysalisError`, a Python `Exception`
+<a href=#193 id=193 data-nosnippet>193</a>// subclass. Call sites convert errors to it explicitly through `chrysalis_error`.
+<a href=#194 id=194 data-nosnippet>194</a></span><span class="macro">create_exception!</span>(
+<a href=#195 id=195 data-nosnippet>195</a>    chrysalis._rust_bindings,
+<a href=#196 id=196 data-nosnippet>196</a>    ChrysalisError,
+<a href=#197 id=197 data-nosnippet>197</a>    PyException,
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="string">"A Chrysalis node or transport failure."
+<a href=#199 id=199 data-nosnippet>199</a></span>);
+<a href=#200 id=200 data-nosnippet>200</a>
+<a href=#201 id=201 data-nosnippet>201</a><span class="doccomment">/// Wraps a displayable node or transport failure as `ChrysalisError`.
+<a href=#202 id=202 data-nosnippet>202</a></span><span class="kw">fn </span>chrysalis_error(error: <span class="kw">impl </span>Display) -&gt; PyErr {
+<a href=#203 id=203 data-nosnippet>203</a>    ChrysalisError::new_err(error.to_string())
+<a href=#204 id=204 data-nosnippet>204</a>}
+<a href=#205 id=205 data-nosnippet>205</a>
+<a href=#206 id=206 data-nosnippet>206</a><span class="doccomment">/// Wraps a displayable input-validation failure as Python `ValueError`.
+<a href=#207 id=207 data-nosnippet>207</a></span><span class="kw">fn </span>value_error(error: <span class="kw">impl </span>Display) -&gt; PyErr {
+<a href=#208 id=208 data-nosnippet>208</a>    PyValueError::new_err(error.to_string())
+<a href=#209 id=209 data-nosnippet>209</a>}
+<a href=#210 id=210 data-nosnippet>210</a>
+<a href=#211 id=211 data-nosnippet>211</a><span class="doccomment">/// A validated, complete Chrysalis process identifier exposed to Python.
+<a href=#212 id=212 data-nosnippet>212</a>///
+<a href=#213 id=213 data-nosnippet>213</a>/// Construction accepts exactly 32 hexadecimal digits. Equality and hashing
+<a href=#214 id=214 data-nosnippet>214</a>/// use the underlying Chrysalis PID.
+<a href=#215 id=215 data-nosnippet>215</a></span><span class="comment">// CPY-2, CPY-8: keep PID validation in one Python value type with the private
+<a href=#216 id=216 data-nosnippet>216</a>// module identity shared by every binding type.
+<a href=#217 id=217 data-nosnippet>217</a></span><span class="attr">#[pyclass(
+<a href=#218 id=218 data-nosnippet>218</a>    name = <span class="string">"Pid"</span>,
+<a href=#219 id=219 data-nosnippet>219</a>    module = <span class="string">"chrysalis._rust_bindings"</span>,
+<a href=#220 id=220 data-nosnippet>220</a>    frozen,
+<a href=#221 id=221 data-nosnippet>221</a>    eq,
+<a href=#222 id=222 data-nosnippet>222</a>    hash,
+<a href=#223 id=223 data-nosnippet>223</a>    from_py_object
+<a href=#224 id=224 data-nosnippet>224</a>)]
+<a href=#225 id=225 data-nosnippet>225</a>#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+<a href=#226 id=226 data-nosnippet>226</a></span><span class="kw">struct </span>PyPid {
+<a href=#227 id=227 data-nosnippet>227</a>    <span class="doccomment">/// Validated identifier passed to Chrysalis APIs.
+<a href=#228 id=228 data-nosnippet>228</a>    </span>inner: Pid,
+<a href=#229 id=229 data-nosnippet>229</a>}
+<a href=#230 id=230 data-nosnippet>230</a>
+<a href=#231 id=231 data-nosnippet>231</a><span class="attr">#[pymethods]
+<a href=#232 id=232 data-nosnippet>232</a></span><span class="kw">impl </span>PyPid {
+<a href=#233 id=233 data-nosnippet>233</a>    <span class="doccomment">/// Creates a PID from exactly 32 hexadecimal digits.
+<a href=#234 id=234 data-nosnippet>234</a>    </span><span class="attr">#[new]
+<a href=#235 id=235 data-nosnippet>235</a>    </span><span class="kw">fn </span>new(value: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;<span class="self">Self</span>&gt; {
+<a href=#236 id=236 data-nosnippet>236</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#237 id=237 data-nosnippet>237</a>            inner: parse_pid(value)<span class="question-mark">?</span>,
+<a href=#238 id=238 data-nosnippet>238</a>        })
+<a href=#239 id=239 data-nosnippet>239</a>    }
+<a href=#240 id=240 data-nosnippet>240</a>
+<a href=#241 id=241 data-nosnippet>241</a>    <span class="doccomment">/// Returns the PID as 32 lowercase hexadecimal digits.
+<a href=#242 id=242 data-nosnippet>242</a>    </span><span class="kw">fn </span>__str__(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; String {
+<a href=#243 id=243 data-nosnippet>243</a>        PidPrefix::from(<span class="self">self</span>.inner).to_string()
+<a href=#244 id=244 data-nosnippet>244</a>    }
+<a href=#245 id=245 data-nosnippet>245</a>
+<a href=#246 id=246 data-nosnippet>246</a>    <span class="doccomment">/// Returns the PID as `Pid('...')`.
+<a href=#247 id=247 data-nosnippet>247</a>    </span><span class="kw">fn </span>__repr__(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; String {
+<a href=#248 id=248 data-nosnippet>248</a>        <span class="macro">format!</span>(<span class="string">"Pid('{}')"</span>, <span class="self">self</span>.__str__())
+<a href=#249 id=249 data-nosnippet>249</a>    }
+<a href=#250 id=250 data-nosnippet>250</a>}
+<a href=#251 id=251 data-nosnippet>251</a>
+<a href=#252 id=252 data-nosnippet>252</a><span class="doccomment">/// Wraps an existing Rust PID for Python.
+<a href=#253 id=253 data-nosnippet>253</a></span><span class="kw">impl </span>From&lt;Pid&gt; <span class="kw">for </span>PyPid {
+<a href=#254 id=254 data-nosnippet>254</a>    <span class="kw">fn </span>from(inner: Pid) -&gt; <span class="self">Self </span>{
+<a href=#255 id=255 data-nosnippet>255</a>        <span class="self">Self </span>{ inner }
+<a href=#256 id=256 data-nosnippet>256</a>    }
+<a href=#257 id=257 data-nosnippet>257</a>}
+<a href=#258 id=258 data-nosnippet>258</a>
+<a href=#259 id=259 data-nosnippet>259</a><span class="doccomment">/// The credentials a node uses for mutual TLS.
+<a href=#260 id=260 data-nosnippet>260</a>///
+<a href=#261 id=261 data-nosnippet>261</a>/// The leaf certificate determines the node's PID. The node uses its
+<a href=#262 id=262 data-nosnippet>262</a>/// certificate chain and private key to identify itself, and its trust roots
+<a href=#263 id=263 data-nosnippet>263</a>/// to decide which peer certificates to accept.
+<a href=#264 id=264 data-nosnippet>264</a></span><span class="comment">// CPY-2, CPY-8: the certificate-derived PID and credentials remain one typed
+<a href=#265 id=265 data-nosnippet>265</a>// Python identity in the private bindings module.
+<a href=#266 id=266 data-nosnippet>266</a></span><span class="attr">#[pyclass(name = <span class="string">"Identity"</span>, module = <span class="string">"chrysalis._rust_bindings"</span>, frozen)]
+<a href=#267 id=267 data-nosnippet>267</a></span><span class="kw">struct </span>PyIdentity {
+<a href=#268 id=268 data-nosnippet>268</a>    <span class="doccomment">/// Parsed credentials passed to Chrysalis when creating a `Node`.
+<a href=#269 id=269 data-nosnippet>269</a>    </span>inner: QuicIdentity,
+<a href=#270 id=270 data-nosnippet>270</a>}
+<a href=#271 id=271 data-nosnippet>271</a>
+<a href=#272 id=272 data-nosnippet>272</a><span class="attr">#[pymethods]
+<a href=#273 id=273 data-nosnippet>273</a></span><span class="kw">impl </span>PyIdentity {
+<a href=#274 id=274 data-nosnippet>274</a>    <span class="doccomment">/// Loads an identity and trust policy from a PEM certificate chain and
+<a href=#275 id=275 data-nosnippet>275</a>    /// private key.
+<a href=#276 id=276 data-nosnippet>276</a>    ///
+<a href=#277 id=277 data-nosnippet>277</a>    /// A malformed bundle raises Python `ValueError`; any other loading
+<a href=#278 id=278 data-nosnippet>278</a>    /// failure raises `ChrysalisError`.
+<a href=#279 id=279 data-nosnippet>279</a>    </span><span class="attr">#[staticmethod]
+<a href=#280 id=280 data-nosnippet>280</a>    </span><span class="kw">fn </span>from_pem(bundle: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;<span class="self">Self</span>&gt; {
+<a href=#281 id=281 data-nosnippet>281</a>        <span class="kw">let </span>inner =
+<a href=#282 id=282 data-nosnippet>282</a>            QuicIdentity::from_pem_bundle(bundle, SERVER_NAME).map_err(|error| {
+<a href=#283 id=283 data-nosnippet>283</a>                <span class="kw">match </span>error.kind() {
+<a href=#284 id=284 data-nosnippet>284</a>                    io::ErrorKind::InvalidData =&gt; value_error(error),
+<a href=#285 id=285 data-nosnippet>285</a>                    <span class="kw">_ </span>=&gt; chrysalis_error(error),
+<a href=#286 id=286 data-nosnippet>286</a>                }
+<a href=#287 id=287 data-nosnippet>287</a>            })<span class="question-mark">?</span>;
+<a href=#288 id=288 data-nosnippet>288</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ inner })
+<a href=#289 id=289 data-nosnippet>289</a>    }
+<a href=#290 id=290 data-nosnippet>290</a>
+<a href=#291 id=291 data-nosnippet>291</a>    <span class="doccomment">/// Returns the certificate-derived PID.
+<a href=#292 id=292 data-nosnippet>292</a>    </span><span class="attr">#[getter]
+<a href=#293 id=293 data-nosnippet>293</a>    </span><span class="kw">fn </span>pid(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; PyPid {
+<a href=#294 id=294 data-nosnippet>294</a>        <span class="self">self</span>.inner.pid().into()
+<a href=#295 id=295 data-nosnippet>295</a>    }
+<a href=#296 id=296 data-nosnippet>296</a>}
+<a href=#297 id=297 data-nosnippet>297</a>
+<a href=#298 id=298 data-nosnippet>298</a><span class="doccomment">/// Generates `count` mutually trusted identity bundles for tests.
+<a href=#299 id=299 data-nosnippet>299</a>///
+<a href=#300 id=300 data-nosnippet>300</a>/// Each PEM bundle contains a new node certificate and private key. The same
+<a href=#301 id=301 data-nosnippet>301</a>/// newly generated CA signs every node certificate.
+<a href=#302 id=302 data-nosnippet>302</a></span><span class="attr">#[pyfunction]
+<a href=#303 id=303 data-nosnippet>303</a></span><span class="kw">fn </span>generate_test_identities(count: usize) -&gt; PyResult&lt;Vec&lt;String&gt;&gt; {
+<a href=#304 id=304 data-nosnippet>304</a>    test_bundles(count).map_err(chrysalis_error)
+<a href=#305 id=305 data-nosnippet>305</a>}
+<a href=#306 id=306 data-nosnippet>306</a>
+<a href=#307 id=307 data-nosnippet>307</a><span class="doccomment">/// Builds the PEM text returned by `generate_test_identities`.
+<a href=#308 id=308 data-nosnippet>308</a>///
+<a href=#309 id=309 data-nosnippet>309</a>/// Each bundle contains, in order, the node certificate, the shared CA
+<a href=#310 id=310 data-nosnippet>310</a>/// certificate and the node's private key, as `QuicIdentity` expects.
+<a href=#311 id=311 data-nosnippet>311</a></span><span class="kw">fn </span>test_bundles(count: usize) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, rcgen::Error&gt; {
+<a href=#312 id=312 data-nosnippet>312</a>    <span class="comment">// One fresh CA signs every node certificate and is included in every
+<a href=#313 id=313 data-nosnippet>313</a>    // bundle as the trust root.
+<a href=#314 id=314 data-nosnippet>314</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>issuer_params = CertificateParams::default();
+<a href=#315 id=315 data-nosnippet>315</a>    issuer_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+<a href=#316 id=316 data-nosnippet>316</a>    issuer_params.key_usages = <span class="macro">vec!</span>[
+<a href=#317 id=317 data-nosnippet>317</a>        KeyUsagePurpose::DigitalSignature,
+<a href=#318 id=318 data-nosnippet>318</a>        KeyUsagePurpose::KeyCertSign,
+<a href=#319 id=319 data-nosnippet>319</a>        KeyUsagePurpose::CrlSign,
+<a href=#320 id=320 data-nosnippet>320</a>    ];
+<a href=#321 id=321 data-nosnippet>321</a>    <span class="kw">let </span>issuer = CertifiedIssuer::self_signed(issuer_params, KeyPair::generate()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#322 id=322 data-nosnippet>322</a>    <span class="comment">// The CA certificate becomes the trust root in every identity bundle.
+<a href=#323 id=323 data-nosnippet>323</a>    </span><span class="kw">let </span>trust_roots = issuer.pem();
+<a href=#324 id=324 data-nosnippet>324</a>    (<span class="number">0</span>..count)
+<a href=#325 id=325 data-nosnippet>325</a>        .map(|<span class="kw">_</span>| {
+<a href=#326 id=326 data-nosnippet>326</a>            <span class="comment">// Each node gets its own private key.
+<a href=#327 id=327 data-nosnippet>327</a>            </span><span class="kw">let </span>key = KeyPair::generate()<span class="question-mark">?</span>;
+<a href=#328 id=328 data-nosnippet>328</a>            <span class="kw">let </span><span class="kw-2">mut </span>params = CertificateParams::new(<span class="macro">vec!</span>[SERVER_NAME.to_owned()])<span class="question-mark">?</span>;
+<a href=#329 id=329 data-nosnippet>329</a>            params.key_usages = <span class="macro">vec!</span>[KeyUsagePurpose::DigitalSignature];
+<a href=#330 id=330 data-nosnippet>330</a>            params.extended_key_usages = <span class="macro">vec!</span>[
+<a href=#331 id=331 data-nosnippet>331</a>                ExtendedKeyUsagePurpose::ClientAuth,
+<a href=#332 id=332 data-nosnippet>332</a>                ExtendedKeyUsagePurpose::ServerAuth,
+<a href=#333 id=333 data-nosnippet>333</a>            ];
+<a href=#334 id=334 data-nosnippet>334</a>            <span class="comment">// The CA signs a node certificate for this key. It can identify
+<a href=#335 id=335 data-nosnippet>335</a>            // the node on either side of a mutual-TLS connection.
+<a href=#336 id=336 data-nosnippet>336</a>            </span><span class="kw">let </span>certificate = params.signed_by(<span class="kw-2">&amp;</span>key, <span class="kw-2">&amp;</span>issuer)<span class="question-mark">?</span>;
+<a href=#337 id=337 data-nosnippet>337</a>            <span class="comment">// QuicIdentity expects the node certificate, trust root and private
+<a href=#338 id=338 data-nosnippet>338</a>            // key in this order.
+<a href=#339 id=339 data-nosnippet>339</a>            </span><span class="prelude-val">Ok</span>(<span class="macro">format!</span>(
+<a href=#340 id=340 data-nosnippet>340</a>                <span class="string">"{}\n{}\n{}"</span>,
+<a href=#341 id=341 data-nosnippet>341</a>                certificate.pem().trim_end(),
+<a href=#342 id=342 data-nosnippet>342</a>                trust_roots.trim_end(),
+<a href=#343 id=343 data-nosnippet>343</a>                key.serialize_pem().trim_end(),
+<a href=#344 id=344 data-nosnippet>344</a>            ))
+<a href=#345 id=345 data-nosnippet>345</a>        })
+<a href=#346 id=346 data-nosnippet>346</a>        .collect()
+<a href=#347 id=347 data-nosnippet>347</a>}
+<a href=#348 id=348 data-nosnippet>348</a>
+<a href=#349 id=349 data-nosnippet>349</a><span class="doccomment">/// Parses a complete PID from Python text.
+<a href=#350 id=350 data-nosnippet>350</a>///
+<a href=#351 id=351 data-nosnippet>351</a>/// Malformed or abbreviated values raise Python `ValueError`.
+<a href=#352 id=352 data-nosnippet>352</a></span><span class="kw">fn </span>parse_pid(text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;Pid&gt; {
+<a href=#353 id=353 data-nosnippet>353</a>    <span class="comment">// CPY-2, CPY-7: accept only a complete PID and report malformed text as
+<a href=#354 id=354 data-nosnippet>354</a>    // Python input error.
+<a href=#355 id=355 data-nosnippet>355</a>    </span>PidPrefix::from_str(text)
+<a href=#356 id=356 data-nosnippet>356</a>        .map_err(value_error)<span class="question-mark">?
+<a href=#357 id=357 data-nosnippet>357</a>        </span>.as_pid()
+<a href=#358 id=358 data-nosnippet>358</a>        .ok_or_else(|| PyValueError::new_err(<span class="macro">format!</span>(<span class="string">"a PID has 32 hex digits, not {text:?}"</span>)))
+<a href=#359 id=359 data-nosnippet>359</a>}
+<a href=#360 id=360 data-nosnippet>360</a>
+<a href=#361 id=361 data-nosnippet>361</a><span class="doccomment">/// Parses a caller-supplied vsock address and rejects `node:` peer labels.
+<a href=#362 id=362 data-nosnippet>362</a>///
+<a href=#363 id=363 data-nosnippet>363</a>/// `VsockDatagramAddr` owns the address syntax. This binding owns which
+<a href=#364 id=364 data-nosnippet>364</a>/// variants Python callers may supply.
+<a href=#365 id=365 data-nosnippet>365</a></span><span class="kw">fn </span>vsock_address(text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;VsockDatagramAddr&gt; {
+<a href=#366 id=366 data-nosnippet>366</a>    <span class="comment">// CPY-3, CPY-7: parse caller-supplied addresses and reject peer names.
+<a href=#367 id=367 data-nosnippet>367</a>    </span><span class="kw">let </span>address = text.parse().map_err(value_error)<span class="question-mark">?</span>;
+<a href=#368 id=368 data-nosnippet>368</a>    <span class="kw">match </span>address {
+<a href=#369 id=369 data-nosnippet>369</a>        VsockDatagramAddr::Node(<span class="kw">_</span>) =&gt; <span class="prelude-val">Err</span>(PyValueError::new_err(<span class="macro">format!</span>(
+<a href=#370 id=370 data-nosnippet>370</a>            <span class="string">"{text:?} is a peer's name, not an address"
+<a href=#371 id=371 data-nosnippet>371</a>        </span>))),
+<a href=#372 id=372 data-nosnippet>372</a>        address =&gt; <span class="prelude-val">Ok</span>(address),
+<a href=#373 id=373 data-nosnippet>373</a>    }
+<a href=#374 id=374 data-nosnippet>374</a>}
+<a href=#375 id=375 data-nosnippet>375</a>
+<a href=#376 id=376 data-nosnippet>376</a><span class="doccomment">/// Parses a vsock carrier address a node can listen on.
+<a href=#377 id=377 data-nosnippet>377</a>///
+<a href=#378 id=378 data-nosnippet>378</a>/// Hybrid addresses are dial-only, so only Unix and native addresses are
+<a href=#379 id=379 data-nosnippet>379</a>/// accepted.
+<a href=#380 id=380 data-nosnippet>380</a></span><span class="kw">fn </span>vsock_listen_address(text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;VsockDatagramAddr&gt; {
+<a href=#381 id=381 data-nosnippet>381</a>    <span class="comment">// CPY-3: hybrid addresses are dial-only.
+<a href=#382 id=382 data-nosnippet>382</a>    </span><span class="kw">match </span>vsock_address(text)<span class="question-mark">? </span>{
+<a href=#383 id=383 data-nosnippet>383</a>        VsockDatagramAddr::Hybrid { .. } =&gt; <span class="prelude-val">Err</span>(PyValueError::new_err(<span class="macro">format!</span>(
+<a href=#384 id=384 data-nosnippet>384</a>            <span class="string">"cannot listen on {text:?}: use a unix: or native: address"
+<a href=#385 id=385 data-nosnippet>385</a>        </span>))),
+<a href=#386 id=386 data-nosnippet>386</a>        address =&gt; <span class="prelude-val">Ok</span>(address),
+<a href=#387 id=387 data-nosnippet>387</a>    }
+<a href=#388 id=388 data-nosnippet>388</a>}
+<a href=#389 id=389 data-nosnippet>389</a>
+<a href=#390 id=390 data-nosnippet>390</a><span class="doccomment">/// Returns the canonical text stored in a vsock [`DatagramAddr`].
+<a href=#391 id=391 data-nosnippet>391</a>///
+<a href=#392 id=392 data-nosnippet>392</a>/// Addresses parsed from Python text already have nonempty UTF-8 paths, the
+<a href=#393 id=393 data-nosnippet>393</a>/// only conditions this conversion can reject.
+<a href=#394 id=394 data-nosnippet>394</a></span><span class="kw">fn </span>vsock_address_text(address: <span class="kw-2">&amp;</span>VsockDatagramAddr) -&gt; PyResult&lt;String&gt; {
+<a href=#395 id=395 data-nosnippet>395</a>    <span class="kw">let </span>address = DatagramAddr::try_from(address).map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#396 id=396 data-nosnippet>396</a>    std::str::from_utf8(address.opaque())
+<a href=#397 id=397 data-nosnippet>397</a>        .map(str::to_owned)
+<a href=#398 id=398 data-nosnippet>398</a>        .map_err(chrysalis_error)
+<a href=#399 id=399 data-nosnippet>399</a>}
+<a href=#400 id=400 data-nosnippet>400</a>
+<a href=#401 id=401 data-nosnippet>401</a><span class="doccomment">/// Parses a UDP node's parent address, `udp://&lt;ip&gt;:&lt;port&gt;`.
+<a href=#402 id=402 data-nosnippet>402</a>///
+<a href=#403 id=403 data-nosnippet>403</a>/// The IP must be specific and the port non-zero: no node can be reached at
+<a href=#404 id=404 data-nosnippet>404</a>/// an unspecified IP or at port 0.
+<a href=#405 id=405 data-nosnippet>405</a></span><span class="kw">fn </span>udp_parent_address(text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;DatagramAddr&gt; {
+<a href=#406 id=406 data-nosnippet>406</a>    <span class="comment">// CPY-3, CPY-7: a UDP node joins its parent over UDP, at an address a
+<a href=#407 id=407 data-nosnippet>407</a>    // parent can have.
+<a href=#408 id=408 data-nosnippet>408</a>    </span><span class="kw">let </span>address = text
+<a href=#409 id=409 data-nosnippet>409</a>        .strip_prefix(UDP_PREFIX)
+<a href=#410 id=410 data-nosnippet>410</a>        .and_then(|address| SocketAddr::from_str(address).ok())
+<a href=#411 id=411 data-nosnippet>411</a>        .ok_or_else(|| {
+<a href=#412 id=412 data-nosnippet>412</a>            PyValueError::new_err(<span class="macro">format!</span>(
+<a href=#413 id=413 data-nosnippet>413</a>                <span class="string">"a UDP node's parent address has the form udp://&lt;ip&gt;:&lt;port&gt;, not {text:?}"
+<a href=#414 id=414 data-nosnippet>414</a>            </span>))
+<a href=#415 id=415 data-nosnippet>415</a>        })<span class="question-mark">?</span>;
+<a href=#416 id=416 data-nosnippet>416</a>    <span class="kw">if </span>address.ip().is_unspecified() || address.port() == <span class="number">0 </span>{
+<a href=#417 id=417 data-nosnippet>417</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(PyValueError::new_err(<span class="macro">format!</span>(
+<a href=#418 id=418 data-nosnippet>418</a>            <span class="string">"a UDP node's parent address names a specific IP and a non-zero port, not {text:?}"
+<a href=#419 id=419 data-nosnippet>419</a>        </span>)));
+<a href=#420 id=420 data-nosnippet>420</a>    }
+<a href=#421 id=421 data-nosnippet>421</a>    <span class="prelude-val">Ok</span>(UdpSocket::datagram_addr(address))
+<a href=#422 id=422 data-nosnippet>422</a>}
+<a href=#423 id=423 data-nosnippet>423</a>
+<a href=#424 id=424 data-nosnippet>424</a><span class="doccomment">/// Parses a `VsockCarrier` node's parent address: `unix:`, `native:` or
+<a href=#425 id=425 data-nosnippet>425</a>/// `hybrid:`.
+<a href=#426 id=426 data-nosnippet>426</a></span><span class="kw">fn </span>vsock_parent_address(text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;DatagramAddr&gt; {
+<a href=#427 id=427 data-nosnippet>427</a>    <span class="comment">// CPY-3, CPY-7: a vsock node can't join a parent over UDP.
+<a href=#428 id=428 data-nosnippet>428</a>    </span><span class="kw">if </span>text.starts_with(UDP_PREFIX) {
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(PyValueError::new_err(<span class="macro">format!</span>(
+<a href=#430 id=430 data-nosnippet>430</a>            <span class="string">"a VsockCarrier node's parent address starts with unix:, native:, or hybrid:, not {text:?}"
+<a href=#431 id=431 data-nosnippet>431</a>        </span>)));
+<a href=#432 id=432 data-nosnippet>432</a>    }
+<a href=#433 id=433 data-nosnippet>433</a>    DatagramAddr::try_from(<span class="kw-2">&amp;</span>vsock_address(text)<span class="question-mark">?</span>).map_err(value_error)
+<a href=#434 id=434 data-nosnippet>434</a>}
+<a href=#435 id=435 data-nosnippet>435</a>
+<a href=#436 id=436 data-nosnippet>436</a><span class="doccomment">/// Builds the configuration used when a new node joins a parent.
+<a href=#437 id=437 data-nosnippet>437</a>///
+<a href=#438 id=438 data-nosnippet>438</a>/// `pid` is the identity the parent must authenticate as; `address` is where
+<a href=#439 id=439 data-nosnippet>439</a>/// the new child connects to it.
+<a href=#440 id=440 data-nosnippet>440</a></span><span class="kw">fn </span>parent_namespace(pid: PyPid, address: DatagramAddr) -&gt; PyResult&lt;NamespaceConfig&gt; {
+<a href=#441 id=441 data-nosnippet>441</a>    <span class="comment">// CPY-2, CPY-3: bind the dial address to the identity the parent must
+<a href=#442 id=442 data-nosnippet>442</a>    // authenticate as.
+<a href=#443 id=443 data-nosnippet>443</a>    </span>NamespaceConfig::try_new(pid.inner, <span class="macro">vec!</span>[ParentEndpoint::new(address)]).map_err(value_error)
+<a href=#444 id=444 data-nosnippet>444</a>}
+<a href=#445 id=445 data-nosnippet>445</a>
+<a href=#446 id=446 data-nosnippet>446</a><span class="doccomment">/// Configuration for a node's UDP carrier.
+<a href=#447 id=447 data-nosnippet>447</a>///
+<a href=#448 id=448 data-nosnippet>448</a>/// UDP carries each QUIC packet as one datagram. This value owns no socket; it
+<a href=#449 id=449 data-nosnippet>449</a>/// stores the requested local bind address. `Node` opens the socket during
+<a href=#450 id=450 data-nosnippet>450</a>/// construction, and `Node.addresses` reports the actual address after port 0
+<a href=#451 id=451 data-nosnippet>451</a>/// is resolved.
+<a href=#452 id=452 data-nosnippet>452</a></span><span class="comment">// CPY-3, CPY-8: a UDP carrier names one specific local IP and port.
+<a href=#453 id=453 data-nosnippet>453</a></span><span class="attr">#[pyclass(
+<a href=#454 id=454 data-nosnippet>454</a>    name = <span class="string">"UdpCarrier"</span>,
+<a href=#455 id=455 data-nosnippet>455</a>    module = <span class="string">"chrysalis._rust_bindings"</span>,
+<a href=#456 id=456 data-nosnippet>456</a>    frozen,
+<a href=#457 id=457 data-nosnippet>457</a>    from_py_object
+<a href=#458 id=458 data-nosnippet>458</a>)]
+<a href=#459 id=459 data-nosnippet>459</a>#[derive(Clone, Copy)]
+<a href=#460 id=460 data-nosnippet>460</a></span><span class="kw">struct </span>PyUdpCarrier {
+<a href=#461 id=461 data-nosnippet>461</a>    <span class="doccomment">/// Requested local IP and port. The IP is specific; port 0 asks the system
+<a href=#462 id=462 data-nosnippet>462</a>    /// to choose an available port.
+<a href=#463 id=463 data-nosnippet>463</a>    </span>bind: SocketAddr,
+<a href=#464 id=464 data-nosnippet>464</a>}
+<a href=#465 id=465 data-nosnippet>465</a>
+<a href=#466 id=466 data-nosnippet>466</a><span class="attr">#[pymethods]
+<a href=#467 id=467 data-nosnippet>467</a></span><span class="kw">impl </span>PyUdpCarrier {
+<a href=#468 id=468 data-nosnippet>468</a>    <span class="doccomment">/// Describes a UDP socket bound at `bind`, a specific IP and port.
+<a href=#469 id=469 data-nosnippet>469</a>    ///
+<a href=#470 id=470 data-nosnippet>470</a>    /// Port 0 lets the system choose a free port. A malformed address or an
+<a href=#471 id=471 data-nosnippet>471</a>    /// unspecified IP raises Python `ValueError`, because a node advertises
+<a href=#472 id=472 data-nosnippet>472</a>    /// the address it binds.
+<a href=#473 id=473 data-nosnippet>473</a>    </span><span class="attr">#[new]
+<a href=#474 id=474 data-nosnippet>474</a>    #[pyo3(signature = (bind = DEFAULT_UDP_BIND))]
+<a href=#475 id=475 data-nosnippet>475</a>    </span><span class="kw">fn </span>new(bind: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;<span class="self">Self</span>&gt; {
+<a href=#476 id=476 data-nosnippet>476</a>        <span class="comment">// CPY-3, CPY-7: other nodes can't reach an unspecified IP.
+<a href=#477 id=477 data-nosnippet>477</a>        </span><span class="kw">let </span>bind = SocketAddr::from_str(bind).map_err(|error| {
+<a href=#478 id=478 data-nosnippet>478</a>            PyValueError::new_err(<span class="macro">format!</span>(<span class="string">"{bind:?} is not an IP and port: {error}"</span>))
+<a href=#479 id=479 data-nosnippet>479</a>        })<span class="question-mark">?</span>;
+<a href=#480 id=480 data-nosnippet>480</a>        <span class="kw">if </span>bind.ip().is_unspecified() {
+<a href=#481 id=481 data-nosnippet>481</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(PyValueError::new_err(<span class="macro">format!</span>(
+<a href=#482 id=482 data-nosnippet>482</a>                <span class="string">"a UDP carrier binds a specific IP, not {}"</span>,
+<a href=#483 id=483 data-nosnippet>483</a>                bind.ip()
+<a href=#484 id=484 data-nosnippet>484</a>            )));
+<a href=#485 id=485 data-nosnippet>485</a>        }
+<a href=#486 id=486 data-nosnippet>486</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ bind })
+<a href=#487 id=487 data-nosnippet>487</a>    }
+<a href=#488 id=488 data-nosnippet>488</a>}
+<a href=#489 id=489 data-nosnippet>489</a>
+<a href=#490 id=490 data-nosnippet>490</a><span class="doccomment">/// The vsock carrier, which frames datagrams onto byte streams.
+<a href=#491 id=491 data-nosnippet>491</a>///
+<a href=#492 id=492 data-nosnippet>492</a>/// It connects nodes over Firecracker's vsock links, or over Unix stream
+<a href=#493 id=493 data-nosnippet>493</a>/// sockets on one host. The carrier only describes its endpoints. The `Node`
+<a href=#494 id=494 data-nosnippet>494</a>/// that uses it binds them.
+<a href=#495 id=495 data-nosnippet>495</a></span><span class="comment">// CPY-3, CPY-8: a vsock carrier listens only on Unix or native-vsock addresses.
+<a href=#496 id=496 data-nosnippet>496</a></span><span class="attr">#[pyclass(
+<a href=#497 id=497 data-nosnippet>497</a>    name = <span class="string">"VsockCarrier"</span>,
+<a href=#498 id=498 data-nosnippet>498</a>    module = <span class="string">"chrysalis._rust_bindings"</span>,
+<a href=#499 id=499 data-nosnippet>499</a>    frozen,
+<a href=#500 id=500 data-nosnippet>500</a>    from_py_object
+<a href=#501 id=501 data-nosnippet>501</a>)]
+<a href=#502 id=502 data-nosnippet>502</a>#[derive(Clone)]
+<a href=#503 id=503 data-nosnippet>503</a></span><span class="kw">struct </span>PyVsockCarrier {
+<a href=#504 id=504 data-nosnippet>504</a>    <span class="doccomment">/// Parsed listen addresses. `Node.addresses` reports their canonical text.
+<a href=#505 id=505 data-nosnippet>505</a>    </span>listen: Vec&lt;VsockDatagramAddr&gt;,
+<a href=#506 id=506 data-nosnippet>506</a>}
+<a href=#507 id=507 data-nosnippet>507</a>
+<a href=#508 id=508 data-nosnippet>508</a><span class="attr">#[pymethods]
+<a href=#509 id=509 data-nosnippet>509</a></span><span class="kw">impl </span>PyVsockCarrier {
+<a href=#510 id=510 data-nosnippet>510</a>    <span class="doccomment">/// Describes a carrier that accepts connections at `listen`.
+<a href=#511 id=511 data-nosnippet>511</a>    ///
+<a href=#512 id=512 data-nosnippet>512</a>    /// Each address is `unix:&lt;path&gt;` or `native:&lt;cid&gt;:&lt;port&gt;`. With none, the
+<a href=#513 id=513 data-nosnippet>513</a>    /// node only connects to its parent. Any other address raises Python
+<a href=#514 id=514 data-nosnippet>514</a>    /// `ValueError`.
+<a href=#515 id=515 data-nosnippet>515</a>    </span><span class="attr">#[new]
+<a href=#516 id=516 data-nosnippet>516</a>    </span><span class="comment">// PyO3 evaluates `Vec::new()` for each call, so callers do not share a
+<a href=#517 id=517 data-nosnippet>517</a>    // mutable default.
+<a href=#518 id=518 data-nosnippet>518</a>    </span><span class="attr">#[pyo3(signature = (listen = Vec::new()))]
+<a href=#519 id=519 data-nosnippet>519</a>    </span><span class="kw">fn </span>new(listen: Vec&lt;String&gt;) -&gt; PyResult&lt;<span class="self">Self</span>&gt; {
+<a href=#520 id=520 data-nosnippet>520</a>        <span class="kw">let </span>listen = listen
+<a href=#521 id=521 data-nosnippet>521</a>            .iter()
+<a href=#522 id=522 data-nosnippet>522</a>            .map(|text| vsock_listen_address(text))
+<a href=#523 id=523 data-nosnippet>523</a>            .collect::&lt;PyResult&lt;<span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#524 id=524 data-nosnippet>524</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ listen })
+<a href=#525 id=525 data-nosnippet>525</a>    }
+<a href=#526 id=526 data-nosnippet>526</a>}
+<a href=#527 id=527 data-nosnippet>527</a>
+<a href=#528 id=528 data-nosnippet>528</a><span class="doccomment">/// One carrier: a `UdpCarrier` or a `VsockCarrier`.
+<a href=#529 id=529 data-nosnippet>529</a></span><span class="attr">#[derive(FromPyObject)]
+<a href=#530 id=530 data-nosnippet>530</a></span><span class="kw">enum </span>OneCarrier {
+<a href=#531 id=531 data-nosnippet>531</a>    <span class="doccomment">/// A UDP socket at the carrier's bind address.
+<a href=#532 id=532 data-nosnippet>532</a>    </span>Udp(PyUdpCarrier),
+<a href=#533 id=533 data-nosnippet>533</a>    <span class="doccomment">/// The vsock carrier with the caller's listen addresses.
+<a href=#534 id=534 data-nosnippet>534</a>    </span>Vsock(PyVsockCarrier),
+<a href=#535 id=535 data-nosnippet>535</a>}
+<a href=#536 id=536 data-nosnippet>536</a>
+<a href=#537 id=537 data-nosnippet>537</a><span class="kw">impl </span>OneCarrier {
+<a href=#538 id=538 data-nosnippet>538</a>    <span class="doccomment">/// Parses a parent address in this carrier's form.
+<a href=#539 id=539 data-nosnippet>539</a>    </span><span class="kw">fn </span>parent_address(<span class="kw-2">&amp;</span><span class="self">self</span>, text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;DatagramAddr&gt; {
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#541 id=541 data-nosnippet>541</a>            <span class="self">Self</span>::Udp(<span class="kw">_</span>) =&gt; udp_parent_address(text),
+<a href=#542 id=542 data-nosnippet>542</a>            <span class="self">Self</span>::Vsock(<span class="kw">_</span>) =&gt; vsock_parent_address(text),
+<a href=#543 id=543 data-nosnippet>543</a>        }
+<a href=#544 id=544 data-nosnippet>544</a>    }
+<a href=#545 id=545 data-nosnippet>545</a>
+<a href=#546 id=546 data-nosnippet>546</a>    <span class="doccomment">/// Binds this carrier as a node's only carrier, returning the node's
+<a href=#547 id=547 data-nosnippet>547</a>    /// transport and the addresses `Node.addresses` reports.
+<a href=#548 id=548 data-nosnippet>548</a>    </span><span class="kw">fn </span>bind_transport(<span class="kw-2">&amp;</span><span class="self">self</span>, identity: QuicIdentity) -&gt; PyResult&lt;(TransportConfig, Vec&lt;String&gt;)&gt; {
+<a href=#549 id=549 data-nosnippet>549</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#550 id=550 data-nosnippet>550</a>            <span class="self">Self</span>::Udp(udp) =&gt; {
+<a href=#551 id=551 data-nosnippet>551</a>                <span class="kw">let </span>socket = std::net::UdpSocket::bind(udp.bind).map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#552 id=552 data-nosnippet>552</a>                <span class="kw">let </span>local = socket.local_addr().map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#553 id=553 data-nosnippet>553</a>                <span class="comment">// CPY-9: a routed UDP transport forwards PID-routed packets for
+<a href=#554 id=554 data-nosnippet>554</a>                // the node's children; a direct one would answer them itself.
+<a href=#555 id=555 data-nosnippet>555</a>                </span><span class="kw">let </span>transport =
+<a href=#556 id=556 data-nosnippet>556</a>                    TransportConfig::routed_udp(socket, <span class="prelude-val">None</span>, identity).map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#557 id=557 data-nosnippet>557</a>                <span class="prelude-val">Ok</span>((transport, <span class="macro">vec!</span>[<span class="macro">format!</span>(<span class="string">"{UDP_PREFIX}{local}"</span>)]))
+<a href=#558 id=558 data-nosnippet>558</a>            }
+<a href=#559 id=559 data-nosnippet>559</a>            <span class="self">Self</span>::Vsock(vsock) =&gt; {
+<a href=#560 id=560 data-nosnippet>560</a>                <span class="kw">let </span>(socket, addresses) = bind_vsock(vsock, identity.pid())<span class="question-mark">?</span>;
+<a href=#561 id=561 data-nosnippet>561</a>                <span class="prelude-val">Ok</span>((TransportConfig::new(Arc::new(socket), identity), addresses))
+<a href=#562 id=562 data-nosnippet>562</a>            }
+<a href=#563 id=563 data-nosnippet>563</a>        }
+<a href=#564 id=564 data-nosnippet>564</a>    }
+<a href=#565 id=565 data-nosnippet>565</a>
+<a href=#566 id=566 data-nosnippet>566</a>    <span class="doccomment">/// Binds this carrier as one socket of a pair, returning the socket and
+<a href=#567 id=567 data-nosnippet>567</a>    /// the addresses it reports.
+<a href=#568 id=568 data-nosnippet>568</a>    </span><span class="kw">fn </span>bind_socket(<span class="kw-2">&amp;</span><span class="self">self</span>, pid: Pid) -&gt; PyResult&lt;(Arc&lt;<span class="kw">dyn </span>DatagramSocket&gt;, Vec&lt;String&gt;)&gt; {
+<a href=#569 id=569 data-nosnippet>569</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#570 id=570 data-nosnippet>570</a>            <span class="self">Self</span>::Udp(udp) =&gt; {
+<a href=#571 id=571 data-nosnippet>571</a>                <span class="comment">// The bind completes at once; `block_on` only supplies the
+<a href=#572 id=572 data-nosnippet>572</a>                // runtime whose reactor the socket registers with.
+<a href=#573 id=573 data-nosnippet>573</a>                </span><span class="kw">let </span>socket = get_runtime()
+<a href=#574 id=574 data-nosnippet>574</a>                    .block_on(UdpSocket::bind(udp.bind))
+<a href=#575 id=575 data-nosnippet>575</a>                    .map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#576 id=576 data-nosnippet>576</a>                <span class="kw">let </span>address = <span class="macro">format!</span>(<span class="string">"{UDP_PREFIX}{}"</span>, socket.address());
+<a href=#577 id=577 data-nosnippet>577</a>                <span class="prelude-val">Ok</span>((Arc::new(socket), <span class="macro">vec!</span>[address]))
+<a href=#578 id=578 data-nosnippet>578</a>            }
+<a href=#579 id=579 data-nosnippet>579</a>            <span class="self">Self</span>::Vsock(vsock) =&gt; {
+<a href=#580 id=580 data-nosnippet>580</a>                <span class="kw">let </span>(socket, addresses) = bind_vsock(vsock, pid)<span class="question-mark">?</span>;
+<a href=#581 id=581 data-nosnippet>581</a>                <span class="prelude-val">Ok</span>((Arc::new(socket), addresses))
+<a href=#582 id=582 data-nosnippet>582</a>            }
+<a href=#583 id=583 data-nosnippet>583</a>        }
+<a href=#584 id=584 data-nosnippet>584</a>    }
+<a href=#585 id=585 data-nosnippet>585</a>}
+<a href=#586 id=586 data-nosnippet>586</a>
+<a href=#587 id=587 data-nosnippet>587</a><span class="doccomment">/// Binds a vsock carrier's socket, named after the node's PID, and returns it
+<a href=#588 id=588 data-nosnippet>588</a>/// with its listen addresses in canonical form.
+<a href=#589 id=589 data-nosnippet>589</a></span><span class="kw">fn </span>bind_vsock(vsock: <span class="kw-2">&amp;</span>PyVsockCarrier, pid: Pid) -&gt; PyResult&lt;(VsockDatagramSocket, Vec&lt;String&gt;)&gt; {
+<a href=#590 id=590 data-nosnippet>590</a>    <span class="comment">// Format every reported address before binding opens any listener, so a
+<a href=#591 id=591 data-nosnippet>591</a>    // conversion error leaves no carrier resources.
+<a href=#592 id=592 data-nosnippet>592</a>    </span><span class="kw">let </span>addresses = vsock
+<a href=#593 id=593 data-nosnippet>593</a>        .listen
+<a href=#594 id=594 data-nosnippet>594</a>        .iter()
+<a href=#595 id=595 data-nosnippet>595</a>        .map(vsock_address_text)
+<a href=#596 id=596 data-nosnippet>596</a>        .collect::&lt;PyResult&lt;<span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#597 id=597 data-nosnippet>597</a>    <span class="kw">let </span>name = PidPrefix::from(pid).to_string();
+<a href=#598 id=598 data-nosnippet>598</a>    <span class="kw">let </span>socket = VsockDatagramSocket::bind(<span class="kw-2">&amp;</span>name, <span class="kw-2">&amp;</span>vsock.listen).map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#599 id=599 data-nosnippet>599</a>    <span class="prelude-val">Ok</span>((socket, addresses))
+<a href=#600 id=600 data-nosnippet>600</a>}
+<a href=#601 id=601 data-nosnippet>601</a>
+<a href=#602 id=602 data-nosnippet>602</a><span class="doccomment">/// The carrier a node binds, from the `carrier` argument of `Node(...)`.
+<a href=#603 id=603 data-nosnippet>603</a></span><span class="attr">#[derive(FromPyObject)]
+<a href=#604 id=604 data-nosnippet>604</a></span><span class="kw">enum </span>Carrier {
+<a href=#605 id=605 data-nosnippet>605</a>    <span class="doccomment">/// One carrier.
+<a href=#606 id=606 data-nosnippet>606</a>    </span>One(OneCarrier),
+<a href=#607 id=607 data-nosnippet>607</a>    <span class="doccomment">/// One `UdpCarrier` and one `VsockCarrier`, in either order. The first is
+<a href=#608 id=608 data-nosnippet>608</a>    /// the primary.
+<a href=#609 id=609 data-nosnippet>609</a>    </span>Pair(OneCarrier, OneCarrier),
+<a href=#610 id=610 data-nosnippet>610</a>}
+<a href=#611 id=611 data-nosnippet>611</a>
+<a href=#612 id=612 data-nosnippet>612</a><span class="kw">impl </span>Carrier {
+<a href=#613 id=613 data-nosnippet>613</a>    <span class="doccomment">/// Rejects a pair of two carriers of one kind, before anything binds.
+<a href=#614 id=614 data-nosnippet>614</a>    </span><span class="kw">fn </span>check(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; PyResult&lt;()&gt; {
+<a href=#615 id=615 data-nosnippet>615</a>        <span class="comment">// CPY-3, CPY-7: a pair has one carrier of each kind.
+<a href=#616 id=616 data-nosnippet>616</a>        </span><span class="kw">match </span><span class="self">self </span>{
+<a href=#617 id=617 data-nosnippet>617</a>            <span class="self">Self</span>::Pair(OneCarrier::Udp(<span class="kw">_</span>), OneCarrier::Udp(<span class="kw">_</span>))
+<a href=#618 id=618 data-nosnippet>618</a>            | <span class="self">Self</span>::Pair(OneCarrier::Vsock(<span class="kw">_</span>), OneCarrier::Vsock(<span class="kw">_</span>)) =&gt; <span class="prelude-val">Err</span>(PyTypeError::new_err(
+<a href=#619 id=619 data-nosnippet>619</a>                <span class="string">"a carrier pair is one UdpCarrier and one VsockCarrier"</span>,
+<a href=#620 id=620 data-nosnippet>620</a>            )),
+<a href=#621 id=621 data-nosnippet>621</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">Ok</span>(()),
+<a href=#622 id=622 data-nosnippet>622</a>        }
+<a href=#623 id=623 data-nosnippet>623</a>    }
+<a href=#624 id=624 data-nosnippet>624</a>
+<a href=#625 id=625 data-nosnippet>625</a>    <span class="doccomment">/// The carrier the node joins its parent through and advertises.
+<a href=#626 id=626 data-nosnippet>626</a>    </span><span class="kw">fn </span>primary(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>OneCarrier {
+<a href=#627 id=627 data-nosnippet>627</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#628 id=628 data-nosnippet>628</a>            <span class="self">Self</span>::One(carrier) | <span class="self">Self</span>::Pair(carrier, <span class="kw">_</span>) =&gt; carrier,
+<a href=#629 id=629 data-nosnippet>629</a>        }
+<a href=#630 id=630 data-nosnippet>630</a>    }
+<a href=#631 id=631 data-nosnippet>631</a>
+<a href=#632 id=632 data-nosnippet>632</a>    <span class="doccomment">/// Parses a parent address in the primary carrier's form.
+<a href=#633 id=633 data-nosnippet>633</a>    </span><span class="kw">fn </span>parent_address(<span class="kw-2">&amp;</span><span class="self">self</span>, text: <span class="kw-2">&amp;</span>str) -&gt; PyResult&lt;DatagramAddr&gt; {
+<a href=#634 id=634 data-nosnippet>634</a>        <span class="comment">// CPY-3: a pair node joins its parent over its primary.
+<a href=#635 id=635 data-nosnippet>635</a>        </span><span class="self">self</span>.primary().parent_address(text)
+<a href=#636 id=636 data-nosnippet>636</a>    }
+<a href=#637 id=637 data-nosnippet>637</a>
+<a href=#638 id=638 data-nosnippet>638</a>    <span class="doccomment">/// Binds the carrier, returning the node's transport and the addresses
+<a href=#639 id=639 data-nosnippet>639</a>    /// `Node.addresses` reports.
+<a href=#640 id=640 data-nosnippet>640</a>    ///
+<a href=#641 id=641 data-nosnippet>641</a>    /// Call this inside the Tokio runtime: binding a vsock carrier starts
+<a href=#642 id=642 data-nosnippet>642</a>    /// tasks on it.
+<a href=#643 id=643 data-nosnippet>643</a>    </span><span class="kw">fn </span>bind(<span class="kw-2">&amp;</span><span class="self">self</span>, identity: QuicIdentity) -&gt; PyResult&lt;(TransportConfig, Vec&lt;String&gt;)&gt; {
+<a href=#644 id=644 data-nosnippet>644</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#645 id=645 data-nosnippet>645</a>            <span class="self">Self</span>::One(carrier) =&gt; carrier.bind_transport(identity),
+<a href=#646 id=646 data-nosnippet>646</a>            <span class="self">Self</span>::Pair(primary, other) =&gt; {
+<a href=#647 id=647 data-nosnippet>647</a>                <span class="kw">let </span>pid = identity.pid();
+<a href=#648 id=648 data-nosnippet>648</a>                <span class="kw">let </span>(primary, <span class="kw-2">mut </span>addresses) = primary.bind_socket(pid)<span class="question-mark">?</span>;
+<a href=#649 id=649 data-nosnippet>649</a>                <span class="kw">let </span>(other, other_addresses) = other.bind_socket(pid)<span class="question-mark">?</span>;
+<a href=#650 id=650 data-nosnippet>650</a>                addresses.extend(other_addresses);
+<a href=#651 id=651 data-nosnippet>651</a>                <span class="comment">// CPY-9: the set's local address, which the node advertises, is
+<a href=#652 id=652 data-nosnippet>652</a>                // its primary's; the switch backend forwards across both.
+<a href=#653 id=653 data-nosnippet>653</a>                </span><span class="kw">let </span>set = DatagramSocketSet::new(primary, <span class="macro">vec!</span>[other]).map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#654 id=654 data-nosnippet>654</a>                <span class="prelude-val">Ok</span>((TransportConfig::new(Arc::new(set), identity), addresses))
+<a href=#655 id=655 data-nosnippet>655</a>            }
+<a href=#656 id=656 data-nosnippet>656</a>        }
+<a href=#657 id=657 data-nosnippet>657</a>    }
+<a href=#658 id=658 data-nosnippet>658</a>}
+<a href=#659 id=659 data-nosnippet>659</a>
+<a href=#660 id=660 data-nosnippet>660</a><span class="doccomment">/// A running Chrysalis node exposed to Python.
+<a href=#661 id=661 data-nosnippet>661</a>///
+<a href=#662 id=662 data-nosnippet>662</a>/// A node may join a parent, resolve other nodes by PID, open application
+<a href=#663 id=663 data-nosnippet>663</a>/// streams to them, and accept streams from authenticated peers. `close`
+<a href=#664 id=664 data-nosnippet>664</a>/// shuts down all work owned by the node.
+<a href=#665 id=665 data-nosnippet>665</a></span><span class="attr">#[pyclass(name = <span class="string">"Node"</span>, module = <span class="string">"chrysalis._rust_bindings"</span>, frozen)]
+<a href=#666 id=666 data-nosnippet>666</a></span><span class="kw">struct </span>PyNode {
+<a href=#667 id=667 data-nosnippet>667</a>    <span class="doccomment">/// Shared node and shutdown state captured by its async operations.
+<a href=#668 id=668 data-nosnippet>668</a>    </span>inner: Arc&lt;NodeInner&gt;,
+<a href=#669 id=669 data-nosnippet>669</a>    <span class="doccomment">/// The addresses `addresses` reports: a UDP node's bound address, a
+<a href=#670 id=670 data-nosnippet>670</a>    /// `VsockCarrier` node's listen addresses, or a pair's first carrier's
+<a href=#671 id=671 data-nosnippet>671</a>    /// addresses followed by its second's.
+<a href=#672 id=672 data-nosnippet>672</a>    </span>addresses: Vec&lt;String&gt;,
+<a href=#673 id=673 data-nosnippet>673</a>}
+<a href=#674 id=674 data-nosnippet>674</a>
+<a href=#675 id=675 data-nosnippet>675</a><span class="doccomment">/// State shared by the Python node and its in-flight async operations.
+<a href=#676 id=676 data-nosnippet>676</a></span><span class="kw">struct </span>NodeInner {
+<a href=#677 id=677 data-nosnippet>677</a>    <span class="doccomment">/// Native node used by every Python operation.
+<a href=#678 id=678 data-nosnippet>678</a>    </span>node: Node,
+<a href=#679 id=679 data-nosnippet>679</a>    <span class="doccomment">/// Set when `close` successfully returns its Python awaitable.
+<a href=#680 id=680 data-nosnippet>680</a>    ///
+<a href=#681 id=681 data-nosnippet>681</a>    /// New `dial` and `accept` calls fail immediately, even before the caller
+<a href=#682 id=682 data-nosnippet>682</a>    /// awaits the shutdown.
+<a href=#683 id=683 data-nosnippet>683</a>    </span><span class="comment">// CPY-6: publishing this state prevents new work before shutdown finishes.
+<a href=#684 id=684 data-nosnippet>684</a>    </span>closing: AtomicBool,
+<a href=#685 id=685 data-nosnippet>685</a>    <span class="doccomment">/// Stores the completion after the node has shut down and joined.
+<a href=#686 id=686 data-nosnippet>686</a>    </span><span class="comment">// CPY-6: one initializer owns an attempt; completed shutdown is shared.
+<a href=#687 id=687 data-nosnippet>687</a>    </span>closed: OnceCell&lt;()&gt;,
+<a href=#688 id=688 data-nosnippet>688</a>}
+<a href=#689 id=689 data-nosnippet>689</a>
+<a href=#690 id=690 data-nosnippet>690</a><span class="kw">impl </span>NodeInner {
+<a href=#691 id=691 data-nosnippet>691</a>    <span class="doccomment">/// Rejects new operations after `close` has returned an awaitable.
+<a href=#692 id=692 data-nosnippet>692</a>    </span><span class="kw">fn </span>ensure_open(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; PyResult&lt;()&gt; {
+<a href=#693 id=693 data-nosnippet>693</a>        <span class="kw">if </span><span class="self">self</span>.closing.load(Ordering::Acquire) {
+<a href=#694 id=694 data-nosnippet>694</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ChrysalisError::new_err(<span class="string">"the node is closed"</span>));
+<a href=#695 id=695 data-nosnippet>695</a>        }
+<a href=#696 id=696 data-nosnippet>696</a>        <span class="prelude-val">Ok</span>(())
+<a href=#697 id=697 data-nosnippet>697</a>    }
+<a href=#698 id=698 data-nosnippet>698</a>}
+<a href=#699 id=699 data-nosnippet>699</a>
+<a href=#700 id=700 data-nosnippet>700</a><span class="attr">#[pymethods]
+<a href=#701 id=701 data-nosnippet>701</a></span><span class="kw">impl </span>PyNode {
+<a href=#702 id=702 data-nosnippet>702</a>    <span class="doccomment">/// Creates and starts a Chrysalis node.
+<a href=#703 id=703 data-nosnippet>703</a>    ///
+<a href=#704 id=704 data-nosnippet>704</a>    /// `carrier` is the node's `UdpCarrier` or `VsockCarrier`, or a pair of one
+<a href=#705 id=705 data-nosnippet>705</a>    /// of each in either order, `(UdpCarrier, VsockCarrier)` or
+<a href=#706 id=706 data-nosnippet>706</a>    /// `(VsockCarrier, UdpCarrier)`. Without one, the node binds a fresh UDP
+<a href=#707 id=707 data-nosnippet>707</a>    /// socket on 127.0.0.1. `parent`, when present, gives the PID and address
+<a href=#708 id=708 data-nosnippet>708</a>    /// of the parent to join; without it, the node is a namespace root. A pair
+<a href=#709 id=709 data-nosnippet>709</a>    /// node joins its parent through its first carrier, so its parent address
+<a href=#710 id=710 data-nosnippet>710</a>    /// takes that carrier's form.
+<a href=#711 id=711 data-nosnippet>711</a>    ///
+<a href=#712 id=712 data-nosnippet>712</a>    /// Invalid input raises Python `ValueError`. A carrier of another type, or
+<a href=#713 id=713 data-nosnippet>713</a>    /// a pair of two carriers of one kind, raises `TypeError`. A failure to
+<a href=#714 id=714 data-nosnippet>714</a>    /// bind a carrier or start the node, including a kernel that refuses
+<a href=#715 id=715 data-nosnippet>715</a>    /// io_uring to a single-carrier UDP node, raises `ChrysalisError`.
+<a href=#716 id=716 data-nosnippet>716</a>    </span><span class="attr">#[new]
+<a href=#717 id=717 data-nosnippet>717</a>    </span><span class="comment">// Optional configuration is keyword-only.
+<a href=#718 id=718 data-nosnippet>718</a>    </span><span class="attr">#[pyo3(signature = (identity, <span class="kw-2">*</span>, carrier = <span class="prelude-val">None</span>, parent = <span class="prelude-val">None</span>))]
+<a href=#719 id=719 data-nosnippet>719</a>    </span><span class="kw">fn </span>new(
+<a href=#720 id=720 data-nosnippet>720</a>        identity: <span class="kw-2">&amp;</span>PyIdentity,
+<a href=#721 id=721 data-nosnippet>721</a>        carrier: <span class="prelude-ty">Option</span>&lt;Carrier&gt;,
+<a href=#722 id=722 data-nosnippet>722</a>        parent: <span class="prelude-ty">Option</span>&lt;(PyPid, String)&gt;,
+<a href=#723 id=723 data-nosnippet>723</a>    ) -&gt; PyResult&lt;<span class="self">Self</span>&gt; {
+<a href=#724 id=724 data-nosnippet>724</a>        <span class="comment">// CPY-9: a node given no carrier binds a fresh loopback UDP socket.
+<a href=#725 id=725 data-nosnippet>725</a>        </span><span class="kw">let </span>carrier = carrier.unwrap_or_else(|| {
+<a href=#726 id=726 data-nosnippet>726</a>            Carrier::One(OneCarrier::Udp(
+<a href=#727 id=727 data-nosnippet>727</a>                PyUdpCarrier::new(DEFAULT_UDP_BIND)
+<a href=#728 id=728 data-nosnippet>728</a>                    .expect(<span class="string">"should parse the default UDP bind address"</span>),
+<a href=#729 id=729 data-nosnippet>729</a>            ))
+<a href=#730 id=730 data-nosnippet>730</a>        });
+<a href=#731 id=731 data-nosnippet>731</a>        carrier.check()<span class="question-mark">?</span>;
+<a href=#732 id=732 data-nosnippet>732</a>        <span class="kw">let </span>parent = parent
+<a href=#733 id=733 data-nosnippet>733</a>            .map(|(pid, address)| parent_namespace(pid, carrier.parent_address(<span class="kw-2">&amp;</span>address)<span class="question-mark">?</span>))
+<a href=#734 id=734 data-nosnippet>734</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#735 id=735 data-nosnippet>735</a>        <span class="kw">let </span>identity = identity.inner.clone();
+<a href=#736 id=736 data-nosnippet>736</a>
+<a href=#737 id=737 data-nosnippet>737</a>        <span class="comment">// CPY-1: binding a vsock carrier and `Node::create` start tasks on the
+<a href=#738 id=738 data-nosnippet>738</a>        // current Tokio runtime, and this Python thread has none.
+<a href=#739 id=739 data-nosnippet>739</a>        </span><span class="kw">let </span>_runtime = get_runtime().enter();
+<a href=#740 id=740 data-nosnippet>740</a>        <span class="kw">let </span>(transport, addresses) = carrier.bind(identity)<span class="question-mark">?</span>;
+<a href=#741 id=741 data-nosnippet>741</a>        <span class="kw">let </span><span class="kw-2">mut </span>config = NodeConfig::new(transport);
+<a href=#742 id=742 data-nosnippet>742</a>        <span class="comment">// CPY-3: adding a parent turns this node from a namespace root into an
+<a href=#743 id=743 data-nosnippet>743</a>        // authenticated child.
+<a href=#744 id=744 data-nosnippet>744</a>        </span><span class="kw">if let </span><span class="prelude-val">Some</span>(parent) = parent {
+<a href=#745 id=745 data-nosnippet>745</a>            config = config.with_parent(parent);
+<a href=#746 id=746 data-nosnippet>746</a>        }
+<a href=#747 id=747 data-nosnippet>747</a>        <span class="kw">let </span>node = Node::create(config).map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#748 id=748 data-nosnippet>748</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#749 id=749 data-nosnippet>749</a>            inner: Arc::new(NodeInner {
+<a href=#750 id=750 data-nosnippet>750</a>                node,
+<a href=#751 id=751 data-nosnippet>751</a>                closing: AtomicBool::new(<span class="bool-val">false</span>),
+<a href=#752 id=752 data-nosnippet>752</a>                closed: OnceCell::new(),
+<a href=#753 id=753 data-nosnippet>753</a>            }),
+<a href=#754 id=754 data-nosnippet>754</a>            addresses,
+<a href=#755 id=755 data-nosnippet>755</a>        })
+<a href=#756 id=756 data-nosnippet>756</a>    }
+<a href=#757 id=757 data-nosnippet>757</a>
+<a href=#758 id=758 data-nosnippet>758</a>    <span class="doccomment">/// Returns this node's addresses.
+<a href=#759 id=759 data-nosnippet>759</a>    ///
+<a href=#760 id=760 data-nosnippet>760</a>    /// A UDP node has one, `udp://&lt;ip&gt;:&lt;port&gt;`, with the port it bound; other
+<a href=#761 id=761 data-nosnippet>761</a>    /// nodes dial it there. A `VsockCarrier` node has its listen addresses in
+<a href=#762 id=762 data-nosnippet>762</a>    /// canonical form, or none if it only connects. How another node dials a
+<a href=#763 id=763 data-nosnippet>763</a>    /// vsock listener depends on the deployment: a host reaches a guest's
+<a href=#764 id=764 data-nosnippet>764</a>    /// `native:` listener through a `hybrid:` address. A pair node has its
+<a href=#765 id=765 data-nosnippet>765</a>    /// first carrier's addresses, then its second's.
+<a href=#766 id=766 data-nosnippet>766</a>    </span><span class="attr">#[getter]
+<a href=#767 id=767 data-nosnippet>767</a>    </span><span class="kw">fn </span>addresses(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Vec&lt;String&gt; {
+<a href=#768 id=768 data-nosnippet>768</a>        <span class="comment">// CPY-9: a UDP node reports the port the system chose, not port 0, and
+<a href=#769 id=769 data-nosnippet>769</a>        // a pair reports its first carrier's addresses before its second's.
+<a href=#770 id=770 data-nosnippet>770</a>        </span><span class="self">self</span>.addresses.clone()
+<a href=#771 id=771 data-nosnippet>771</a>    }
+<a href=#772 id=772 data-nosnippet>772</a>
+<a href=#773 id=773 data-nosnippet>773</a>    <span class="doccomment">/// Opens an application stream to `pid` using this node's current
+<a href=#774 id=774 data-nosnippet>774</a>    /// namespace view.
+<a href=#775 id=775 data-nosnippet>775</a>    ///
+<a href=#776 id=776 data-nosnippet>776</a>    /// Raises `ChrysalisError` if the PID is not visible or the connection
+<a href=#777 id=777 data-nosnippet>777</a>    /// cannot be opened.
+<a href=#778 id=778 data-nosnippet>778</a>    </span><span class="kw">fn </span>dial&lt;<span class="lifetime">'py</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, py: Python&lt;<span class="lifetime">'py</span>&gt;, pid: PyPid) -&gt; PyResult&lt;Bound&lt;<span class="lifetime">'py</span>, PyAny&gt;&gt; {
+<a href=#779 id=779 data-nosnippet>779</a>        <span class="comment">// CPY-2, CPY-6, CPY-7: accept only a typed PID and refuse all new work
+<a href=#780 id=780 data-nosnippet>780</a>        // once close has published the node's closing state.
+<a href=#781 id=781 data-nosnippet>781</a>        </span><span class="self">self</span>.inner.ensure_open()<span class="question-mark">?</span>;
+<a href=#782 id=782 data-nosnippet>782</a>        <span class="kw">let </span>inner = Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.inner);
+<a href=#783 id=783 data-nosnippet>783</a>        <span class="comment">// CPY-1, CPY-5: move owned Rust state across the async boundary;
+<a href=#784 id=784 data-nosnippet>784</a>        // cancellation drops this future without rollback.
+<a href=#785 id=785 data-nosnippet>785</a>        </span>future_into_py(py, <span class="kw">async move </span>{
+<a href=#786 id=786 data-nosnippet>786</a>            <span class="kw">let </span>stream = inner
+<a href=#787 id=787 data-nosnippet>787</a>                .node
+<a href=#788 id=788 data-nosnippet>788</a>                .dial(pid.inner, ResolveConsistency::Cached)
+<a href=#789 id=789 data-nosnippet>789</a>                .<span class="kw">await
+<a href=#790 id=790 data-nosnippet>790</a>                </span>.map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#791 id=791 data-nosnippet>791</a>            <span class="prelude-val">Ok</span>(PyStream::new(stream))
+<a href=#792 id=792 data-nosnippet>792</a>        })
+<a href=#793 id=793 data-nosnippet>793</a>    }
+<a href=#794 id=794 data-nosnippet>794</a>
+<a href=#795 id=795 data-nosnippet>795</a>    <span class="doccomment">/// Waits until another node opens a bidirectional stream to this node.
+<a href=#796 id=796 data-nosnippet>796</a>    ///
+<a href=#797 id=797 data-nosnippet>797</a>    /// Returns the stream and the authenticated PID of the node that opened
+<a href=#798 id=798 data-nosnippet>798</a>    /// it. Raises `ChrysalisError` if this node is closed or the wait fails.
+<a href=#799 id=799 data-nosnippet>799</a>    </span><span class="kw">fn </span>accept&lt;<span class="lifetime">'py</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, py: Python&lt;<span class="lifetime">'py</span>&gt;) -&gt; PyResult&lt;Bound&lt;<span class="lifetime">'py</span>, PyAny&gt;&gt; {
+<a href=#800 id=800 data-nosnippet>800</a>        <span class="comment">// CPY-6, CPY-7: refuse new incoming work after close starts.
+<a href=#801 id=801 data-nosnippet>801</a>        </span><span class="self">self</span>.inner.ensure_open()<span class="question-mark">?</span>;
+<a href=#802 id=802 data-nosnippet>802</a>        <span class="kw">let </span>inner = Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.inner);
+<a href=#803 id=803 data-nosnippet>803</a>        <span class="comment">// CPY-1, CPY-2, CPY-5: the Rust future owns its state and returns the
+<a href=#804 id=804 data-nosnippet>804</a>        // authenticated peer as a typed PID.
+<a href=#805 id=805 data-nosnippet>805</a>        </span>future_into_py(py, <span class="kw">async move </span>{
+<a href=#806 id=806 data-nosnippet>806</a>            <span class="kw">let </span>incoming = inner.node.accept().<span class="kw">await</span>.map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#807 id=807 data-nosnippet>807</a>            <span class="kw">let </span>(source, stream) = incoming.into_parts();
+<a href=#808 id=808 data-nosnippet>808</a>            <span class="prelude-val">Ok</span>((PyPid::from(source), PyStream::new(stream)))
+<a href=#809 id=809 data-nosnippet>809</a>        })
+<a href=#810 id=810 data-nosnippet>810</a>    }
+<a href=#811 id=811 data-nosnippet>811</a>
+<a href=#812 id=812 data-nosnippet>812</a>    <span class="doccomment">/// Starts shutting down the node and returns an awaitable for its
+<a href=#813 id=813 data-nosnippet>813</a>    /// completion.
+<a href=#814 id=814 data-nosnippet>814</a>    ///
+<a href=#815 id=815 data-nosnippet>815</a>    /// Shutdown is scheduled before this call returns; it does not wait for
+<a href=#816 id=816 data-nosnippet>816</a>    /// the caller to await the result. Once this call returns, new `dial` and
+<a href=#817 id=817 data-nosnippet>817</a>    /// `accept` calls fail. Awaiting the result waits for all work owned by the
+<a href=#818 id=818 data-nosnippet>818</a>    /// node to finish. Repeated calls share completed shutdown; if one wait is
+<a href=#819 id=819 data-nosnippet>819</a>    /// cancelled, a later call continues shutdown.
+<a href=#820 id=820 data-nosnippet>820</a>    ///
+<a href=#821 id=821 data-nosnippet>821</a>    /// Without a running asyncio loop, this raises Python `RuntimeError` and
+<a href=#822 id=822 data-nosnippet>822</a>    /// leaves the node open.
+<a href=#823 id=823 data-nosnippet>823</a>    </span><span class="kw">fn </span>close&lt;<span class="lifetime">'py</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, py: Python&lt;<span class="lifetime">'py</span>&gt;) -&gt; PyResult&lt;Bound&lt;<span class="lifetime">'py</span>, PyAny&gt;&gt; {
+<a href=#824 id=824 data-nosnippet>824</a>        <span class="kw">let </span>inner = Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.inner);
+<a href=#825 id=825 data-nosnippet>825</a>        <span class="comment">// CPY-1, CPY-5, CPY-6: create the Python future before publishing the
+<a href=#826 id=826 data-nosnippet>826</a>        // closing state, and share completed shutdown across callers.
+<a href=#827 id=827 data-nosnippet>827</a>        </span><span class="kw">let </span>closed = future_into_py(py, <span class="kw">async move </span>{
+<a href=#828 id=828 data-nosnippet>828</a>            inner
+<a href=#829 id=829 data-nosnippet>829</a>                .closed
+<a href=#830 id=830 data-nosnippet>830</a>                .get_or_init(|| <span class="kw">async </span>{
+<a href=#831 id=831 data-nosnippet>831</a>                    inner.node.shutdown();
+<a href=#832 id=832 data-nosnippet>832</a>                    inner.node.join().<span class="kw">await</span>;
+<a href=#833 id=833 data-nosnippet>833</a>                })
+<a href=#834 id=834 data-nosnippet>834</a>                .<span class="kw">await</span>;
+<a href=#835 id=835 data-nosnippet>835</a>            <span class="prelude-val">Ok</span>(())
+<a href=#836 id=836 data-nosnippet>836</a>        })<span class="question-mark">?</span>;
+<a href=#837 id=837 data-nosnippet>837</a>        <span class="comment">// `future_into_py` fails without a running event loop, and a call
+<a href=#838 id=838 data-nosnippet>838</a>        // that returns no awaitable must leave the node open.
+<a href=#839 id=839 data-nosnippet>839</a>        </span><span class="self">self</span>.inner.closing.store(<span class="bool-val">true</span>, Ordering::Release);
+<a href=#840 id=840 data-nosnippet>840</a>        <span class="prelude-val">Ok</span>(closed)
+<a href=#841 id=841 data-nosnippet>841</a>    }
+<a href=#842 id=842 data-nosnippet>842</a>}
+<a href=#843 id=843 data-nosnippet>843</a>
+<a href=#844 id=844 data-nosnippet>844</a><span class="doccomment">/// A bidirectional byte stream between two authenticated nodes.
+<a href=#845 id=845 data-nosnippet>845</a>///
+<a href=#846 id=846 data-nosnippet>846</a>/// Sending and receiving are independent: one read can run while one write or
+<a href=#847 id=847 data-nosnippet>847</a>/// `finish` runs. Calls in the same direction take turns.
+<a href=#848 id=848 data-nosnippet>848</a></span><span class="comment">// CPY-4, CPY-8: expose the two independently locked halves as one private
+<a href=#849 id=849 data-nosnippet>849</a>// Python stream type.
+<a href=#850 id=850 data-nosnippet>850</a></span><span class="attr">#[pyclass(name = <span class="string">"Stream"</span>, module = <span class="string">"chrysalis._rust_bindings"</span>, frozen)]
+<a href=#851 id=851 data-nosnippet>851</a></span><span class="kw">struct </span>PyStream {
+<a href=#852 id=852 data-nosnippet>852</a>    <span class="doccomment">/// The send side used by `write` and `finish`. Only one of those calls runs
+<a href=#853 id=853 data-nosnippet>853</a>    /// at a time.
+<a href=#854 id=854 data-nosnippet>854</a>    </span>send: Arc&lt;Mutex&lt;SendStream&gt;&gt;,
+<a href=#855 id=855 data-nosnippet>855</a>    <span class="doccomment">/// The receive side used by `read`. Only one read runs at a time.
+<a href=#856 id=856 data-nosnippet>856</a>    </span>recv: Arc&lt;Mutex&lt;RecvStream&gt;&gt;,
+<a href=#857 id=857 data-nosnippet>857</a>}
+<a href=#858 id=858 data-nosnippet>858</a>
+<a href=#859 id=859 data-nosnippet>859</a><span class="kw">impl </span>PyStream {
+<a href=#860 id=860 data-nosnippet>860</a>    <span class="doccomment">/// Wraps a native stream for Python, with separate locks for reading and
+<a href=#861 id=861 data-nosnippet>861</a>    /// writing.
+<a href=#862 id=862 data-nosnippet>862</a>    </span><span class="kw">fn </span>new(stream: Stream) -&gt; <span class="self">Self </span>{
+<a href=#863 id=863 data-nosnippet>863</a>        <span class="kw">let </span>(send, recv) = stream.into_parts();
+<a href=#864 id=864 data-nosnippet>864</a>        <span class="self">Self </span>{
+<a href=#865 id=865 data-nosnippet>865</a>            send: Arc::new(Mutex::new(send)),
+<a href=#866 id=866 data-nosnippet>866</a>            recv: Arc::new(Mutex::new(recv)),
+<a href=#867 id=867 data-nosnippet>867</a>        }
+<a href=#868 id=868 data-nosnippet>868</a>    }
+<a href=#869 id=869 data-nosnippet>869</a>}
+<a href=#870 id=870 data-nosnippet>870</a>
+<a href=#871 id=871 data-nosnippet>871</a><span class="attr">#[pymethods]
+<a href=#872 id=872 data-nosnippet>872</a></span><span class="kw">impl </span>PyStream {
+<a href=#873 id=873 data-nosnippet>873</a>    <span class="doccomment">/// Writes all of `data` to the other end of the stream.
+<a href=#874 id=874 data-nosnippet>874</a>    ///
+<a href=#875 id=875 data-nosnippet>875</a>    /// Returns an asyncio future. Await it until the stream has accepted every
+<a href=#876 id=876 data-nosnippet>876</a>    /// byte. This does not end the stream; call `finish` when no more bytes
+<a href=#877 id=877 data-nosnippet>877</a>    /// will be sent.
+<a href=#878 id=878 data-nosnippet>878</a>    </span><span class="kw">fn </span>write&lt;<span class="lifetime">'py</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, py: Python&lt;<span class="lifetime">'py</span>&gt;, data: <span class="kw-2">&amp;</span>[u8]) -&gt; PyResult&lt;Bound&lt;<span class="lifetime">'py</span>, PyAny&gt;&gt; {
+<a href=#879 id=879 data-nosnippet>879</a>        <span class="kw">let </span>data = data.to_vec();
+<a href=#880 id=880 data-nosnippet>880</a>        <span class="kw">let </span>send = Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.send);
+<a href=#881 id=881 data-nosnippet>881</a>        <span class="comment">// CPY-1, CPY-4, CPY-5: one send operation owns the copied bytes and
+<a href=#882 id=882 data-nosnippet>882</a>        // the send lock until it completes or is cancelled.
+<a href=#883 id=883 data-nosnippet>883</a>        </span>future_into_py(py, <span class="kw">async move </span>{
+<a href=#884 id=884 data-nosnippet>884</a>            send.lock()
+<a href=#885 id=885 data-nosnippet>885</a>                .<span class="kw">await
+<a href=#886 id=886 data-nosnippet>886</a>                </span>.write_all(<span class="kw-2">&amp;</span>data)
+<a href=#887 id=887 data-nosnippet>887</a>                .<span class="kw">await
+<a href=#888 id=888 data-nosnippet>888</a>                </span>.map_err(chrysalis_error)
+<a href=#889 id=889 data-nosnippet>889</a>        })
+<a href=#890 id=890 data-nosnippet>890</a>    }
+<a href=#891 id=891 data-nosnippet>891</a>
+<a href=#892 id=892 data-nosnippet>892</a>    <span class="doccomment">/// Tells the other end that this side will send no more bytes.
+<a href=#893 id=893 data-nosnippet>893</a>    ///
+<a href=#894 id=894 data-nosnippet>894</a>    /// Returns an asyncio future. Await it until the send side has closed.
+<a href=#895 id=895 data-nosnippet>895</a>    /// The receive side stays open, so the caller may continue reading.
+<a href=#896 id=896 data-nosnippet>896</a>    </span><span class="kw">fn </span>finish&lt;<span class="lifetime">'py</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, py: Python&lt;<span class="lifetime">'py</span>&gt;) -&gt; PyResult&lt;Bound&lt;<span class="lifetime">'py</span>, PyAny&gt;&gt; {
+<a href=#897 id=897 data-nosnippet>897</a>        <span class="kw">let </span>send = Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.send);
+<a href=#898 id=898 data-nosnippet>898</a>        <span class="comment">// CPY-1, CPY-4, CPY-5: finish shares the send-side lock with write.
+<a href=#899 id=899 data-nosnippet>899</a>        </span>future_into_py(py, <span class="kw">async move </span>{
+<a href=#900 id=900 data-nosnippet>900</a>            send.lock().<span class="kw">await</span>.finish().<span class="kw">await</span>.map_err(chrysalis_error)
+<a href=#901 id=901 data-nosnippet>901</a>        })
+<a href=#902 id=902 data-nosnippet>902</a>    }
+<a href=#903 id=903 data-nosnippet>903</a>
+<a href=#904 id=904 data-nosnippet>904</a>    <span class="doccomment">/// Reads up to `max_bytes` from the other end of the stream.
+<a href=#905 id=905 data-nosnippet>905</a>    ///
+<a href=#906 id=906 data-nosnippet>906</a>    /// Returns an asyncio future for one read. It completes when at least one
+<a href=#907 id=907 data-nosnippet>907</a>    /// byte is available, the other end has finished sending, or the read
+<a href=#908 id=908 data-nosnippet>908</a>    /// fails. It does not wait to fill `max_bytes`; call `read` again to
+<a href=#909 id=909 data-nosnippet>909</a>    /// continue. An empty result means the other end has finished sending.
+<a href=#910 id=910 data-nosnippet>910</a>    ///
+<a href=#911 id=911 data-nosnippet>911</a>    /// `max_bytes` must be at least 1. This version allocates at most 1 MiB for
+<a href=#912 id=912 data-nosnippet>912</a>    /// one read, so a larger request still returns at most 1 MiB. If the
+<a href=#913 id=913 data-nosnippet>913</a>    /// connection closes before the other end finishes, the future raises
+<a href=#914 id=914 data-nosnippet>914</a>    /// `ChrysalisError`.
+<a href=#915 id=915 data-nosnippet>915</a>    </span><span class="attr">#[pyo3(signature = (max_bytes = <span class="number">65536</span>))]
+<a href=#916 id=916 data-nosnippet>916</a>    </span><span class="kw">fn </span>read&lt;<span class="lifetime">'py</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, py: Python&lt;<span class="lifetime">'py</span>&gt;, max_bytes: i64) -&gt; PyResult&lt;Bound&lt;<span class="lifetime">'py</span>, PyAny&gt;&gt; {
+<a href=#917 id=917 data-nosnippet>917</a>        <span class="comment">// Reject an empty buffer, which would otherwise look like end of
+<a href=#918 id=918 data-nosnippet>918</a>        // stream, and apply the bindings' allocation limit.
+<a href=#919 id=919 data-nosnippet>919</a>        </span><span class="kw">let </span>capacity = usize::try_from(max_bytes)
+<a href=#920 id=920 data-nosnippet>920</a>            .ok()
+<a href=#921 id=921 data-nosnippet>921</a>            .filter(|<span class="kw-2">&amp;</span>count| count &gt; <span class="number">0</span>)
+<a href=#922 id=922 data-nosnippet>922</a>            .ok_or_else(|| {
+<a href=#923 id=923 data-nosnippet>923</a>                PyValueError::new_err(<span class="macro">format!</span>(<span class="string">"max_bytes must be at least 1, not {max_bytes}"</span>))
+<a href=#924 id=924 data-nosnippet>924</a>            })<span class="question-mark">?
+<a href=#925 id=925 data-nosnippet>925</a>            </span>.min(READ_BUFFER_LIMIT);
+<a href=#926 id=926 data-nosnippet>926</a>        <span class="kw">let </span>recv = Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.recv);
+<a href=#927 id=927 data-nosnippet>927</a>        <span class="comment">// CPY-1, CPY-4, CPY-5: reads own only the receive half and preserve
+<a href=#928 id=928 data-nosnippet>928</a>        // the distinction between peer finish and connection failure.
+<a href=#929 id=929 data-nosnippet>929</a>        </span>future_into_py(py, <span class="kw">async move </span>{
+<a href=#930 id=930 data-nosnippet>930</a>            <span class="kw">let </span><span class="kw-2">mut </span>buffer = <span class="macro">vec!</span>[<span class="number">0</span>; capacity];
+<a href=#931 id=931 data-nosnippet>931</a>            <span class="kw">let </span>count = recv
+<a href=#932 id=932 data-nosnippet>932</a>                .lock()
+<a href=#933 id=933 data-nosnippet>933</a>                .<span class="kw">await
+<a href=#934 id=934 data-nosnippet>934</a>                </span>.read(<span class="kw-2">&amp;mut </span>buffer)
+<a href=#935 id=935 data-nosnippet>935</a>                .<span class="kw">await
+<a href=#936 id=936 data-nosnippet>936</a>                </span>.map_err(chrysalis_error)<span class="question-mark">?</span>;
+<a href=#937 id=937 data-nosnippet>937</a>            buffer.truncate(count);
+<a href=#938 id=938 data-nosnippet>938</a>            <span class="comment">// Return Python bytes, not a list of integer byte values.
+<a href=#939 id=939 data-nosnippet>939</a>            </span><span class="prelude-val">Ok</span>(Cow::&lt;<span class="lifetime">'static</span>, [u8]&gt;::Owned(buffer))
+<a href=#940 id=940 data-nosnippet>940</a>        })
+<a href=#941 id=941 data-nosnippet>941</a>    }
+<a href=#942 id=942 data-nosnippet>942</a>}
+<a href=#943 id=943 data-nosnippet>943</a>
+<a href=#944 id=944 data-nosnippet>944</a><span class="attr">#[pymodule]
+<a href=#945 id=945 data-nosnippet>945</a>#[pyo3(name = <span class="string">"_rust_bindings"</span>)]
+<a href=#946 id=946 data-nosnippet>946</a></span><span class="kw">fn </span>mod_init(module: <span class="kw-2">&amp;</span>Bound&lt;<span class="lifetime">'_</span>, PyModule&gt;) -&gt; PyResult&lt;()&gt; {
+<a href=#947 id=947 data-nosnippet>947</a>    <span class="comment">// CPY-8: every exported native type belongs to the private bindings module.
+<a href=#948 id=948 data-nosnippet>948</a>    </span><span class="kw">let </span>py = module.py();
+<a href=#949 id=949 data-nosnippet>949</a>    module.add(<span class="string">"ChrysalisError"</span>, py.get_type::&lt;ChrysalisError&gt;())<span class="question-mark">?</span>;
+<a href=#950 id=950 data-nosnippet>950</a>    module.add_class::&lt;PyPid&gt;()<span class="question-mark">?</span>;
+<a href=#951 id=951 data-nosnippet>951</a>    module.add_class::&lt;PyIdentity&gt;()<span class="question-mark">?</span>;
+<a href=#952 id=952 data-nosnippet>952</a>    module.add_class::&lt;PyUdpCarrier&gt;()<span class="question-mark">?</span>;
+<a href=#953 id=953 data-nosnippet>953</a>    module.add_class::&lt;PyVsockCarrier&gt;()<span class="question-mark">?</span>;
+<a href=#954 id=954 data-nosnippet>954</a>    module.add_class::&lt;PyNode&gt;()<span class="question-mark">?</span>;
+<a href=#955 id=955 data-nosnippet>955</a>    module.add_class::&lt;PyStream&gt;()<span class="question-mark">?</span>;
+<a href=#956 id=956 data-nosnippet>956</a>    module.add_function(<span class="macro">wrap_pyfunction!</span>(generate_test_identities, module)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#957 id=957 data-nosnippet>957</a>    <span class="prelude-val">Ok</span>(())
+<a href=#958 id=958 data-nosnippet>958</a>}
+</code></pre></div></section></main></body></html>

@@ -60,6 +60,8 @@ The [monarch.spmd](monarch.spmd.html) package provides primitives for running to
 
 - [`MeshFailure`](monarch.actor.html#monarch.actor.MeshFailure)
 - [`unhandled_fault_hook()`](monarch.actor.html#monarch.actor.unhandled_fault_hook)
+- [`ClientHooks`](monarch.actor.html#monarch.actor.ClientHooks)
+- [`set_client_hooks()`](monarch.actor.html#monarch.actor.set_client_hooks)
 - [Telemetry](monarch.actor.html#telemetry)
 
 - [`traced()`](monarch.actor.html#monarch.actor.traced)

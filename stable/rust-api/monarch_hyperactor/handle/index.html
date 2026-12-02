@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="`Handle`: an observe-only handle to a background operation."><title>monarch_hyperactor::handle - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-0c87338a.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="monarch_hyperactor" data-themes="" data-resource-suffix="" data-rustdoc-version="1.99.0-nightly (d453bdd8f 2026-08-14)" data-channel="nightly" data-search-js="search-cf4fc35e.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module handle</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../monarch_hyperactor/index.html">monarch_<wbr>hyperactor</a><span class="version">0.0.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module handle</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#handle-invariants-hdl-" title="Handle invariants (HDL-*)">Handle invariants (HDL-*)</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate monarch_<wbr>hyperactor</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">monarch_hyperactor</a></div><h1>Module <span>handle</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/monarch_hyperactor/handle.rs.html#9-5028">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p><code>Handle</code>: an observe-only handle to a background operation.</p>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="`Handle`: an observe-only handle to a background operation."><title>monarch_hyperactor::handle - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="monarch_hyperactor" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module handle</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../monarch_hyperactor/index.html">monarch_<wbr>hyperactor</a><span class="version">0.0.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module handle</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#handle-invariants-hdl-" title="Handle invariants (HDL-*)">Handle invariants (HDL-*)</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate monarch_<wbr>hyperactor</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">monarch_hyperactor</a></div><h1>Module <span>handle</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/monarch_hyperactor/handle.rs.html#9-932">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p><code>Handle</code>: an observe-only handle to a background operation.</p>
 <p>A <code>Handle</code> observes one operation through a shared [<code>Core</code>]. The operation’s
 producer supplies a Python outcome or a successful reply still pickled, and every
 observer reads it: synchronously via <code>get()</code>, on an <code>asyncio</code> loop via
@@ -44,9 +44,11 @@ fresh root-client bootstrap (<code>monarch._src.actor.actor_mesh</code>), the
 blocking worker-loop wrappers (<code>monarch._src.actor.bootstrap</code>), and a
 <code>returns_future</code> <code>.get()</code> that would block a running event loop
 (<code>monarch._src.actor.returns_future</code>, RF-7).</li>
-<li><strong>HDL-7 (<code>as_asyncio</code> publish).</strong> The observer waits through
-<code>wait_terminal</code>, which checks the state before it registers a wake
-(HDL-25). The result is published on the loop thread through
+<li><strong>HDL-7 (<code>as_asyncio</code> publish).</strong> The pipe observer waits through
+<code>wait_arrival</code>, the fallback observer through <code>wait_observed</code> and then
+<code>settle_observed</code>; each
+checks the state before it registers a wake (HDL-25). The result is
+published on the loop thread through
 <code>complete_asyncio_future</code>, by the wake reader (HDL-17) or by the
 fallback’s <code>call_soon_threadsafe</code> callback (HDL-21), or, for a Handle
 already complete, by <code>as_asyncio</code> itself (HDL-22).
@@ -135,14 +137,23 @@ and no wake. It is public to Rust callers but remains outside
 have the canonical module <code>monarch._rust_bindings.monarch_hyperactor.handle</code>.</li>
 <li><strong>HDL-17 (GIL-free completion wake).</strong> For a Handle still pending when
 <code>as_asyncio</code> is called, on a loop that accepts <code>add_reader</code>, the observer
-task holds a <code>Notifier</code> (a token,
-an mpsc sender and an <code>Arc&lt;Waker&gt;</code>) and the <code>wait_terminal</code> future. It
-reconstructs Raw on its worker before publishing a token. Already-decoded
-outcomes need no GIL in the waiter. It pushes the token and writes the
-loop’s pipe; the loop thread reads the value from the
-<code>Handle</code> and sets it (see <a href="../handle_wake/index.html" title="mod monarch_hyperactor::handle_wake"><code>crate::handle_wake</code></a>). Enforced by
-construction: <code>Notifier</code> has no <code>Py&lt;_&gt;</code>, and a token follows Done or Lost,
-never raw arrival or claim release.</li>
+task holds a <code>Notifier</code> (a token, an mpsc sender and an <code>Arc&lt;Waker&gt;</code>) and
+the <code>wait_arrival</code> future. Without the GIL or a claim, it waits until the
+outcome is Done or Lost or a raw reply is unclaimed, then pushes the token
+and writes the loop’s pipe. The loop thread reads the value from the
+<code>Handle</code>, claiming and rebuilding a raw reply there, and sets it (see
+<code>wake</code>). A token that finds the reply claimed by another
+observer re-arms its entry under the same token. Enforced by
+construction: <code>Notifier</code> has no <code>Py&lt;_&gt;</code>, and a token follows a terminal
+outcome, raw arrival or claim release. The task also holds a <code>Release</code>
+that completes when its sender, held by the await’s entry, is dropped,
+which happens when whatever removed the entry drops it. An interrupted
+delivery puts the entry back with the same sender, and a claimed re-arm
+gives the new task a new pair. A release observed by the task’s select
+ends the wait without pushing a token. An arrival that wins the select,
+including one that becomes ready after the select polled the release as
+pending, still pushes its token, which the reader ignores once the entry
+is gone.</li>
 <li><strong>HDL-18 (notification ordering under supported pipe outcomes).</strong> A
 notifier pushes its token before writing the pipe, and the reader drains
 the pipe before the queue, never returning between the two; both retry
@@ -160,10 +171,10 @@ close, because asyncio holds tasks weakly and that reference is the
 waiting task’s only owner outside the task’s own cycle; <code>__traverse__</code>
 exposes each entry’s future and <code>Handle</code> object to the garbage collector.
 Closing a loop therefore releases the channel-owned graph (the channel,
-its read end, its entries, their futures and <code>Handle</code>s). The write end
-stays open until every <code>Notifier</code> is dropped, so a loop closed while an
-await waits on a <code>Handle</code> that never completes keeps that descriptor
-(HDL-20). A loop dropped
+its read end, its entries, their futures and <code>Handle</code>s). Releasing an
+entry releases its pipe waiter, which drops its core and <code>Notifier</code> when
+Tokio next polls it. The write end stays open until every <code>Notifier</code> is
+dropped (HDL-20). A loop dropped
 without being closed while an await on a pending <code>Handle</code> is registered
 is still freed by the collector. Not freed: a loop dropped without being
 closed while an undelivered entry’s <code>Handle</code> value references it, and any
@@ -175,12 +186,19 @@ dropped without error or panic: the send fails, or the write gets <code>EPIPE</c
 This requires <code>SIGPIPE</code> to be ignored, as Rust’s runtime and CPython set
 it by default; in a process that restores <code>SIG_DFL</code>, a completion that
 races loop teardown can kill the process. Every <code>Notifier</code> owns the write
-end through its <code>Arc&lt;Waker&gt;</code> until its <code>Handle</code> completes, so no write
-reaches a reused descriptor.</li>
+end through its <code>Arc&lt;Waker&gt;</code> until its <code>Handle</code> completes or its waiter,
+released with its entry, next runs, so no write reaches a reused
+descriptor.</li>
 <li><strong>HDL-21 (fallback).</strong> For a Handle still pending, a loop whose
 <code>add_reader</code> raises <code>NotImplementedError</code> or that cannot be weakly
 referenced uses the <code>call_soon_threadsafe</code> path; HDL-7 applies there
-unchanged.</li>
+unchanged. The future’s done callback releases the waiter: a release
+observed by its select ends the wait before it takes a reconstruction
+claim or an outcome. If the observation wins, the waiter finishes as
+before, and its completion on a done future is ignored. Closing the loop
+does not release a waiter whose future is unfinished. A future that
+rejects <code>add_done_callback</code> makes <code>as_asyncio</code> raise, before any waiter
+starts.</li>
 <li><strong>HDL-22 (ready shortcut).</strong> <code>as_asyncio()</code> on a Handle that already holds
 its outcome, a value, a stored exception or producer loss (HDL-10),
 returns a loop future already completed with it through
@@ -192,13 +210,16 @@ claimed reply follows the pending wake path without blocking that thread.</li>
 <li><strong>HDL-23 (stop when nobody can observe the result).</strong> A <code>Handle</code>, its
 clones, a blocked <code>get()</code>, a Rust waiter and the native waiter behind
 <code>await</code>/<code>as_asyncio()</code> each hold the core strongly; producers hold it
-weakly. When the last strong reference drops, the core’s <code>Drop</code> stops a
-producer with <code>ObserverLoss::Stop</code> (a port receive). Its stop future is
-created before its task is scheduled, so a loss before the first poll
-still stops it. The stop is not immediate: the task must notice it, and
-it can still take a message before then. Other producers keep running
-when their observers are dropped (HDL-4), and so does an unpickling retry
-after an interrupted decode (HDL-26), whose message is already taken.</li>
+weakly. The native waiter holds it until the Handle can be read or it
+selects a release: the await entry’s sender is dropped on the pipe path,
+or the future’s done callback drops it on the fallback. When the last
+strong reference drops, the core’s <code>Drop</code> stops a producer with
+<code>ObserverLoss::Stop</code> (a port receive). Its stop future is created before
+its task is scheduled, so a loss before the first poll still stops it.
+The stop is not immediate: the task must notice it, and it can still
+take a message before then. Other producers keep running when their
+observers are dropped (HDL-4), and so does an unpickling retry after an
+interrupted decode (HDL-26), whose message is already taken.</li>
 <li><strong>HDL-24 (deferred start).</strong> A deferred producer starts on the first
 observation that passes its own checks. <code>get()</code> refuses on Tokio,
 validates its timeout and warns on a running loop before it touches the
@@ -235,10 +256,14 @@ the start: side effects of the interrupted attempt, such as a user
 raw reply under the state lock, then unpickles outside it. Success or an
 ordinary Exception stores one shared outcome. An observer-side BaseException,
 unwind or cancelled GIL wait releases the claim, preserves the original
-payload and wakes waiters. Asyncio pipe/fallback workers instead settle every
-reconstruction failure, including BaseException or caught unwind, before
-delivering a terminal-only completion token. They retain the claim through
-error settlement; no competitor can claim between unwind and publication.</li>
+payload and wakes waiters. The asyncio wake reader follows asyncio’s
+callback dispatch instead: only KeyboardInterrupt and SystemExit release
+the claim, and the reader re-arms its entry and re-queues its batch’s
+undelivered tokens before it raises out of the loop. Every other failure,
+including another BaseException or a caught unwind, is the shared outcome.
+The fallback worker settles every reconstruction failure before it
+schedules completion. Both retain the claim through error settlement; no
+competitor can claim between unwind and publication.</li>
 </ul>
 </div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.PyHandle.html" title="struct monarch_hyperactor::handle::PyHandle">PyHandle</a></dt><dd>The Rust implementation of Python’s Handle, not a wrapper around another
 Rust Handle type. Each instance holds a strong reference to the shared core

@@ -474,7 +474,7 @@ Check if this job can run the given spec.
 
 ## KubernetesJob
 
-*class*monarch.job.kubernetes.KubernetesJob(*namespace*, *timeout=None*, *kubeconfig=None*, *attach_to=None*)[[source]](../_modules/monarch/_src/job/kubernetes.html#KubernetesJob)
+*class*monarch.job.kubernetes.KubernetesJob(*namespace*, *timeout=None*, *kubeconfig=None*, *attach_to=None*, *capture_worker_logs=False*)[[source]](../_modules/monarch/_src/job/kubernetes.html#KubernetesJob)
 
 Bases: `JobTrait`
 
@@ -520,6 +520,8 @@ Mutually exclusive with `pod_template`.
 pod-level labels/annotations). Mutually exclusive with `image_spec`.
 The worker should start from a bare channel URL so that each container
 start gets a fresh service identity, discovered when the client attaches.
+Each apply adds a `monarch.pytorch.org/allocation-id` pod label, which
+the client uses to select only the current allocation's pods.
 - **labels** ([*dict*](https://docs.python.org/3/builtins/stdtypes.html#dict)*[*[*str*](https://docs.python.org/3/builtins/stdtypes.html#str)*,*[*str*](https://docs.python.org/3/builtins/stdtypes.html#str)*]**|**None*) - Optional labels to apply to the MonarchMesh CRD metadata.
 Propagated by the operator to the StatefulSet metadata. To set
 labels on the worker pods, use `pod_template.metadata.labels`.

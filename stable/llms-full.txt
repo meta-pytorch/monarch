@@ -276,7 +276,7 @@ Endpoints support different invocation patterns called **adverbs**:
 
 For `call_one()` and `choose()`, Tokio receives a successful reply as pickled bytes. The first observer unpickles those bytes into a Python value; later observers share the same value or unpickling error. For `call()`, Tokio accumulates the complete batch, retaining its bytes and mesh references. The first observer builds the Python `ValueMesh`; later observers share it. If no reply in the batch carries mesh references, all cells start pickled and are unpickled when accessed. If any reply carries mesh references, building the `ValueMesh` unpickles every run, including those without references. An ignored successful reply or batch is never reconstructed. Remote exceptions are still unpickled when collected, including errors from calls whose `Future` is dropped.
 
-A synchronous `get()` unpickles on its calling thread, using the calling actor's instance to rebuild any Ports in the reply. `poll()` can also unpickle an available reply: it does not wait for a message or another reconstructor, but the unpickle code itself may take time. An asyncio observation unpickles on the loop thread if the bytes are already available; otherwise a Tokio waiter unpickles before notifying the loop. Unpickle hooks therefore run on observation, not necessarily when the reply arrives.
+A synchronous `get()` unpickles on its calling thread, using the calling actor's instance to rebuild any Ports in the reply. `poll()` can also unpickle an available reply: it does not wait for a message or another reconstructor, but the unpickle code itself may take time. An asyncio observation unpickles on the loop thread, either at once or when the bytes arrive; on a loop without `add_reader`, a Tokio waiter unpickles before notifying the loop. Unpickle hooks therefore run on observation, not necessarily when the reply arrives.
 
 A `get()` timeout limits waiting for arrival or another observer's reconstruction; it does not preempt Python unpickle code that the caller runs itself. A caller-side interrupt leaves the original bytes available for another observation. If a `ValueMesh` build was interrupted after unpickling some runs, a retry starts from the beginning and those hooks may run again. The `call`, `call_one` and `choose` latency histograms and spans measure sending and collection, not observer-side construction or unpickling. Native Rust `call_future` and `call_one_future` callers still reconstruct on their future's driver, with the existing end-of-construction measurement boundary. A no-ref `ValueMesh` can fail later while an element is accessed; that does not change the already-successful `Future`'s result or readiness.
 
@@ -896,6 +896,7 @@ If `__supervise__` returns a truthy value, the failure will be considered handle
 and not delivered further up the chain. If it returns a falsey value (including None, if there is no return),
 the failure will be delivered to that Actor's owner recursively until it reaches
 the original client. If it reaches the original client with no handling, it will crash.
+To handle failures in the client, pass a `ClientHooks` subclass that overrides `__supervise__` to `monarch.actor.set_client_hooks()`.
 If `__supervise__` raises an Exception of any kind, it will be considered a new supervision event to be delivered to that Actor's owner. Its cause will be set to the supervision event it was handling. This behavior matches the special method `__exit__` for context managers. Both sync and async overrides observe this behavior.
 
 We make no guarantees about how many times `__supervise__` will be called.
@@ -1885,6 +1886,8 @@ The [monarch.spmd](monarch.spmd.html) package provides primitives for running to
 
 - [`MeshFailure`](monarch.actor.html#monarch.actor.MeshFailure)
 - [`unhandled_fault_hook()`](monarch.actor.html#monarch.actor.unhandled_fault_hook)
+- [`ClientHooks`](monarch.actor.html#monarch.actor.ClientHooks)
+- [`set_client_hooks()`](monarch.actor.html#monarch.actor.set_client_hooks)
 - [Telemetry](monarch.actor.html#telemetry)
 
 - [`traced()`](monarch.actor.html#monarch.actor.traced)
@@ -2670,7 +2673,7 @@ activate()[[source]](../_modules/monarch/_src/actor/proc_mesh.html#ProcMesh.acti
 Activate the device mesh. Operations done from insided this context manager will be
 distributed tensor operations. Each operation will be excuted on each device in the mesh.
 
-See [https://meta-pytorch.org/monarch/generated/examples/distributed_tensors.html](https://meta-pytorch.org/monarch/generated/examples/distributed_tensors.html) for more information
+See [https://meta-pytorch.org/monarch/stable/generated/examples/distributed_tensors.html](https://meta-pytorch.org/monarch/stable/generated/examples/distributed_tensors.html) for more information
 
 > with mesh.activate():
 > 
@@ -2832,6 +2835,8 @@ fresh loop with `asyncio.run()` first (WF-3 in
 *property*initialized*: [Any](https://docs.python.org/3/library/typing.html#typing.Any)*
 
 stop(*reason='stopped by client'*)[[source]](../_modules/monarch/_src/actor/actor_mesh.html#Actor.stop)
+
+actor_addrs()[[source]](../_modules/monarch/_src/actor/actor_mesh.html#Actor.actor_addrs)
 
 *property*extent*: Extent*
 
@@ -3701,6 +3706,8 @@ Types used for error handling and supervision in actor meshes.
 
 Bases: [`object`](https://docs.python.org/3/builtins/functions.html#object)
 
+is_injected
+
 mesh
 
 mesh_name
@@ -3711,8 +3718,33 @@ monarch.actor.unhandled_fault_hook(*failure*)[[source]](../_modules/monarch/_src
 
 When a supervision event is unhandled and is propagated back to the client,
 this hook is called.
+
+Deprecated since version Replacing: this hook will stop working in a future release. Override
+`__supervise__` in a `ClientHooks` subclass and pass an
+instance to `set_client_hooks()` instead::
+
+> class Hooks(ClientHooks):
+> def __supervise__(self, failure: MeshFailure) -> bool:
+> 
+> my_unhandled_fault_hook(failure)
+> return True
+> 
+> 
+> 
+> 
+> 
+> 
+> 
+> 
+> set_client_hooks(Hooks())
+
+Return True where your hook returns normally. Unlike this hook,
+`__supervise__` treats a result of None or False as unhandled, and
+the default, which exits the process, takes over.
+
 The default implementation is to exit the process with error code 1
-after logging the event.
+after logging the event. If you override `ClientHooks.__supervise__()`,
+this hook runs only when your override returns False.
 If this function raises any exception (including BaseException classes such
 as SystemExit from sys.exit), this fault is considered unhandled.
 Any normal return value will cause the fault to be dropped. Logs will be
@@ -3736,6 +3768,40 @@ This is done because the Python Interpreter can only be finalized to run
 destructors and atexit hooks from the main thread. So if you see a
 "KeyboardInterrupt" happening that you didn't send, it's because there was
 an unhandled fault.
+
+*class*monarch.actor.ClientHooks[[source]](../_modules/monarch/_src/actor/actor_mesh.html#ClientHooks)
+
+Hooks that customize how this process's client handles failures.
+
+The client is the actor behind code that runs outside any actor: it owns
+the meshes that code spawns and sends the messages that code sends.
+Override the hooks you need, sync or async, and pass an instance to
+`set_client_hooks()`. The client keeps its default for any hook you do
+not override, and whenever your hook returns False. Hooks run on the
+client actor's own thread, not yours, so guard any state they share with
+your code. Mark overrides with `@override` (from `typing_extensions`
+before Python 3.12) so that a type checker catches a misspelled name:
+
+```
+class Hooks(ClientHooks):
+ @override
+ def _handle_invalid_reference(
+ self, message: UndeliverableMessageEnvelope
+ ) -> bool:
+ failure = message.root_delivery_failure()
+ return failure is not None and failure.invalid_reference_reason in (
+ InvalidReferenceReason.ActorStopped,
+ InvalidReferenceReason.ActorFailed,
+ )
+
+set_client_hooks(Hooks())
+```
+
+monarch.actor.set_client_hooks(*hooks*)[[source]](../_modules/monarch/_src/actor/actor_mesh.html#set_client_hooks)
+
+Set this process's client hooks, replacing any earlier ones; `None`
+restores the defaults. You may call this before or after the client starts;
+it does not start the client. See `ClientHooks`.
 
 # Telemetry
 
@@ -3836,6 +3902,23 @@ message_delivery_timeout: Max delivery time (humantime).
 - **timeouts** (*Host mesh*) - host_spawn_ready_timeout: Max host bootstrapping time (humantime).
 mesh_proc_spawn_max_idle: Max idle time while spawning procs (humantime).
 - **handling** (*Hyperactor timeouts and message*) - 
+actor_monitor_request_timeout: Maximum wait for an actor monitor's status or
+
+delivery-progress reply (humantime, default 20s), read when the monitor is
+spawned. A timeout fails the observer without stopping the remote actor;
+that observer retains the failure. For data meshes, keep this plus the
+initial polling delay (2s) and worker keepalive interval (5s) below
+data_supervision_timeout, with room for message delivery and scheduling.
+
+actor_monitor_poll_interval: Interval between an actor monitor's status
+
+polls (humantime, default 1s), read when the monitor is spawned.
+Larger values poll less frequently.
+
+actor_monitor_delivery_timeout: How long an actor monitor waits for
+
+delivery progress before reporting a stall (humantime, default 30s),
+read when the monitor is spawned.
 
 process_exit_timeout: Timeout for process exit (humantime).
 message_ack_time_interval: Time interval for message acknowledgments (humantime).
@@ -3856,7 +3939,11 @@ channel_tcp_congestion: TCP congestion control: `"cubic"`, `"reno"`,
 
 message_latency_sampling_rate: Sampling rate for message latency tracking (0.0 to 1.0).
 enable_dest_actor_reordering_buffer: Enable reordering buffer in dest actor.
-- **configuration** - mesh_bootstrap_enable_pdeathsig: Enable parent-death signal for spawned processes.
+- **configuration** - 
+mesh_bootstrap_enable_pdeathsig: Enable parent-death signal for spawned processes.
+
+An extra safeguard. Use normal shutdown to stop and clean up processes.
+
 mesh_terminate_concurrency: Maximum concurrent terminations during shutdown.
 mesh_terminate_timeout: Timeout per child during graceful termination (humantime).
 - **buffering** (*Runtime and*) - small_write_threshold: Threshold below which writes are copied (bytes).
@@ -3874,7 +3961,9 @@ get_actor_state_max_idle: Maximum idle time for actor state queries (humantime).
 use_direct_spawn: Use data-backed actor meshes for ordinary instance actor mesh spawns.
 data_supervision_timeout: Maximum gap between data worker keepalives before notifying
 
-> the owner (humantime, default 30s); workers send keepalives every 5s. Independent of
+> the owner of a permanent supervision failure (humantime, default 30s);
+> workers send keepalives every 5s. See actor_monitor_request_timeout for the
+> recommended ordering; scheduling delays can change the observed order. Independent of
 > mesh_orphan_timeout, which should be at least as long.
 
 supervision_watchdog_timeout: Watchdog timeout for the actor-mesh supervision stream; prolonged
@@ -4167,7 +4256,7 @@ Maximum idle time between updates while spawning actors in a proc mesh.
 Maximum idle time for actor state queries.
 
 - **Type**: `str` (duration format)
-- **Default**: `"1m"`
+- **Default**: `"30s"`
 - **Environment**: `HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE`
 
 `supervision_watchdog_timeout`
@@ -4189,6 +4278,66 @@ a message-delivery guarantee, and may conservatively treat a quiet
 but healthy controller as failed. Increase this value in
 environments with long startup times or extended periods of
 inactivity (e.g., opt mode with PAR extraction).
+
+`actor_monitor_request_timeout`
+
+Maximum wait for an actor monitor's status or delivery-progress reply.
+
+- **Type**: `str` (duration format)
+- **Default**: `"20s"`
+- **Environment**: `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT`
+
+Read when the monitor is spawned. A timeout fails the observer with
+`StatusRequestTimedOut`; it does not stop the monitored actor unless
+the monitor is used as a supervisor. For data meshes, keep this plus
+the initial polling delay (2s) and worker keepalive interval (5s)
+below `data_supervision_timeout`.
+
+`actor_monitor_poll_interval`
+
+Interval between an actor monitor's status polls.
+
+- **Type**: `str` (duration format)
+- **Default**: `"1s"`
+- **Environment**: `HYPERACTOR_ACTOR_MONITOR_POLL_INTERVAL`
+
+Read when the monitor is spawned. Larger values poll less frequently,
+reducing load at the cost of slower failure detection.
+
+`actor_monitor_delivery_timeout`
+
+How long an actor monitor waits for delivery progress before reporting
+`DeliveryProgressStalled`.
+
+- **Type**: `str` (duration format)
+- **Default**: `"30s"`
+- **Environment**: `HYPERACTOR_ACTOR_MONITOR_DELIVERY_TIMEOUT`
+
+Read when the monitor is spawned via `ActorRef::monitor()` or an
+endpoint `monitor()`. The status replies still arrive; the failure
+means the actor made no mailbox dequeue progress while behind, so it
+requires messages in flight to trigger.
+
+`data_supervision_timeout`
+
+Maximum gap between data worker keepalives before the owner permanently
+fails the worker.
+
+- **Type**: `str` (duration format)
+- **Default**: `"30s"`
+- **Environment**: `HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT`
+
+Workers send keepalives every 5s. Independent of
+`mesh_orphan_timeout`, which should be at least as long.
+
+`mesh_orphan_timeout`
+
+Maximum gap between owner keepalives before a worker stops its
+orphaned actors.
+
+- **Type**: `str` (duration format)
+- **Default**: `"60s"`
+- **Environment**: `HYPERACTOR_MESH_ORPHAN_TIMEOUT`
 
 `proc_stop_max_idle`
 
@@ -4394,8 +4543,11 @@ Enable parent-death signal for spawned processes.
 - **Default**: `True`
 - **Environment**: `HYPERACTOR_MESH_BOOTSTRAP_ENABLE_PDEATHSIG`
 
-When `True`, child processes receive SIGTERM if their parent dies,
-preventing orphaned processes.
+When `True`, a spawned process tries to set up a way to stop if its
+parent dies. On Linux it asks the kernel to send `SIGKILL`. On macOS a
+watcher exits the process when the parent goes away. This is an extra
+safeguard. Use the normal shutdown protocol to stop and clean up processes.
+Tests usually disable this setting.
 
 `mesh_terminate_concurrency`
 
@@ -5076,7 +5228,7 @@ Check if this job can run the given spec.
 
 ## KubernetesJob
 
-*class*monarch.job.kubernetes.KubernetesJob(*namespace*, *timeout=None*, *kubeconfig=None*, *attach_to=None*)[[source]](../_modules/monarch/_src/job/kubernetes.html#KubernetesJob)
+*class*monarch.job.kubernetes.KubernetesJob(*namespace*, *timeout=None*, *kubeconfig=None*, *attach_to=None*, *capture_worker_logs=False*)[[source]](../_modules/monarch/_src/job/kubernetes.html#KubernetesJob)
 
 Bases: `JobTrait`
 
@@ -5122,6 +5274,8 @@ Mutually exclusive with `pod_template`.
 pod-level labels/annotations). Mutually exclusive with `image_spec`.
 The worker should start from a bare channel URL so that each container
 start gets a fresh service identity, discovered when the client attaches.
+Each apply adds a `monarch.pytorch.org/allocation-id` pod label, which
+the client uses to select only the current allocation's pods.
 - **labels** ([*dict*](https://docs.python.org/3/builtins/stdtypes.html#dict)*[*[*str*](https://docs.python.org/3/builtins/stdtypes.html#str)*,*[*str*](https://docs.python.org/3/builtins/stdtypes.html#str)*]**|**None*) - Optional labels to apply to the MonarchMesh CRD metadata.
 Propagated by the operator to the StatefulSet metadata. To set
 labels on the worker pods, use `pod_template.metadata.labels`.
@@ -5253,7 +5407,7 @@ an AppDef and executes the training script across the mesh.
 
 # monarch.rdma
 
-The `monarch.rdma` module provides Remote Direct Memory Access (RDMA) support for high-performance networking and zero-copy data transfers between processes. See the [Point-to-Point RDMA guide](https://meta-pytorch.org/monarch/generated/examples/getting_started.html#point-to-point-rdma) for an overview.
+The `monarch.rdma` module provides Remote Direct Memory Access (RDMA) support for high-performance networking and zero-copy data transfers between processes. See the [Point-to-Point RDMA guide](https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html#point-to-point-rdma) for an overview.
 
 # RDMA Buffer
 
@@ -10192,6 +10346,7 @@ Their guards remove the local registration when the proc dies.
 - `serve(addr)` starts a simplex listener.
 - `serve_duplex(addr)` accepts actor traffic and attachment handshakes.
 - `serve_with_listener(addr, listener)` can reuse a pre-bound listener.
+- `serve_frontend_with_listener(addr, listener, proc)` registers a frontend's owner before receiving requests. Use it when clients know the address before startup; transports where `is_net()` is true use the mux, including Vsock.
 - `serve_via(addr)` attaches to one upstream under this gateway's uid.
 - `serve_via_with_key(addr, Some(key))` selects a deployment-chosen slot.
 
@@ -10337,6 +10492,8 @@ Register its concrete proc with `GatewayServeHandle::register_proc_owner`.
 Conflicting live registration is rejected. A dead owner may be explicitly
 replaced; a stopped endpoint cannot be reused. Ownership never registers a
 singleton alias in the gateway's proc table.
+
+If clients know a frontend address before startup, use `Gateway::serve_frontend_with_listener(addr, listener, proc)`. It registers the service proc before the listener receives requests, so discovery cannot arrive between serving and registration. Create the proc on that gateway first; create actor references after binding establishes their advertised location. Hosts use this operation for their frontends and register outbound attachment owners after the attach completes.
 
 `Gateway::resolve_endpoint_proc(cx, location)` sends an ordinary, unsequenced
 `ResolveProc` control with a one-shot reply port in the existing context.
@@ -14733,6 +14890,63 @@ impl Handler<MeshFailure> for MyActor {
 In order to spawn an actor mesh, you need to have this handler implemented on
 the context you pass in to ProcMesh::spawn. Else, there will be a type error.
 
+## Supervision and Monitoring Timeouts
+
+Two mechanisms watch for dead or stuck resources, and each has its own
+timeouts. *Supervision* is the controller-driven mechanism for managed
+meshes: `ActorMeshController` and `ProcMeshController` poll `ProcAgent`
+and `HostAgent` state and stream `MeshFailure` events to owners and
+subscribers. *Monitoring* is the direct mechanism: an `ActorMonitor` (or a
+`MeshMonitor` over a `DataActorMesh`) polls one actor's status itself, with
+no controller in between. Monitoring is not supervision, but its failures
+surface as the same `MeshFailure` values, so the timeouts are documented
+together here. All values below are read when the watcher is spawned;
+change them with `monarch.config.configure(...)` or the listed environment
+variable before spawning the mesh or monitor. The one exception is
+`supervision_poll_frequency`, which has no Python key and is set only via
+its environment variable.
+
+### Controller supervision (managed meshes)
+
+| Key | Env var | Default | Triggers when |
+| --- | --- | --- | --- |
+| `supervision_poll_frequency` | `HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY` | 10s | Interval between controller polls of actor/proc state; also the heartbeat cadence to subscribers when nothing changed. |
+| `get_actor_state_max_idle` | `HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE` | 30s | No `GetState` reply progress from a `ProcAgent` for this long; the rank is reported failed. |
+| `get_proc_state_max_idle` | `HYPERACTOR_MESH_GET_PROC_STATE_MAX_IDLE` | 1m | No `GetState` reply progress from a `HostAgent` for this long; the proc is reported as `host unreachable`. |
+| `supervision_watchdog_timeout` | `HYPERACTOR_MESH_SUPERVISION_WATCHDOG_TIMEOUT` | 2m | No supervision message (healthy or unhealthy) observed for this long; the controller is assumed unreachable and the mesh is treated as unhealthy. Must exceed poll frequency + `get_actor_state_max_idle` + `get_proc_state_max_idle`. |
+
+### Data mesh keepalives
+
+| Key | Env var | Default | Triggers when |
+| --- | --- | --- | --- |
+| `data_supervision_timeout` | `HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT` | 30s | Owner sees no worker keepalive (sent every 5s) for this long and permanently fails the worker. |
+| `mesh_orphan_timeout` | `HYPERACTOR_MESH_ORPHAN_TIMEOUT` | 60s | Worker sees no owner keepalive for this long and stops its orphaned actors. Set to at least `data_supervision_timeout` so a worker tolerates a frozen owner as long as the owner tolerates a frozen worker. |
+
+### Actor monitoring (direct, including `DataActorMesh`)
+
+| Key | Env var | Default | Triggers when |
+| --- | --- | --- | --- |
+| `actor_monitor_poll_interval` | `HYPERACTOR_ACTOR_MONITOR_POLL_INTERVAL` | 1s | Interval between an `ActorMonitor`'s status polls. Larger values poll less frequently and delay failure detection. |
+| `actor_monitor_request_timeout` | `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT` | 20s | A status or delivery-progress request gets no reply in time (`StatusRequestTimedOut`). Keep this plus the 2s initial delay and 5s keepalive interval below `data_supervision_timeout`. |
+| `actor_monitor_delivery_timeout` | `HYPERACTOR_ACTOR_MONITOR_DELIVERY_TIMEOUT` | 30s | Replies arrive but the actor makes no mailbox dequeue progress while behind (`DeliveryProgressStalled`). Only applies to delivery monitors from `ActorRef::monitor()` / endpoint `monitor()`; needs messages in flight to trigger. |
+
+For example, a proc that freezes its whole host for over 60 seconds trips
+the 20s request timeout and the 30s supervision timeout at their defaults.
+To ride out such freezes, raise the monitor and keepalive timeouts
+together, preserving the ordering above:
+
+```
+from monarch.config import configure
+
+configure(
+ actor_monitor_poll_interval="10s",
+ actor_monitor_request_timeout="90s",
+ actor_monitor_delivery_timeout="120s",
+ data_supervision_timeout="150s",
+ mesh_orphan_timeout="150s",
+)
+```
+
 ## Actor Lifecycle
 
 Actors transition once and only once from running to either stopped or died.
@@ -15181,7 +15395,7 @@ embed the region here with `literalinclude`.
 You often need the rank-0 actor of a mesh, for example to use it as the coordinator
 of the SPMD job running on the mesh. Do:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L48-L49)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L48-L49)
 
 ```
 rank_0 = counters.flatten("rank").slice(rank=0)
@@ -15206,7 +15420,7 @@ data-parallel (DP) group of the trainer its own batch.
 To do this, first find the DP groups by splitting the mesh into your trainer's
 parallel dimensions:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L79-L82)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L79-L82)
 
 ```
 parallel_dims = {"pp": 2, "dp": 2, "tp": 2}
@@ -15217,7 +15431,7 @@ by_dp_rank = [mesh.slice(dp=i) for i in range(mesh.size("dp"))]
 
 Optionally, check the layout once at startup:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L86-L89)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L86-L89)
 
 ```
 for dp_rank, trainer_at_dp_rank in enumerate(by_dp_rank):
@@ -15229,7 +15443,7 @@ for dp_rank, trainer_at_dp_rank in enumerate(by_dp_rank):
 Then send each DP group its batch. `asyncio.gather` issues the calls
 concurrently and returns one `ValueMesh` per group:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L93-L98)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L93-L98)
 
 ```
 await asyncio.gather(
@@ -15248,7 +15462,7 @@ An actor often needs to reach another rank of its own mesh -- for example, a
 coordinator at rank 0. Give each actor a handle to its mesh after spawning, then
 slice that handle to the target rank inside an endpoint:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L138-L139)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L138-L139)
 
 ```
 coordinator = self.mesh.flatten("rank").slice(rank=0)
@@ -15267,7 +15481,7 @@ back the endpoint's return value inline. A port is the asynchronous counterpart.
 The coordinator opens a `Channel` and `broadcast`s the sending half (a `Port`) to
 the other ranks, which send or stream results back to it whenever they are ready:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L170-L174)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L170-L174)
 
 ```
 port, receiver = Channel[int].open()
@@ -15280,7 +15494,7 @@ return sorted([await receiver.recv() for _ in range(expected)])
 Each rank's `produce` endpoint launches a background task and returns
 immediately; the task sends its values to the port over time:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/51656e5f33f4b832329734bfa6289a0cf321b5e5/python/tests/test_cookbook.py#L180-L186)
+[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L180-L186)
 
 ```
 rank = context().actor_instance.rank["gpus"]
@@ -15429,6 +15643,69 @@ WHERE name = 'mailbox.posts'
 GROUP BY scope_name
 ORDER BY mailbox_posts DESC
 ```
+
+## Follow an actor or message across tables
+
+Logs, spans, metrics, and messages share join keys, so you can follow an actor
+or a message to everything recorded about it with column equality alone. This
+works across Rust and Python and across hosts.
+
+| Key | Columns that carry it |
+| --- | --- |
+| Actor | `actors.full_name`, `events.actor`, `spans.actor`, `metric_gauges.actor`, `metric_sums.actor`, `metric_histograms.actor` |
+| Received message | `messages.id`, `message_status_events.message_id`, `events.message_id`, `spans.message_id` |
+| Send | `sent_messages.id`, `messages.correlation_id`, `spans.correlation_id` on the caller's span |
+
+`events.actor` and `events.message_id` are set on log lines emitted while an
+actor handles a message. With telemetry enabled, that includes Python
+`logging` calls, which are forwarded unless `MONARCH_PYTHON_LOG_TRACING=0`.
+
+An actor's log lines:
+
+```
+SELECT e.timestamp_us, e.level, e.fields_json, e.message_id
+FROM events AS e
+JOIN actors AS a ON a.full_name = e.actor
+WHERE a.id = <actor id>
+ORDER BY e.timestamp_us
+```
+
+An actor's metrics, totalled over delta points:
+
+```
+SELECT name, SUM(count) AS samples
+FROM metric_histograms
+WHERE actor = '<actors.full_name>'
+GROUP BY name
+```
+
+A message's trace: the spans recorded while it was handled, the caller's span,
+and the log lines emitted while it was handled:
+
+```
+SELECT 'span' AS kind, s.timestamp_us, s.actor, s.name AS text
+FROM spans AS s, messages AS m
+WHERE m.id = <message id>
+ AND (s.message_id = m.id OR s.correlation_id = m.correlation_id)
+UNION ALL
+SELECT 'log', e.timestamp_us, e.actor, e.fields_json
+FROM events AS e
+WHERE e.message_id = <message id>
+ORDER BY timestamp_us
+```
+
+The send that produced a message, and its sender:
+
+```
+SELECT a.full_name AS sender, sm.timestamp_us
+FROM messages AS m
+JOIN sent_messages AS sm ON sm.id = m.correlation_id
+JOIN actors AS a ON a.id = sm.sender_actor_id
+WHERE m.id = <message id>
+```
+
+The dashboard's actor drawer follows the same keys. It shows an actor's
+metrics and logs, and each message's trace.
 
 ## Architecture
 
@@ -17478,25 +17755,23 @@ class SupervisorActor(Actor):
 ```
 
 If a MeshFailure is not handled by any __supervise__ in the supervision tree,
-it will reach the client, where monarch.actor.unhandled_fault_hook will be
-called with the MeshFailure object. By default, this function exits the process
-with a KeyboardInterrupt.
+it reaches the client. By default, the client then exits the process with a
+KeyboardInterrupt.
 
 ```
-# You can overwrite the global unhandled_fault_hook function to customize this
-# behavior. The function can either:
-# - raise any exception (including BaseException) to indicate that the failure was not handled
-# - return any value (including None) to indicate that the failure was handled
+# To customize this, subclass ClientHooks and pass an instance to
+# set_client_hooks. Its __supervise__ receives the failures that reach the
+# client: return True to handle a failure, or False to leave it to the default.
 
-import monarch.actor
+from monarch.actor import ClientHooks, set_client_hooks
 
-def my_unhandled_fault_hook(failure: MeshFailure) -> None:
+class LoggingClientHooks(ClientHooks):
+ def __supervise__(self, failure: MeshFailure) -> bool:
  # Log it, add metrics, etc.
  print(f"Mesh failure was not handled: {failure}")
- # The failure will be ignored unless this hook returns an exception.
+ return True
 
-# pyre-ignore[9]: Callable is compatible.
-monarch.actor.unhandled_fault_hook = my_unhandled_fault_hook
+set_client_hooks(LoggingClientHooks())
 ```
 
 # Point-to-Point RDMA

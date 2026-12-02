@@ -1,0 +1,237 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `monarch_hyperactor/src/handle/receive.rs`."><title>receive.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="monarch_hyperactor" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">monarch_hyperactor/handle/</div>receive.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">/*
+<a href=#2 id=2 data-nosnippet>2</a> * Copyright (c) Meta Platforms, Inc. and affiliates.
+<a href=#3 id=3 data-nosnippet>3</a> * All rights reserved.
+<a href=#4 id=4 data-nosnippet>4</a> *
+<a href=#5 id=5 data-nosnippet>5</a> * This source code is licensed under the BSD-style license found in the
+<a href=#6 id=6 data-nosnippet>6</a> * LICENSE file in the root directory of this source tree.
+<a href=#7 id=7 data-nosnippet>7</a> */
+<a href=#8 id=8 data-nosnippet>8</a>
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">use </span>std::future::Future;
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>std::pin::Pin;
+<a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span>std::sync::Arc;
+<a href=#12 id=12 data-nosnippet>12</a>
+<a href=#13 id=13 data-nosnippet>13</a><span class="kw">use </span>pyo3::exceptions::PyException;
+<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span>pyo3::exceptions::PyTimeoutError;
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span>pyo3::prelude::<span class="kw-2">*</span>;
+<a href=#16 id=16 data-nosnippet>16</a>
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">use </span><span class="kw">super</span>::core::Core;
+<a href=#18 id=18 data-nosnippet>18</a><span class="kw">use </span><span class="kw">super</span>::core::Publisher;
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">use </span><span class="kw">super</span>::outcome::clone_shared_outcome;
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span><span class="kw">super</span>::produce::ObserverLoss;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span><span class="kw">super</span>::produce::ObserverStop;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">use </span><span class="kw">super</span>::produce::spawn_producer;
+<a href=#23 id=23 data-nosnippet>23</a><span class="kw">use </span><span class="kw">crate</span>::runtime::GilSite;
+<a href=#24 id=24 data-nosnippet>24</a><span class="kw">use </span><span class="kw">crate</span>::runtime::is_main_thread;
+<a href=#25 id=25 data-nosnippet>25</a><span class="kw">use </span><span class="kw">crate</span>::runtime::monarch_with_gil;
+<a href=#26 id=26 data-nosnippet>26</a><span class="kw">use </span><span class="kw">crate</span>::runtime::signal_safe_block_on_inline;
+<a href=#27 id=27 data-nosnippet>27</a>
+<a href=#28 id=28 data-nosnippet>28</a><span class="doccomment">/// Finish unpickling a received message into a Python value or exception.
+<a href=#29 id=29 data-nosnippet>29</a>/// Used after an interrupt requires unpickling to retry on another thread.
+<a href=#30 id=30 data-nosnippet>30</a></span><span class="kw">type </span>UnpickleFuture = Pin&lt;Box&lt;<span class="kw">dyn </span>Future&lt;Output = PyResult&lt;Py&lt;PyAny&gt;&gt;&gt; + Send&gt;&gt;;
+<a href=#31 id=31 data-nosnippet>31</a>
+<a href=#32 id=32 data-nosnippet>32</a><span class="doccomment">/// Take one message from a port or ValueStream reply queue and unpickle it.
+<a href=#33 id=33 data-nosnippet>33</a>///
+<a href=#34 id=34 data-nosnippet>34</a>/// Wait for a message if necessary. This work starts on the Handle's first
+<a href=#35 id=35 data-nosnippet>35</a>/// observation (HDL-24). `ReceiveOutcome` reports either its outcome or an
+<a href=#36 id=36 data-nosnippet>36</a>/// interrupt that leaves unpickling unfinished.
+<a href=#37 id=37 data-nosnippet>37</a></span><span class="kw">type </span>ReceiveFuture = Pin&lt;Box&lt;<span class="kw">dyn </span>Future&lt;Output = ReceiveOutcome&gt; + Send&gt;&gt;;
+<a href=#38 id=38 data-nosnippet>38</a>
+<a href=#39 id=39 data-nosnippet>39</a><span class="doccomment">/// The outcome of receiving and unpickling a port message or stream reply.
+<a href=#40 id=40 data-nosnippet>40</a>///
+<a href=#41 id=41 data-nosnippet>41</a>/// A signal may interrupt main-thread unpickling after the message has been
+<a href=#42 id=42 data-nosnippet>42</a>/// taken from its queue. Raise the interrupt in the caller's `get()`, but
+<a href=#43 id=43 data-nosnippet>43</a>/// retain the message and retry unpickling elsewhere so the Handle can
+<a href=#44 id=44 data-nosnippet>44</a>/// still supply its result (HDL-26).
+<a href=#45 id=45 data-nosnippet>45</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">enum </span>ReceiveOutcome {
+<a href=#46 id=46 data-nosnippet>46</a>    <span class="doccomment">/// The message's Python value or exception, or a receive/unpickle error.
+<a href=#47 id=47 data-nosnippet>47</a>    </span>Outcome(PyResult&lt;Py&lt;PyAny&gt;&gt;),
+<a href=#48 id=48 data-nosnippet>48</a>
+<a href=#49 id=49 data-nosnippet>49</a>    <span class="doccomment">/// The message was received, but the caller was interrupted while unpickling.
+<a href=#50 id=50 data-nosnippet>50</a>    </span>Interrupted {
+<a href=#51 id=51 data-nosnippet>51</a>        <span class="doccomment">/// The signal-handler exception to raise in the interrupted `get()`.
+<a href=#52 id=52 data-nosnippet>52</a>        </span>interrupt: PyErr,
+<a href=#53 id=53 data-nosnippet>53</a>        <span class="doccomment">/// Retry unpickling the retained message, not receiving another one,
+<a href=#54 id=54 data-nosnippet>54</a>        /// off Python's main thread.
+<a href=#55 id=55 data-nosnippet>55</a>        </span>finish: UnpickleFuture,
+<a href=#56 id=56 data-nosnippet>56</a>    },
+<a href=#57 id=57 data-nosnippet>57</a>}
+<a href=#58 id=58 data-nosnippet>58</a>
+<a href=#59 id=59 data-nosnippet>59</a><span class="kw">impl </span>ReceiveOutcome {
+<a href=#60 id=60 data-nosnippet>60</a>    <span class="doccomment">/// Unpickle a received port message or stream reply without losing it if
+<a href=#61 id=61 data-nosnippet>61</a>    /// the caller is interrupted (HDL-26). The GIL must be held.
+<a href=#62 id=62 data-nosnippet>62</a>    ///
+<a href=#63 id=63 data-nosnippet>63</a>    /// `input` holds the received message and any associated references.
+<a href=#64 id=64 data-nosnippet>64</a>    /// The supplied `decode` function returns its Python value or remote
+<a href=#65 id=65 data-nosnippet>65</a>    /// exception; a failure while unpickling is handled separately.
+<a href=#66 id=66 data-nosnippet>66</a>    ///
+<a href=#67 id=67 data-nosnippet>67</a>    /// On Python's main thread, unpickle a clone and retain the original.
+<a href=#68 id=68 data-nosnippet>68</a>    /// If unpickling raises an interrupt such as KeyboardInterrupt, return
+<a href=#69 id=69 data-nosnippet>69</a>    /// that interrupt together with work that retries the original message
+<a href=#70 id=70 data-nosnippet>70</a>    /// on Tokio. Ordinary unpickling errors become the Handle's error.
+<a href=#71 id=71 data-nosnippet>71</a>    ///
+<a href=#72 id=72 data-nosnippet>72</a>    /// On other threads, unpickle the input directly, without retaining a
+<a href=#73 id=73 data-nosnippet>73</a>    /// copy for retry. Retrying unpickling never receives another message.
+<a href=#74 id=74 data-nosnippet>74</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>decode&lt;T, D&gt;(py: Python&lt;<span class="lifetime">'_</span>&gt;, site: GilSite, input: T, decode: D) -&gt; <span class="self">Self
+<a href=#75 id=75 data-nosnippet>75</a>    </span><span class="kw">where
+<a href=#76 id=76 data-nosnippet>76</a>        </span>T: Clone + Send + <span class="lifetime">'static</span>,
+<a href=#77 id=77 data-nosnippet>77</a>        D: Fn(Python&lt;<span class="lifetime">'_</span>&gt;, T) -&gt; PyResult&lt;PyResult&lt;Py&lt;PyAny&gt;&gt;&gt; + Send + <span class="lifetime">'static</span>,
+<a href=#78 id=78 data-nosnippet>78</a>    {
+<a href=#79 id=79 data-nosnippet>79</a>        <span class="comment">// Python runs signal handlers only on its main thread. Elsewhere,
+<a href=#80 id=80 data-nosnippet>80</a>        // consume the message once. Flatten an unpickling failure into the
+<a href=#81 id=81 data-nosnippet>81</a>        // receive's error, just like an exception carried by the message.
+<a href=#82 id=82 data-nosnippet>82</a>        </span><span class="kw">if </span>!on_main_thread() {
+<a href=#83 id=83 data-nosnippet>83</a>            <span class="kw">return </span><span class="self">Self</span>::Outcome(decode(py, input).unwrap_or_else(<span class="prelude-val">Err</span>));
+<a href=#84 id=84 data-nosnippet>84</a>        }
+<a href=#85 id=85 data-nosnippet>85</a>        <span class="comment">// Unpickle a clone so the original message survives an interrupted attempt.
+<a href=#86 id=86 data-nosnippet>86</a>        </span><span class="kw">let </span>decoded = decode(py, input.clone());
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="kw">match </span>decoded {
+<a href=#88 id=88 data-nosnippet>88</a>            <span class="comment">// This includes a remote exception: it is the receive's outcome,
+<a href=#89 id=89 data-nosnippet>89</a>            // not an interruption of unpickling.
+<a href=#90 id=90 data-nosnippet>90</a>            </span><span class="prelude-val">Ok</span>(outcome) =&gt; <span class="self">Self</span>::Outcome(outcome),
+<a href=#91 id=91 data-nosnippet>91</a>            <span class="comment">// Treat a BaseException outside Exception, such as KeyboardInterrupt,
+<a href=#92 id=92 data-nosnippet>92</a>            // as an interrupt. get() will schedule the retry and raise the interrupt.
+<a href=#93 id=93 data-nosnippet>93</a>            </span><span class="prelude-val">Err</span>(interrupt) <span class="kw">if </span>!interrupt.is_instance_of::&lt;PyException&gt;(py) =&gt; <span class="self">Self</span>::Interrupted {
+<a href=#94 id=94 data-nosnippet>94</a>                interrupt,
+<a href=#95 id=95 data-nosnippet>95</a>                <span class="comment">// Retry unpickling the original message on Tokio; receive no new message.
+<a href=#96 id=96 data-nosnippet>96</a>                </span>finish: Box::pin(monarch_with_gil(site, <span class="kw">move </span>|py| decode(py, input)<span class="question-mark">?</span>)),
+<a href=#97 id=97 data-nosnippet>97</a>            },
+<a href=#98 id=98 data-nosnippet>98</a>            <span class="comment">// An ordinary unpickling failure completes the receive with that error.
+<a href=#99 id=99 data-nosnippet>99</a>            </span><span class="prelude-val">Err</span>(error) =&gt; <span class="self">Self</span>::Outcome(<span class="prelude-val">Err</span>(error)),
+<a href=#100 id=100 data-nosnippet>100</a>        }
+<a href=#101 id=101 data-nosnippet>101</a>    }
+<a href=#102 id=102 data-nosnippet>102</a>}
+<a href=#103 id=103 data-nosnippet>103</a>
+<a href=#104 id=104 data-nosnippet>104</a><span class="doccomment">/// Whether this is Python's main thread, computed once per thread.
+<a href=#105 id=105 data-nosnippet>105</a></span><span class="kw">fn </span>on_main_thread() -&gt; bool {
+<a href=#106 id=106 data-nosnippet>106</a>    <span class="macro">thread_local!</span> {
+<a href=#107 id=107 data-nosnippet>107</a>        <span class="kw">static </span>ON_MAIN_THREAD: bool = is_main_thread();
+<a href=#108 id=108 data-nosnippet>108</a>    }
+<a href=#109 id=109 data-nosnippet>109</a>    ON_MAIN_THREAD.with(|on_main| <span class="kw-2">*</span>on_main)
+<a href=#110 id=110 data-nosnippet>110</a>}
+<a href=#111 id=111 data-nosnippet>111</a>
+<a href=#112 id=112 data-nosnippet>112</a><span class="doccomment">/// Finish receiving and unpickling a port message or stream reply on Tokio.
+<a href=#113 id=113 data-nosnippet>113</a>///
+<a href=#114 id=114 data-nosnippet>114</a>/// Return its value or error. If unpickling reports an interrupt, await
+<a href=#115 id=115 data-nosnippet>115</a>/// the retry instead: the interrupt belongs to the calling observer,
+<a href=#116 id=116 data-nosnippet>116</a>/// not to the Handle's shared result (HDL-26).
+<a href=#117 id=117 data-nosnippet>117</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">async fn </span>settle(future: ReceiveFuture) -&gt; PyResult&lt;Py&lt;PyAny&gt;&gt; {
+<a href=#118 id=118 data-nosnippet>118</a>    <span class="kw">match </span>future.<span class="kw">await </span>{
+<a href=#119 id=119 data-nosnippet>119</a>        ReceiveOutcome::Outcome(result) =&gt; result,
+<a href=#120 id=120 data-nosnippet>120</a>        ReceiveOutcome::Interrupted { finish, .. } =&gt; finish.<span class="kw">await</span>,
+<a href=#121 id=121 data-nosnippet>121</a>    }
+<a href=#122 id=122 data-nosnippet>122</a>}
+<a href=#123 id=123 data-nosnippet>123</a>
+<a href=#124 id=124 data-nosnippet>124</a><span class="doccomment">/// Hold a port or stream-reply receive until its Handle is first observed
+<a href=#125 id=125 data-nosnippet>125</a>/// (HDL-24). Creating this state takes no message from the queue.
+<a href=#126 id=126 data-nosnippet>126</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>DeferredReceive {
+<a href=#127 id=127 data-nosnippet>127</a>    <span class="doccomment">/// Unstarted work that takes the next message, waits if necessary, and
+<a href=#128 id=128 data-nosnippet>128</a>    /// unpickles it. The first observer takes this future and runs it inline
+<a href=#129 id=129 data-nosnippet>129</a>    /// or starts it as a Tokio task.
+<a href=#130 id=130 data-nosnippet>130</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) future: ReceiveFuture,
+<a href=#131 id=131 data-nosnippet>131</a>    <span class="doccomment">/// Optional Python stack captured when the receive or stream item was
+<a href=#132 id=132 data-nosnippet>132</a>    /// created. When the work starts, this copy goes with the producer so it
+<a href=#133 id=133 data-nosnippet>133</a>    /// can log a failure even after every observer and the core's copy of
+<a href=#134 id=134 data-nosnippet>134</a>    /// the traceback are gone (HDL-13).
+<a href=#135 id=135 data-nosnippet>135</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) traceback: <span class="prelude-ty">Option</span>&lt;Py&lt;PyAny&gt;&gt;,
+<a href=#136 id=136 data-nosnippet>136</a>    <span class="doccomment">/// Whether a spawned receive stops or continues after its last observer goes.
+<a href=#137 id=137 data-nosnippet>137</a>    /// Ports use ObserverLoss::Stop to release their receiver (HDL-23); stream
+<a href=#138 id=138 data-nosnippet>138</a>    /// items use ObserverLoss::Continue to finish work already started.
+<a href=#139 id=139 data-nosnippet>139</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) observer_loss: ObserverLoss,
+<a href=#140 id=140 data-nosnippet>140</a>}
+<a href=#141 id=141 data-nosnippet>141</a>
+<a href=#142 id=142 data-nosnippet>142</a><span class="doccomment">/// A port or stream-reply receive claimed by a blocking `get()`.
+<a href=#143 id=143 data-nosnippet>143</a>///
+<a href=#144 id=144 data-nosnippet>144</a>/// The caller runs the receive on its own thread and publishes the result for
+<a href=#145 id=145 data-nosnippet>145</a>/// every observer. If it stops waiting before completion, these owned values
+<a href=#146 id=146 data-nosnippet>146</a>/// can be handed to Tokio so the receive continues (HDL-24).
+<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Drive {
+<a href=#148 id=148 data-nosnippet>148</a>    <span class="doccomment">/// The claimed future: take the next queued message, wait if necessary,
+<a href=#149 id=149 data-nosnippet>149</a>    /// and unpickle it into a Python value or exception.
+<a href=#150 id=150 data-nosnippet>150</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) future: ReceiveFuture,
+<a href=#151 id=151 data-nosnippet>151</a>    <span class="doccomment">/// Store the outcome in the shared core and wake its waiters. Dropping this
+<a href=#152 id=152 data-nosnippet>152</a>    /// without publishing tells observers that the producer ended without a
+<a href=#153 id=153 data-nosnippet>153</a>    /// result, rather than leaving them waiting indefinitely (HDL-10).
+<a href=#154 id=154 data-nosnippet>154</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) publisher: Publisher,
+<a href=#155 id=155 data-nosnippet>155</a>    <span class="doccomment">/// The observer-loss policy to apply if this receive is handed to Tokio.
+<a href=#156 id=156 data-nosnippet>156</a>    /// Ports use ObserverLoss::Stop; stream items use ObserverLoss::Continue
+<a href=#157 id=157 data-nosnippet>157</a>    /// so work already started keeps running without observers (HDL-23).
+<a href=#158 id=158 data-nosnippet>158</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) observer_loss: ObserverLoss,
+<a href=#159 id=159 data-nosnippet>159</a>}
+<a href=#160 id=160 data-nosnippet>160</a>
+<a href=#161 id=161 data-nosnippet>161</a><span class="doccomment">/// Run a port or stream-reply receive claimed by a blocking Handle.get() on
+<a href=#162 id=162 data-nosnippet>162</a>/// the calling thread, without spawning a Tokio task (HDL-24). Release the
+<a href=#163 id=163 data-nosnippet>163</a>/// GIL while waiting; unpickling acquires it as needed.
+<a href=#164 id=164 data-nosnippet>164</a>///
+<a href=#165 id=165 data-nosnippet>165</a>/// Store a completed value or error in the shared core and return it to this
+<a href=#166 id=166 data-nosnippet>166</a>/// caller. If the wait times out or Ctrl-C interrupts it on Python's main
+<a href=#167 id=167 data-nosnippet>167</a>/// thread, continue the same unfinished receive on Tokio and raise in this
+<a href=#168 id=168 data-nosnippet>168</a>/// caller. The wait failed, not the operation; other observations can still
+<a href=#169 id=169 data-nosnippet>169</a>/// obtain its result (HDL-12).
+<a href=#170 id=170 data-nosnippet>170</a>///
+<a href=#171 id=171 data-nosnippet>171</a>/// A signal interrupting unpickling is different: the message has already been
+<a href=#172 id=172 data-nosnippet>172</a>/// taken from the queue. Retry unpickling that retained message on Tokio,
+<a href=#173 id=173 data-nosnippet>173</a>/// rather than receiving another one, and raise the interrupt here (HDL-26).
+<a href=#174 id=174 data-nosnippet>174</a></span><span class="attr">#[inline]
+<a href=#175 id=175 data-nosnippet>175</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>drive_inline(
+<a href=#176 id=176 data-nosnippet>176</a>    py: Python&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#177 id=177 data-nosnippet>177</a>    core: <span class="kw-2">&amp;</span>Arc&lt;Core&gt;,
+<a href=#178 id=178 data-nosnippet>178</a>    <span class="kw-2">mut </span>drive: Drive,
+<a href=#179 id=179 data-nosnippet>179</a>    duration: <span class="prelude-ty">Option</span>&lt;std::time::Duration&gt;,
+<a href=#180 id=180 data-nosnippet>180</a>) -&gt; PyResult&lt;Py&lt;PyAny&gt;&gt; {
+<a href=#181 id=181 data-nosnippet>181</a>    <span class="comment">// Drive owns the receive future and its sole publisher. Borrow the future
+<a href=#182 id=182 data-nosnippet>182</a>    // for this wait, so dropping the timeout or signal-check wrapper does not
+<a href=#183 id=183 data-nosnippet>183</a>    // drop the receive itself. Unfinished work remains in drive for hand_off().
+<a href=#184 id=184 data-nosnippet>184</a>    </span><span class="kw">let </span>future = <span class="kw-2">&amp;mut </span>drive.future;
+<a href=#185 id=185 data-nosnippet>185</a>    <span class="comment">// Poll the borrowed receive on this thread, alongside main-thread signal
+<a href=#186 id=186 data-nosnippet>186</a>    // checks, with the GIL released. The helper reacquires the GIL before returning.
+<a href=#187 id=187 data-nosnippet>187</a>    </span><span class="kw">let </span>driven = signal_safe_block_on_inline(py, <span class="kw">async move </span>{
+<a href=#188 id=188 data-nosnippet>188</a>        <span class="kw">match </span>duration {
+<a href=#189 id=189 data-nosnippet>189</a>            <span class="comment">// An elapsed deadline becomes None. A receive or unpickling error
+<a href=#190 id=190 data-nosnippet>190</a>            // remains inside ReceiveOutcome; it is not mistaken for a timeout.
+<a href=#191 id=191 data-nosnippet>191</a>            </span><span class="prelude-val">Some</span>(duration) =&gt; tokio::time::timeout(duration, future).<span class="kw">await</span>.ok(),
+<a href=#192 id=192 data-nosnippet>192</a>            <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Some</span>(future.<span class="kw">await</span>),
+<a href=#193 id=193 data-nosnippet>193</a>        }
+<a href=#194 id=194 data-nosnippet>194</a>    });
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">match </span>driven {
+<a href=#196 id=196 data-nosnippet>196</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(ReceiveOutcome::Outcome(result))) =&gt; {
+<a href=#197 id=197 data-nosnippet>197</a>            <span class="comment">// The operation finished, successfully or with an error. Share one
+<a href=#198 id=198 data-nosnippet>198</a>            // outcome between the core's observers and this get() call.
+<a href=#199 id=199 data-nosnippet>199</a>            </span><span class="kw">let </span>outcome = Arc::new(result);
+<a href=#200 id=200 data-nosnippet>200</a>            <span class="comment">// publish_shared() consumes the sole Publisher and stores this same
+<a href=#201 id=201 data-nosnippet>201</a>            // Arc in Core.state, changing Running to Done(outcome). It releases
+<a href=#202 id=202 data-nosnippet>202</a>            // that mutex, then wakes every registered waiter to read the result.
+<a href=#203 id=203 data-nosnippet>203</a>            </span>drive.publisher.publish_shared(Arc::clone(<span class="kw-2">&amp;</span>outcome));
+<a href=#204 id=204 data-nosnippet>204</a>            <span class="comment">// The blocking helper has reacquired the GIL on this thread. Clone
+<a href=#205 id=205 data-nosnippet>205</a>            // the stored value or exception without unpickling again or
+<a href=#206 id=206 data-nosnippet>206</a>            // consuming the shared result, outside Core.state's mutex.
+<a href=#207 id=207 data-nosnippet>207</a>            </span>clone_shared_outcome(py, <span class="kw-2">&amp;</span>outcome)
+<a href=#208 id=208 data-nosnippet>208</a>        }
+<a href=#209 id=209 data-nosnippet>209</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(ReceiveOutcome::Interrupted { interrupt, finish })) =&gt; {
+<a href=#210 id=210 data-nosnippet>210</a>            <span class="comment">// Handle.get() called drive_inline() to run this receive on its thread.
+<a href=#211 id=211 data-nosnippet>211</a>            // A signal interrupted unpickling after the message left the queue.
+<a href=#212 id=212 data-nosnippet>212</a>            // finish is an owned Rust future (UnpickleFuture) that retains that
+<a href=#213 id=213 data-nosnippet>213</a>            // message and retries unpickling under the GIL; it receives no new one.
+<a href=#214 id=214 data-nosnippet>214</a>            // Run the retry on Tokio with the same Publisher. It stores the final
+<a href=#215 id=215 data-nosnippet>215</a>            // value or error in the core, so a later get() can read that result.
+<a href=#216 id=216 data-nosnippet>216</a>            // Never means finish keeps running even if every Handle and waiter
+<a href=#217 id=217 data-nosnippet>217</a>            // disappears before the retry completes.
+<a href=#218 id=218 data-nosnippet>218</a>            </span>spawn_producer(finish, drive.publisher, ObserverStop::Never);
+<a href=#219 id=219 data-nosnippet>219</a>            <span class="comment">// Return the signal-handler exception through drive_inline() to the
+<a href=#220 id=220 data-nosnippet>220</a>            // current Handle.get() caller, not as the Handle's stored result.
+<a href=#221 id=221 data-nosnippet>221</a>            </span><span class="prelude-val">Err</span>(interrupt)
+<a href=#222 id=222 data-nosnippet>222</a>        }
+<a href=#223 id=223 data-nosnippet>223</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>) =&gt; {
+<a href=#224 id=224 data-nosnippet>224</a>            <span class="comment">// Only this wait timed out. Move the unfinished receive and publisher
+<a href=#225 id=225 data-nosnippet>225</a>            // to Tokio; do not store the timeout as the operation's result.
+<a href=#226 id=226 data-nosnippet>226</a>            </span>core.hand_off(drive);
+<a href=#227 id=227 data-nosnippet>227</a>            <span class="prelude-val">Err</span>(PyTimeoutError::new_err(()))
+<a href=#228 id=228 data-nosnippet>228</a>        }
+<a href=#229 id=229 data-nosnippet>229</a>        <span class="prelude-val">Err</span>(interrupt) =&gt; {
+<a href=#230 id=230 data-nosnippet>230</a>            <span class="comment">// Signal checking interrupted the wait, not unpickling. Continue the
+<a href=#231 id=231 data-nosnippet>231</a>            // same unfinished receive on Tokio and raise in this get() only.
+<a href=#232 id=232 data-nosnippet>232</a>            </span>core.hand_off(drive);
+<a href=#233 id=233 data-nosnippet>233</a>            <span class="prelude-val">Err</span>(interrupt)
+<a href=#234 id=234 data-nosnippet>234</a>        }
+<a href=#235 id=235 data-nosnippet>235</a>    }
+<a href=#236 id=236 data-nosnippet>236</a>}
+</code></pre></div></section></main></body></html>

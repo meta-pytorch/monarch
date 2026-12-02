@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["AddressError","ConnectError","ConnectReply","RendezvousRequest","ServeError","Served"],"fn":["connect","open"],"struct":["ConnectRequest","ConnectRequestId","PairingRejection","RendezvousAddr","RendezvousLike","Server"],"trait":["RendezvousProtocol","RendezvousValue"]};

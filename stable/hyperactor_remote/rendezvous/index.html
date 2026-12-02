@@ -1,0 +1,181 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="A rendezvous is a broker. The server starts it and gives it a value to offer. A connector asks for that value and brings a value of its own. The broker matches the offer with the request and swaps the values."><title>hyperactor_remote::rendezvous - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="hyperactor_remote" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module rendezvous</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../hyperactor_remote/index.html">hyperactor_<wbr>remote</a><span class="version">0.0.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module rendezvous</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#generator-example" title="Generator Example">Generator Example</a></li><li><a href="#protocols" title="Protocols">Protocols</a></li><li><a href="#request-ids" title="Request IDs">Request IDs</a></li><li><a href="#rendezvous-invariants-rdv-" title="Rendezvous invariants (RDV-*)">Rendezvous invariants (RDV-*)</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#traits" title="Traits">Traits</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate hyperactor_<wbr>remote</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">hyperactor_remote</a></div><h1>Module <span>rendezvous</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/hyperactor_remote/rendezvous.rs.html#9-2334">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>A rendezvous is a broker. The server starts it and gives it a value to
+offer. A connector asks for that value and brings a value of its own.
+The broker matches the offer with the request and swaps the values.</p>
+<p>The address names the broker, the <a href="trait.RendezvousProtocol.html" title="trait hyperactor_remote::rendezvous::RendezvousProtocol">protocol</a> says
+what each side can send, and each <code>serve</code> call chooses the actual value.
+Either side can send a string, an actor address, an actor reference, or
+another type that meets the <a href="trait.RendezvousValue.html" title="trait hyperactor_remote::rendezvous::RendezvousValue"><code>RendezvousValue</code></a> bounds.</p>
+<h3 id="generator-example"><a class="doc-anchor" href="#generator-example">§</a>Generator Example</h3>
+<p>A generator actor is already running. A connector in another process
+wants to probe it.</p>
+<ul>
+<li>The <strong>server</strong> opens the rendezvous and offers the generator reference.
+In this example the server is a separate actor. The generator can also
+be the server and offer a reference to itself.</li>
+<li>The <strong>connector</strong> (the joiner in token-join) wants that reference. It
+supplies its own actor address so the server can log who connected.</li>
+<li>The <strong>rendezvous actor</strong> brokers that exchange.</li>
+</ul>
+<ol>
+<li>The server calls <a href="fn.open.html" title="fn hyperactor_remote::rendezvous::open"><code>open</code></a>. This spawns one rendezvous actor as a child
+of the server actor and returns a <a href="struct.Server.html" title="struct hyperactor_remote::rendezvous::Server"><code>Server</code></a> handle. The handle’s
+<a href="struct.RendezvousAddr.html" title="struct hyperactor_remote::rendezvous::RendezvousAddr"><code>RendezvousAddr</code></a> names the rendezvous actor and looks like <code>id@location</code>.
+The server makes that address available to the process running the
+connector. For example, the server can write it to a file that process
+can read. A command-line flag or scheduler metadata can carry it too.</li>
+<li>The server calls <a href="struct.Server.html#method.serve" title="method hyperactor_remote::rendezvous::Server::serve"><code>Server::serve</code></a> to send an <strong>offer</strong> to the rendezvous
+actor. The offer contains the generator reference and the <strong>result
+port</strong> where the server wants to receive the connector’s actor address.</li>
+<li>The connector passes the rendezvous address and its own actor address
+to <a href="fn.connect.html" title="fn hyperactor_remote::rendezvous::connect"><code>connect</code></a>. When the connector awaits the future, <code>connect</code> sends a
+<strong>request</strong> to the rendezvous actor and waits for a reply. The request
+carries the connector’s actor address as the value for the server.
+<code>connect</code> also puts that same address in the <a href="struct.ConnectRequestId.html" title="struct hyperactor_remote::rendezvous::ConnectRequestId"><code>ConnectRequestId</code></a>,
+which the rendezvous uses to track the request.</li>
+<li>The rendezvous actor matches the offer with the request. The connector
+gets the generator reference back from <code>connect</code> and can use it to
+probe the generator. The server gets the connector’s actor address on
+its result port and can log it.</li>
+</ol>
+<p>Time runs downward. This exchange shows the offer arriving first.</p>
+<div class="example-wrap"><pre class="language-text"><code> Server actor                   Rendezvous actor                     Connector
+       │                                                                 │
+open   ├───────── spawn child ─────────▶●                                │
+       │                                │                                │
+       ├┄┄┄┄┄┄┄┄┄┄┄ share rendezvous address (e.g. in a file) ┄┄┄┄┄┄┄┄┄┄▶│
+       │                                │                                │
+serve  ├── offer: generator ref, port ─▶│                                │
+       │                                │                                │
+       │                                │◀─── request: connector addr ───┤ connect
+       │                                │                                │
+       │                                ◆ match                          │
+       │                                │                                │
+       │◀──────── connector addr ───────┼──────── generator ref ────────▶│
+       │    to the result port          │    in the reply to connect     │
+       ▼                                ▼                                ▼</code></pre></div>
+<p>The connector can await the future from <code>connect</code> before the server calls
+<code>serve</code>. When no offer is ready, the rendezvous actor queues a new, valid
+request if the queue has room. The connector passes a deadline; the
+rendezvous holds the request for the wait RDV-11 derives from it, and the
+future waits for the answer until the deadline.</p>
+<p>A successful call to <code>serve</code> posts one offer. That offer stays available
+until the rendezvous matches it with a request or stops. Another call to
+<code>serve</code> on the same <code>Server</code> handle posts a new offer at the same address.</p>
+<p>Each <code>serve</code> call supplies the server’s value, and each <code>connect</code> call
+supplies the connector’s value. At the same address, the server can offer
+the same generator reference again or a different one of the same type.
+The connector can also supply a different value on each call. The
+protocol fixes the types and checks each pair before the rendezvous
+swaps the values.</p>
+<h3 id="protocols"><a class="doc-anchor" href="#protocols">§</a>Protocols</h3>
+<p>The server calls <code>open::&lt;P&gt;</code> and the connector calls <code>connect::&lt;P&gt;</code>.
+They use the same protocol type <code>P</code>. Its <a href="trait.RendezvousProtocol.html" title="trait hyperactor_remote::rendezvous::RendezvousProtocol"><code>RendezvousProtocol</code></a>
+implementation says what type of value each side sends and how to check
+a pair.</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">pub trait </span>RendezvousValue:
+    Named + Serialize + DeserializeOwned + Send + Sync + fmt::Debug + <span class="lifetime">'static
+</span>{
+}
+
+<span class="kw">pub trait </span>RendezvousProtocol: Named + Send + Sync + <span class="lifetime">'static </span>{
+    <span class="kw">type </span>Provides: RendezvousValue;
+    <span class="kw">type </span>InExchangeFor: RendezvousValue;
+
+    <span class="kw">fn </span>check(
+        _offered: <span class="kw-2">&amp;</span><span class="self">Self</span>::Provides,
+        _connector_value: <span class="kw-2">&amp;</span><span class="self">Self</span>::InExchangeFor,
+    ) -&gt; <span class="prelude-ty">Result</span>&lt;(), PairingRejection&gt; {
+        <span class="prelude-val">Ok</span>(())
+    }
+}</code></pre></div>
+<p>Any type that meets <a href="trait.RendezvousValue.html" title="trait hyperactor_remote::rendezvous::RendezvousValue"><code>RendezvousValue</code></a>’s requirements automatically
+implements it and can be used for either side of the exchange. In this
+example, <code>Provides</code> is an [<code>ActorRef</code>] to the generator. <code>InExchangeFor</code>
+is the connector’s [<code>ActorAddr</code>]. The rendezvous calls <code>check</code> with both
+values. The default check accepts the pair.</p>
+<p><a href="fn.connect.html" title="fn hyperactor_remote::rendezvous::connect"><code>connect</code></a> encodes the connector’s value as a <code>wirevalue::Any</code> and sends
+a <a href="enum.RendezvousRequest.html#variant.Connect" title="variant hyperactor_remote::rendezvous::RendezvousRequest::Connect"><code>RendezvousRequest::Connect</code></a> carrying that value and the protocol
+name from <code>P::typename()</code>. The message type is the same for every protocol.
+The rendezvous checks the name against the protocol it was opened with
+and rejects a mismatch before decoding the value.</p>
+<p><a href="fn.connect.html" title="fn hyperactor_remote::rendezvous::connect"><code>connect</code></a> sends requests to the actor at the address it receives.
+<a href="fn.open.html" title="fn hyperactor_remote::rendezvous::open"><code>open</code></a> starts the built-in rendezvous actor. To use a custom rendezvous
+actor, bind it as <a href="struct.RendezvousLike.html" title="struct hyperactor_remote::rendezvous::RendezvousLike"><code>RendezvousLike</code></a> and pass its address to <code>connect</code>.
+The actor must handle the <code>Connect</code> and <code>CancelConnect</code> variants of
+<a href="enum.RendezvousRequest.html" title="enum hyperactor_remote::rendezvous::RendezvousRequest"><code>RendezvousRequest</code></a>, answer connection attempts with <a href="enum.ConnectReply.html" title="enum hyperactor_remote::rendezvous::ConnectReply"><code>ConnectReply</code></a>,
+and follow RDV-2 through RDV-4.</p>
+<p>The built-in actor also handles two private messages. <code>serve</code> sends an
+<code>Offer</code> to make a value available. The actor schedules an <code>Expire</code>
+message to itself when it queues a request. A custom rendezvous chooses
+how it supplies offers and expires waiting requests.</p>
+<h3 id="request-ids"><a class="doc-anchor" href="#request-ids">§</a>Request IDs</h3>
+<p>A <a href="struct.ConnectRequestId.html" title="struct hyperactor_remote::rendezvous::ConnectRequestId"><code>ConnectRequestId</code></a> combines the sender’s actor address with a request
+number. Each process has one counter shared by all its connectors.
+Suppose actors A and B share a process and post in the order A, B, A.
+Their IDs might be <code>(A, 1)</code>, <code>(B, 2)</code>, and <code>(A, 3)</code>. <code>connect</code> takes a
+number and posts the request under one lock, so each actor’s requests go
+out in number order.</p>
+<p>The rendezvous keeps separate records for each actor address. It remembers
+the numbers still waiting for an offer and the highest number it has
+finished by matching, rejecting, expiring, or cancelling a request. It
+ignores another copy of a queued request. Otherwise, it rejects a number
+at or below the highest finished number as stale. <code>CancelConnect</code> carries
+the same ID to identify the request to withdraw.</p>
+<h3 id="rendezvous-invariants-rdv-"><a class="doc-anchor" href="#rendezvous-invariants-rdv-">§</a>Rendezvous invariants (RDV-*)</h3>
+<ul>
+<li><strong>RDV-1 (one pairing per offer).</strong> A match uses one offer and answers one
+<code>connect</code> request. The rendezvous posts the server’s value to the
+connector’s reply port and the connector’s value to the offer’s result port.</li>
+<li><strong>RDV-2 (check before commit).</strong> A request commits only after the
+interface check (its protocol’s type URI), decoding its value, the
+protocol’s check, and encoding the server’s result all succeed. A
+failure leaves the offer available for another request.</li>
+<li><strong>RDV-3 (spent at most once).</strong> A request id commits at most once. A
+duplicate of a queued request is ignored. A request whose number is at or
+below its connector’s highest finished number, and isn’t queued, is
+refused as stale, with no time window.</li>
+<li><strong>RDV-4 (expired or cancelled requests never commit).</strong> The wait starts
+when the rendezvous begins handling the request. A request whose wait
+ends in the queue or during matching gets <a href="enum.ConnectReply.html#variant.Expired" title="variant hyperactor_remote::rendezvous::ConnectReply::Expired"><code>ConnectReply::Expired</code></a>.
+A cancel removes a queued request, and a cancel for a number not yet
+seen marks it finished. A cancel after the commit undoes nothing.</li>
+<li><strong>RDV-5 (bounded).</strong> The rendezvous reads its wait and queue limits at
+<a href="fn.open.html" title="fn hyperactor_remote::rendezvous::open"><code>open</code></a> from <a href="../config/static.RENDEZVOUS_MAX_WAIT.html" title="static hyperactor_remote::config::RENDEZVOUS_MAX_WAIT"><code>RENDEZVOUS_MAX_WAIT</code></a> and <a href="../config/static.RENDEZVOUS_MAX_QUEUED.html" title="static hyperactor_remote::config::RENDEZVOUS_MAX_QUEUED"><code>RENDEZVOUS_MAX_QUEUED</code></a>. It
+rejects requests that exceed either limit or whose deadline can’t be
+represented by the runtime clock.</li>
+<li><strong>RDV-6 (numbers follow posting order).</strong> A connector takes its request’s
+number and posts the request in one step, under one lock, so its requests
+arrive in number order.</li>
+<li><strong>RDV-7 (stopping fails queued offers and requests).</strong> During orderly
+shutdown, the rendezvous posts <a href="enum.Served.html#variant.Failed" title="variant hyperactor_remote::rendezvous::Served::Failed"><code>Served::Failed</code></a> to the result port of
+each offer in its offer queue, and <a href="enum.ConnectReply.html#variant.Rejected" title="variant hyperactor_remote::rendezvous::ConnectReply::Rejected"><code>ConnectReply::Rejected</code></a> to the
+reply port of each request in its waiting queue.</li>
+<li><strong>RDV-8 (failures stay local).</strong> Requests and cancels are posted without
+returning undeliverable messages, so a stopped rendezvous never faults
+the connector; it fails at its own deadline. Replies and serve results
+are posted the same way, so a departed connector or a closed result port
+never faults the rendezvous.</li>
+<li><strong>RDV-9 (addresses are dialable).</strong> A <a href="struct.RendezvousAddr.html" title="struct hyperactor_remote::rendezvous::RendezvousAddr"><code>RendezvousAddr</code></a> names an actor
+at a dialable TCP, MetaTLS, QUIC, local or Unix location, possibly
+behind <code>Via</code> hops. Bind-only forms, other transports, and reserved <code>?</code> suffixes
+are refused. TCP aliases and listener-adopting <code>fd</code> ports are refused
+before location parsing. A Chrysalis <code>?join=</code> suffix produces
+<a href="enum.AddressError.html#variant.JoinUnsupported" title="variant hyperactor_remote::rendezvous::AddressError::JoinUnsupported"><code>AddressError::JoinUnsupported</code></a>.</li>
+<li><strong>RDV-10 (serve reports an offer it can’t post).</strong> <a href="struct.Server.html#method.serve" title="method hyperactor_remote::rendezvous::Server::serve"><code>Server::serve</code></a>
+returns an error and posts nothing when the offered value can’t be
+encoded or the rendezvous actor can’t accept the offer, as when it has
+stopped. It never reports success for an offer the rendezvous’s mailbox
+refused.</li>
+<li><strong>RDV-11 (the deadline bounds <code>connect</code>).</strong> If no time is left when
+<code>connect</code> checks the deadline before sending, it posts nothing. A posted
+wait is the time left less the margin, or less half the time left when
+that is smaller, and at most <a href="../config/static.RENDEZVOUS_MAX_WAIT.html" title="static hyperactor_remote::config::RENDEZVOUS_MAX_WAIT"><code>RENDEZVOUS_MAX_WAIT</code></a>. So it grows with
+the time left and always leaves time for the reply. <code>connect</code> stops
+waiting at the deadline, and a ready reply wins.</li>
+</ul>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.ConnectRequest.html" title="struct hyperactor_remote::rendezvous::ConnectRequest">Connect<wbr>Request</a></dt><dd>A request for an offer.</dd><dt><a class="struct" href="struct.ConnectRequestId.html" title="struct hyperactor_remote::rendezvous::ConnectRequestId">Connect<wbr>Request<wbr>Id</a></dt><dd>Identifies a connection request (RDV-3, RDV-6).</dd><dt><a class="struct" href="struct.PairingRejection.html" title="struct hyperactor_remote::rendezvous::PairingRejection">Pairing<wbr>Rejection</a></dt><dd>Why <a href="trait.RendezvousProtocol.html#method.check" title="associated function hyperactor_remote::rendezvous::RendezvousProtocol::check"><code>RendezvousProtocol::check</code></a> rejected a proposed pairing.</dd><dt><a class="struct" href="struct.RendezvousAddr.html" title="struct hyperactor_remote::rendezvous::RendezvousAddr">Rendezvous<wbr>Addr</a></dt><dd>A rendezvous’s address: its actor address, <code>id@location</code>.</dd><dt><a class="struct" href="struct.RendezvousLike.html" title="struct hyperactor_remote::rendezvous::RendezvousLike">Rendezvous<wbr>Like</a></dt><dd>The generated behavior struct.</dd><dt><a class="struct" href="struct.Server.html" title="struct hyperactor_remote::rendezvous::Server">Server</a></dt><dd>Handle for the rendezvous actor started by <a href="fn.open.html" title="fn hyperactor_remote::rendezvous::open"><code>open</code></a>.</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.AddressError.html" title="enum hyperactor_remote::rendezvous::AddressError">Address<wbr>Error</a></dt><dd>An error constructing a <a href="struct.RendezvousAddr.html" title="struct hyperactor_remote::rendezvous::RendezvousAddr"><code>RendezvousAddr</code></a> from a string or an existing
+[<code>ActorAddr</code>].</dd><dt><a class="enum" href="enum.ConnectError.html" title="enum hyperactor_remote::rendezvous::ConnectError">Connect<wbr>Error</a></dt><dd>Why a connection failed.</dd><dt><a class="enum" href="enum.ConnectReply.html" title="enum hyperactor_remote::rendezvous::ConnectReply">Connect<wbr>Reply</a></dt><dd>A rendezvous’s reply to a connection attempt.</dd><dt><a class="enum" href="enum.RendezvousRequest.html" title="enum hyperactor_remote::rendezvous::RendezvousRequest">Rendezvous<wbr>Request</a></dt><dd>Messages a rendezvous actor handles for connection attempts.</dd><dt><a class="enum" href="enum.ServeError.html" title="enum hyperactor_remote::rendezvous::ServeError">Serve<wbr>Error</a></dt><dd>Why <a href="struct.Server.html#method.serve" title="method hyperactor_remote::rendezvous::Server::serve"><code>Server::serve</code></a> posted no offer.</dd><dt><a class="enum" href="enum.Served.html" title="enum hyperactor_remote::rendezvous::Served">Served</a></dt><dd>The outcome of an offer, sent to the result port the server passed to
+<a href="struct.Server.html#method.serve" title="method hyperactor_remote::rendezvous::Server::serve"><code>Server::serve</code></a>.</dd></dl><h2 id="traits" class="section-header">Traits<a href="#traits" class="anchor">§</a></h2><dl class="item-table"><dt><a class="trait" href="trait.RendezvousProtocol.html" title="trait hyperactor_remote::rendezvous::RendezvousProtocol">Rendezvous<wbr>Protocol</a></dt><dd>What the server provides in exchange for a value from the connector.</dd><dt><a class="trait" href="trait.RendezvousValue.html" title="trait hyperactor_remote::rendezvous::RendezvousValue">Rendezvous<wbr>Value</a></dt><dd>A value exchanged through a rendezvous.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.connect.html" title="fn hyperactor_remote::rendezvous::connect">connect</a></dt><dd>Ask the rendezvous at <code>address</code> for an offer and supply <code>connector_value</code>
+for the server. On a match, <code>connect</code> returns the offered value and the
+rendezvous sends <code>connector_value</code> to the result port passed to <code>serve</code>.</dd><dt><a class="fn" href="fn.open.html" title="fn hyperactor_remote::rendezvous::open">open</a></dt><dd>Start a rendezvous as a child of the calling actor.</dd></dl></section></div></main></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["MeshFailure"]};
+window.SIDEBAR_ITEMS = {"fn":["injected_failure_reason"],"struct":["MeshFailure"]};

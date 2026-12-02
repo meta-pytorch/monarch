@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SERVICE_REGISTRY_ACTOR_NAME"],"enum":["EnsureServiceReply","ServiceError"],"fn":["service_registry_ref","service_registry_uid"],"struct":["EnsureService","ServiceRegistry"],"trait":["EnsureServiceClient","EnsureServiceHandler"]};

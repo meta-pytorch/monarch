@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `monarch_hyperactor/src/actor/sync_actor/dispatch.rs`."><title>dispatch.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-0c87338a.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="monarch_hyperactor" data-themes="" data-resource-suffix="" data-rustdoc-version="1.99.0-nightly (d453bdd8f 2026-08-14)" data-channel="nightly" data-search-js="search-cf4fc35e.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../src-files.js"></script><script defer src="../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">monarch_hyperactor/actor/sync_actor/</div>dispatch.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">/*
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `monarch_hyperactor/src/actor/sync_actor/dispatch.rs`."><title>dispatch.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="monarch_hyperactor" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../src-files.js"></script><script defer src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">monarch_hyperactor/actor/sync_actor/</div>dispatch.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">/*
 <a href=#2 id=2 data-nosnippet>2</a> * Copyright (c) Meta Platforms, Inc. and affiliates.
 <a href=#3 id=3 data-nosnippet>3</a> * All rights reserved.
 <a href=#4 id=4 data-nosnippet>4</a> *
@@ -178,65 +178,66 @@
 <a href=#178 id=178 data-nosnippet>178</a>            <span class="self">self</span>.instance.clone_ref(py),
 <a href=#179 id=179 data-nosnippet>179</a>            <span class="self">self</span>.rank,
 <a href=#180 id=180 data-nosnippet>180</a>            <span class="prelude-val">Some</span>(<span class="self">self</span>.recording_span),
-<a href=#181 id=181 data-nosnippet>181</a>        );
-<a href=#182 id=182 data-nosnippet>182</a>        Bound::new(
-<a href=#183 id=183 data-nosnippet>183</a>            py,
-<a href=#184 id=184 data-nosnippet>184</a>            SyncCleanup {
-<a href=#185 id=185 data-nosnippet>185</a>                context: Py::new(py, context)<span class="question-mark">?</span>,
-<a href=#186 id=186 data-nosnippet>186</a>                error: <span class="self">self</span>.error,
-<a href=#187 id=187 data-nosnippet>187</a>                completer: Py::new(py, <span class="self">self</span>.completer)<span class="question-mark">?</span>,
-<a href=#188 id=188 data-nosnippet>188</a>            },
-<a href=#189 id=189 data-nosnippet>189</a>        )
-<a href=#190 id=190 data-nosnippet>190</a>    }
-<a href=#191 id=191 data-nosnippet>191</a>}
-<a href=#192 id=192 data-nosnippet>192</a>
-<a href=#193 id=193 data-nosnippet>193</a><span class="doccomment">/// Join the Python driver without blocking a Tokio async worker. Calling a
-<a href=#194 id=194 data-nosnippet>194</a>/// method on the Python `Thread` object requires the GIL; `Thread.join`
-<a href=#195 id=195 data-nosnippet>195</a>/// releases it during the actual wait.
-<a href=#196 id=196 data-nosnippet>196</a></span><span class="kw">async fn </span>join_driver_thread(driver_thread: Py&lt;PyAny&gt;) -&gt; anyhow::Result&lt;()&gt; {
-<a href=#197 id=197 data-nosnippet>197</a>    <span class="comment">// Run the blocking Python call on Tokio's blocking pool. Awaiting this
-<a href=#198 id=198 data-nosnippet>198</a>    // task yields the current async worker so it can continue polling other
-<a href=#199 id=199 data-nosnippet>199</a>    // work.
-<a href=#200 id=200 data-nosnippet>200</a>    </span>tokio::task::spawn_blocking(<span class="kw">move </span>|| {
-<a href=#201 id=201 data-nosnippet>201</a>        <span class="comment">// The blocking-pool thread acquires the GIL to enter `Thread.join`.
-<a href=#202 id=202 data-nosnippet>202</a>        // `join` releases the GIL while waiting, allowing the driver thread to
-<a href=#203 id=203 data-nosnippet>203</a>        // acquire the GIL, finish, and exit. The blocking-pool thread then
-<a href=#204 id=204 data-nosnippet>204</a>        // reacquires the GIL before `join` returns.
-<a href=#205 id=205 data-nosnippet>205</a>        </span>monarch_with_gil_blocking(GilSite::Stop, |py| {
-<a href=#206 id=206 data-nosnippet>206</a>            driver_thread.call_method0(py, <span class="string">"join"</span>).map(|<span class="kw">_</span>| ())
-<a href=#207 id=207 data-nosnippet>207</a>        })
-<a href=#208 id=208 data-nosnippet>208</a>    })
-<a href=#209 id=209 data-nosnippet>209</a>    .<span class="kw">await</span><span class="question-mark">?
-<a href=#210 id=210 data-nosnippet>210</a>    </span>.map_err(anyhow::Error::from)
-<a href=#211 id=211 data-nosnippet>211</a>}
-<a href=#212 id=212 data-nosnippet>212</a>
-<a href=#213 id=213 data-nosnippet>213</a><span class="doccomment">/// Start `monarch-actor-driver` running
-<a href=#214 id=214 data-nosnippet>214</a>/// `_sync_dispatch_loop(actor, inbox, self_instance)`, and mark the thread for
-<a href=#215 id=215 data-nosnippet>215</a>/// the interpreter-exit reaper. Return the Python Thread retained for cleanup.
-<a href=#216 id=216 data-nosnippet>216</a></span><span class="kw">fn </span>start_driver(
-<a href=#217 id=217 data-nosnippet>217</a>    py: Python&lt;<span class="lifetime">'_</span>&gt;,
-<a href=#218 id=218 data-nosnippet>218</a>    actor_mesh_mod: <span class="kw-2">&amp;</span>Bound&lt;<span class="lifetime">'_</span>, PyModule&gt;,
-<a href=#219 id=219 data-nosnippet>219</a>    actor: <span class="kw-2">&amp;</span>Py&lt;PyAny&gt;,
-<a href=#220 id=220 data-nosnippet>220</a>    inbox: Receiver,
-<a href=#221 id=221 data-nosnippet>221</a>    self_instance: <span class="kw-2">&amp;</span>Py&lt;PyInstance&gt;,
-<a href=#222 id=222 data-nosnippet>222</a>) -&gt; PyResult&lt;Py&lt;PyAny&gt;&gt; {
-<a href=#223 id=223 data-nosnippet>223</a>    <span class="kw">let </span>target = actor_mesh_mod.getattr(<span class="string">"_sync_dispatch_loop"</span>)<span class="question-mark">?</span>;
-<a href=#224 id=224 data-nosnippet>224</a>    <span class="kw">let </span>args = (actor.clone_ref(py), inbox, self_instance.clone_ref(py)).into_pyobject(py)<span class="question-mark">?</span>;
-<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">let </span>kwargs = PyDict::new(py);
-<a href=#226 id=226 data-nosnippet>226</a>    kwargs.set_item(<span class="string">"target"</span>, target)<span class="question-mark">?</span>;
-<a href=#227 id=227 data-nosnippet>227</a>    kwargs.set_item(<span class="string">"args"</span>, args)<span class="question-mark">?</span>;
-<a href=#228 id=228 data-nosnippet>228</a>    kwargs.set_item(<span class="string">"daemon"</span>, <span class="bool-val">true</span>)<span class="question-mark">?</span>;
-<a href=#229 id=229 data-nosnippet>229</a>    kwargs.set_item(<span class="string">"name"</span>, <span class="string">"monarch-actor-driver"</span>)<span class="question-mark">?</span>;
-<a href=#230 id=230 data-nosnippet>230</a>    <span class="kw">let </span>thread = py
-<a href=#231 id=231 data-nosnippet>231</a>        .import(<span class="string">"threading"</span>)<span class="question-mark">?
-<a href=#232 id=232 data-nosnippet>232</a>        </span>.call_method(<span class="string">"Thread"</span>, (), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>kwargs))<span class="question-mark">?</span>;
-<a href=#233 id=233 data-nosnippet>233</a>    mark_actor_driver_thread(<span class="kw-2">&amp;</span>thread)<span class="question-mark">?</span>;
-<a href=#234 id=234 data-nosnippet>234</a>    thread.call_method0(<span class="string">"start"</span>)<span class="question-mark">?</span>;
-<a href=#235 id=235 data-nosnippet>235</a>    <span class="prelude-val">Ok</span>(thread.unbind())
-<a href=#236 id=236 data-nosnippet>236</a>}
-<a href=#237 id=237 data-nosnippet>237</a>
-<a href=#238 id=238 data-nosnippet>238</a><span class="kw">pub</span>(<span class="kw">in </span><span class="kw">super</span>::<span class="kw">super</span>) <span class="kw">fn </span>register_python_bindings(module: <span class="kw-2">&amp;</span>Bound&lt;<span class="lifetime">'_</span>, PyModule&gt;) -&gt; PyResult&lt;()&gt; {
-<a href=#239 id=239 data-nosnippet>239</a>    module.add_class::&lt;SyncCleanup&gt;()<span class="question-mark">?</span>;
-<a href=#240 id=240 data-nosnippet>240</a>    <span class="prelude-val">Ok</span>(())
-<a href=#241 id=241 data-nosnippet>241</a>}
+<a href=#181 id=181 data-nosnippet>181</a>            <span class="prelude-val">None</span>,
+<a href=#182 id=182 data-nosnippet>182</a>        );
+<a href=#183 id=183 data-nosnippet>183</a>        Bound::new(
+<a href=#184 id=184 data-nosnippet>184</a>            py,
+<a href=#185 id=185 data-nosnippet>185</a>            SyncCleanup {
+<a href=#186 id=186 data-nosnippet>186</a>                context: Py::new(py, context)<span class="question-mark">?</span>,
+<a href=#187 id=187 data-nosnippet>187</a>                error: <span class="self">self</span>.error,
+<a href=#188 id=188 data-nosnippet>188</a>                completer: Py::new(py, <span class="self">self</span>.completer)<span class="question-mark">?</span>,
+<a href=#189 id=189 data-nosnippet>189</a>            },
+<a href=#190 id=190 data-nosnippet>190</a>        )
+<a href=#191 id=191 data-nosnippet>191</a>    }
+<a href=#192 id=192 data-nosnippet>192</a>}
+<a href=#193 id=193 data-nosnippet>193</a>
+<a href=#194 id=194 data-nosnippet>194</a><span class="doccomment">/// Join the Python driver without blocking a Tokio async worker. Calling a
+<a href=#195 id=195 data-nosnippet>195</a>/// method on the Python `Thread` object requires the GIL; `Thread.join`
+<a href=#196 id=196 data-nosnippet>196</a>/// releases it during the actual wait.
+<a href=#197 id=197 data-nosnippet>197</a></span><span class="kw">async fn </span>join_driver_thread(driver_thread: Py&lt;PyAny&gt;) -&gt; anyhow::Result&lt;()&gt; {
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="comment">// Run the blocking Python call on Tokio's blocking pool. Awaiting this
+<a href=#199 id=199 data-nosnippet>199</a>    // task yields the current async worker so it can continue polling other
+<a href=#200 id=200 data-nosnippet>200</a>    // work.
+<a href=#201 id=201 data-nosnippet>201</a>    </span>tokio::task::spawn_blocking(<span class="kw">move </span>|| {
+<a href=#202 id=202 data-nosnippet>202</a>        <span class="comment">// The blocking-pool thread acquires the GIL to enter `Thread.join`.
+<a href=#203 id=203 data-nosnippet>203</a>        // `join` releases the GIL while waiting, allowing the driver thread to
+<a href=#204 id=204 data-nosnippet>204</a>        // acquire the GIL, finish, and exit. The blocking-pool thread then
+<a href=#205 id=205 data-nosnippet>205</a>        // reacquires the GIL before `join` returns.
+<a href=#206 id=206 data-nosnippet>206</a>        </span>monarch_with_gil_blocking(GilSite::Stop, |py| {
+<a href=#207 id=207 data-nosnippet>207</a>            driver_thread.call_method0(py, <span class="string">"join"</span>).map(|<span class="kw">_</span>| ())
+<a href=#208 id=208 data-nosnippet>208</a>        })
+<a href=#209 id=209 data-nosnippet>209</a>    })
+<a href=#210 id=210 data-nosnippet>210</a>    .<span class="kw">await</span><span class="question-mark">?
+<a href=#211 id=211 data-nosnippet>211</a>    </span>.map_err(anyhow::Error::from)
+<a href=#212 id=212 data-nosnippet>212</a>}
+<a href=#213 id=213 data-nosnippet>213</a>
+<a href=#214 id=214 data-nosnippet>214</a><span class="doccomment">/// Start `monarch-actor-driver` running
+<a href=#215 id=215 data-nosnippet>215</a>/// `_sync_dispatch_loop(actor, inbox, self_instance)`, and mark the thread for
+<a href=#216 id=216 data-nosnippet>216</a>/// the interpreter-exit reaper. Return the Python Thread retained for cleanup.
+<a href=#217 id=217 data-nosnippet>217</a></span><span class="kw">fn </span>start_driver(
+<a href=#218 id=218 data-nosnippet>218</a>    py: Python&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#219 id=219 data-nosnippet>219</a>    actor_mesh_mod: <span class="kw-2">&amp;</span>Bound&lt;<span class="lifetime">'_</span>, PyModule&gt;,
+<a href=#220 id=220 data-nosnippet>220</a>    actor: <span class="kw-2">&amp;</span>Py&lt;PyAny&gt;,
+<a href=#221 id=221 data-nosnippet>221</a>    inbox: Receiver,
+<a href=#222 id=222 data-nosnippet>222</a>    self_instance: <span class="kw-2">&amp;</span>Py&lt;PyInstance&gt;,
+<a href=#223 id=223 data-nosnippet>223</a>) -&gt; PyResult&lt;Py&lt;PyAny&gt;&gt; {
+<a href=#224 id=224 data-nosnippet>224</a>    <span class="kw">let </span>target = actor_mesh_mod.getattr(<span class="string">"_sync_dispatch_loop"</span>)<span class="question-mark">?</span>;
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">let </span>args = (actor.clone_ref(py), inbox, self_instance.clone_ref(py)).into_pyobject(py)<span class="question-mark">?</span>;
+<a href=#226 id=226 data-nosnippet>226</a>    <span class="kw">let </span>kwargs = PyDict::new(py);
+<a href=#227 id=227 data-nosnippet>227</a>    kwargs.set_item(<span class="string">"target"</span>, target)<span class="question-mark">?</span>;
+<a href=#228 id=228 data-nosnippet>228</a>    kwargs.set_item(<span class="string">"args"</span>, args)<span class="question-mark">?</span>;
+<a href=#229 id=229 data-nosnippet>229</a>    kwargs.set_item(<span class="string">"daemon"</span>, <span class="bool-val">true</span>)<span class="question-mark">?</span>;
+<a href=#230 id=230 data-nosnippet>230</a>    kwargs.set_item(<span class="string">"name"</span>, <span class="string">"monarch-actor-driver"</span>)<span class="question-mark">?</span>;
+<a href=#231 id=231 data-nosnippet>231</a>    <span class="kw">let </span>thread = py
+<a href=#232 id=232 data-nosnippet>232</a>        .import(<span class="string">"threading"</span>)<span class="question-mark">?
+<a href=#233 id=233 data-nosnippet>233</a>        </span>.call_method(<span class="string">"Thread"</span>, (), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>kwargs))<span class="question-mark">?</span>;
+<a href=#234 id=234 data-nosnippet>234</a>    mark_actor_driver_thread(<span class="kw-2">&amp;</span>thread)<span class="question-mark">?</span>;
+<a href=#235 id=235 data-nosnippet>235</a>    thread.call_method0(<span class="string">"start"</span>)<span class="question-mark">?</span>;
+<a href=#236 id=236 data-nosnippet>236</a>    <span class="prelude-val">Ok</span>(thread.unbind())
+<a href=#237 id=237 data-nosnippet>237</a>}
+<a href=#238 id=238 data-nosnippet>238</a>
+<a href=#239 id=239 data-nosnippet>239</a><span class="kw">pub</span>(<span class="kw">in </span><span class="kw">super</span>::<span class="kw">super</span>) <span class="kw">fn </span>register_python_bindings(module: <span class="kw-2">&amp;</span>Bound&lt;<span class="lifetime">'_</span>, PyModule&gt;) -&gt; PyResult&lt;()&gt; {
+<a href=#240 id=240 data-nosnippet>240</a>    module.add_class::&lt;SyncCleanup&gt;()<span class="question-mark">?</span>;
+<a href=#241 id=241 data-nosnippet>241</a>    <span class="prelude-val">Ok</span>(())
+<a href=#242 id=242 data-nosnippet>242</a>}
 </code></pre></div></section></main></body></html>

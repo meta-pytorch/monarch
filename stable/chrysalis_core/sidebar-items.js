@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CID_LEN","LINK_ID_LEN","PID_LEN"],"enum":["LinkSide","ParsePidPrefixError"],"fn":["target_pid"],"struct":["ConnectionKey","InitialNonce","LinkContext","LinkId","Pid","PidPrefix","RoutedCid"]};

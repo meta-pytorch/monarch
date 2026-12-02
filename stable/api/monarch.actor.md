@@ -257,7 +257,7 @@ activate()[[source]](../_modules/monarch/_src/actor/proc_mesh.html#ProcMesh.acti
 Activate the device mesh. Operations done from insided this context manager will be
 distributed tensor operations. Each operation will be excuted on each device in the mesh.
 
-See [https://meta-pytorch.org/monarch/generated/examples/distributed_tensors.html](https://meta-pytorch.org/monarch/generated/examples/distributed_tensors.html) for more information
+See [https://meta-pytorch.org/monarch/stable/generated/examples/distributed_tensors.html](https://meta-pytorch.org/monarch/stable/generated/examples/distributed_tensors.html) for more information
 
 > with mesh.activate():
 > 
@@ -419,6 +419,8 @@ fresh loop with `asyncio.run()` first (WF-3 in
 *property*initialized*: [Any](https://docs.python.org/3/library/typing.html#typing.Any)*
 
 stop(*reason='stopped by client'*)[[source]](../_modules/monarch/_src/actor/actor_mesh.html#Actor.stop)
+
+actor_addrs()[[source]](../_modules/monarch/_src/actor/actor_mesh.html#Actor.actor_addrs)
 
 *property*extent*: Extent*
 
@@ -1288,6 +1290,8 @@ Types used for error handling and supervision in actor meshes.
 
 Bases: [`object`](https://docs.python.org/3/builtins/functions.html#object)
 
+is_injected
+
 mesh
 
 mesh_name
@@ -1298,8 +1302,33 @@ monarch.actor.unhandled_fault_hook(*failure*)[[source]](../_modules/monarch/_src
 
 When a supervision event is unhandled and is propagated back to the client,
 this hook is called.
+
+Deprecated since version Replacing: this hook will stop working in a future release. Override
+`__supervise__` in a `ClientHooks` subclass and pass an
+instance to `set_client_hooks()` instead::
+
+> class Hooks(ClientHooks):
+> def __supervise__(self, failure: MeshFailure) -> bool:
+> 
+> my_unhandled_fault_hook(failure)
+> return True
+> 
+> 
+> 
+> 
+> 
+> 
+> 
+> 
+> set_client_hooks(Hooks())
+
+Return True where your hook returns normally. Unlike this hook,
+`__supervise__` treats a result of None or False as unhandled, and
+the default, which exits the process, takes over.
+
 The default implementation is to exit the process with error code 1
-after logging the event.
+after logging the event. If you override `ClientHooks.__supervise__()`,
+this hook runs only when your override returns False.
 If this function raises any exception (including BaseException classes such
 as SystemExit from sys.exit), this fault is considered unhandled.
 Any normal return value will cause the fault to be dropped. Logs will be
@@ -1323,6 +1352,40 @@ This is done because the Python Interpreter can only be finalized to run
 destructors and atexit hooks from the main thread. So if you see a
 "KeyboardInterrupt" happening that you didn't send, it's because there was
 an unhandled fault.
+
+*class*monarch.actor.ClientHooks[[source]](../_modules/monarch/_src/actor/actor_mesh.html#ClientHooks)
+
+Hooks that customize how this process's client handles failures.
+
+The client is the actor behind code that runs outside any actor: it owns
+the meshes that code spawns and sends the messages that code sends.
+Override the hooks you need, sync or async, and pass an instance to
+`set_client_hooks()`. The client keeps its default for any hook you do
+not override, and whenever your hook returns False. Hooks run on the
+client actor's own thread, not yours, so guard any state they share with
+your code. Mark overrides with `@override` (from `typing_extensions`
+before Python 3.12) so that a type checker catches a misspelled name:
+
+```
+class Hooks(ClientHooks):
+ @override
+ def _handle_invalid_reference(
+ self, message: UndeliverableMessageEnvelope
+ ) -> bool:
+ failure = message.root_delivery_failure()
+ return failure is not None and failure.invalid_reference_reason in (
+ InvalidReferenceReason.ActorStopped,
+ InvalidReferenceReason.ActorFailed,
+ )
+
+set_client_hooks(Hooks())
+```
+
+monarch.actor.set_client_hooks(*hooks*)[[source]](../_modules/monarch/_src/actor/actor_mesh.html#set_client_hooks)
+
+Set this process's client hooks, replacing any earlier ones; `None`
+restores the defaults. You may call this before or after the client starts;
+it does not start the client. See `ClientHooks`.
 
 # Telemetry
 

@@ -1,0 +1,96 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Minimal asyncio bindings for Chrysalis nodes and streams."><title>chrysalis_extension - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../" data-static-root-path="../static.files/" data-current-crate="chrysalis_extension" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../static.files/storage-41dd4d93.js"></script><script defer src="../crates.js"></script><script defer src="../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../static.files/favicon-044be391.svg"></head><body class="rustdoc mod crate"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Crate chrysalis_extension</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../chrysalis_extension/index.html">chrysalis_<wbr>extension</a><span class="version">0.0.0</span></h2></div><div class="sidebar-elems"><ul class="block"><li><a id="all-types" href="all.html">All Items</a></li></ul><section id="rustdoc-toc"><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#invariants-cpy-" title="Invariants (CPY-*)">Invariants (CPY-*)</a></li></ul><h3><a href="#structs">Crate Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li></ul></section><div id="rustdoc-modnav"></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1>Crate <span>chrysalis_<wbr>extension</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../src/chrysalis_extension/lib.rs.html#9-958">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Minimal asyncio bindings for Chrysalis nodes and streams.</p>
+<p>This is an internal, version-zero API. It contains only the identity, node
+and stream operations needed by the first Python programs. Both the Python
+surface and its runtime bridge are experimental and subject to change.</p>
+<p>This version uses <code>pyo3-async-runtimes</code> directly and exposes only asyncio.
+Future bindings may instead use the shared “get or await” completion model,
+which supports blocking, polling, and awaiting the same Rust operation.</p>
+<p>For now, Python enters each async method while holding the GIL. The method
+validates its arguments and moves owned Rust values into <code>future_into_py</code>,
+which creates an asyncio future and schedules the Chrysalis operation on
+the Tokio runtime owned by <code>pyo3-async-runtimes</code>.</p>
+<p>The Rust operation runs without the GIL and holds no Python borrows across
+an <code>.await</code>. When it finishes, the bridge briefly reacquires the GIL to
+resolve the asyncio future.</p>
+<p><code>Node(...)</code> is a normal synchronous Python constructor. Its Rust setup must
+start background Tokio tasks, so it briefly enters the runtime owned by
+<code>pyo3-async-runtimes</code>. It leaves that runtime before returning to Python.</p>
+<p>A node binds one carrier, or a pair. <code>UdpCarrier</code>, the default, sends each
+QUIC packet as one UDP datagram. <code>VsockCarrier</code> exists for Firecracker,
+whose vsock device provides byte streams rather than the datagrams
+Chrysalis expects. It preserves packet boundaries by framing each datagram
+onto that stream. Its Unix-stream mode exercises the same adapter without a
+VM.</p>
+<p>A node at a VM boundary needs two communication paths: one toward the rest
+of the mesh, and one toward nodes that are local to it. A carrier pair
+provides those paths.</p>
+<p>The first carrier faces the rest of the mesh. If the node has a parent, it
+joins through this carrier. Other nodes also use it to reach this node and
+everything below it. The second carrier is the additional path normally
+used by local children. Both paths carry traffic in both directions.</p>
+<p>Inside a guest, Alice uses <code>(VsockCarrier, UdpCarrier)</code>: vsock reaches the
+host Relay, while UDP reaches Carol over guest loopback. A host Relay uses
+<code>(UdpCarrier, VsockCarrier)</code>: UDP reaches other Relays, while vsock reaches
+its VMs.</p>
+<p><code>DatagramSocketSet</code> receives from both carriers. When sending, the
+destination address selects UDP or vsock. <code>node:</code>, <code>unix:</code>, <code>native:</code>, and
+<code>hybrid:</code> addresses all select the vsock carrier.</p>
+<p>Cancelling a Python awaitable drops its Rust future. Work already completed
+by that operation is not undone.</p>
+<h3 id="invariants-cpy-"><a class="doc-anchor" href="#invariants-cpy-">§</a>Invariants (CPY-*)</h3>
+<p>Code that enforces or relies on these guarantees is tagged <code>// CPY-N</code>.
+Each test that witnesses one names its IDs and points back to this registry.</p>
+<ul>
+<li><strong>CPY-1 (async boundary):</strong> Every operation that waits returns an asyncio
+future. Rust owns everything carried across an <code>.await</code>, runs without the
+GIL, and reacquires the GIL only to complete the Python future. Synchronous
+<code>Node</code> construction enters the Tokio runtime only while starting native
+work and leaves it before returning to Python.</li>
+<li><strong>CPY-2 (typed identity):</strong> Python PIDs are complete, validated 32-digit
+values. <code>Identity.pid</code>, parent configuration, <code>dial</code>, and <code>accept</code> use the
+<code>Pid</code> type rather than unvalidated strings. An identity’s leaf certificate
+determines its PID.</li>
+<li><strong>CPY-3 (carriers, address roles and parent authentication):</strong> A node
+binds one carrier, or a pair: a primary carrier and one carrier of the
+other kind. A <code>UdpCarrier</code> binds one specific IP and port. A
+<code>VsockCarrier</code> listens only on Unix or native-vsock addresses. A parent
+address must belong to the node’s carrier: <code>udp://&lt;ip&gt;:&lt;port&gt;</code> with a
+specific IP and a non-zero port for UDP, and Unix, native-vsock, or
+hybrid-vsock for vsock. A pair node joins its parent over its primary, by
+that carrier’s rule. The child requires its parent to authenticate as the
+configured PID. <code>node:</code> values name connected peers and are not
+caller-supplied addresses.</li>
+<li><strong>CPY-4 (stream behavior):</strong> A stream’s send and receive sides have
+separate locks, so one read and one send can run together while calls in
+the same direction take turns. An empty read means the peer finished;
+connection loss before that is an error.</li>
+<li><strong>CPY-5 (cancellation does not roll back):</strong> Cancelling a Python future
+drops the Rust future. Work already completed may remain visible. A
+cancelled stream operation gives no guarantee about that stream’s state.</li>
+<li><strong>CPY-6 (one-way close):</strong> <code>close</code> changes the node to closing only after
+it has created a Python future. From then on, new <code>dial</code> and <code>accept</code> calls
+fail. At most one shutdown attempt runs at a time. Once it finishes, later
+<code>close</code> calls return the stored completion; if an attempt is cancelled, a
+later call continues shutdown. If future creation fails, the node remains
+open.</li>
+<li><strong>CPY-7 (Python errors):</strong> Invalid PID text, addresses, PEM bundles, and
+read sizes raise <code>ValueError</code>. Wrong Python types and out-of-range integers
+raise PyO3’s <code>TypeError</code> or <code>OverflowError</code>, and a carrier pair of one kind
+raises <code>TypeError</code>. Chrysalis node and transport failures raise
+<code>ChrysalisError</code>.</li>
+<li><strong>CPY-8 (private Python identity):</strong> Native types and exceptions belong to
+<code>chrysalis._rust_bindings</code>. The module is private and experimental; no
+stable top-level <code>chrysalis</code> package API is provided.</li>
+<li><strong>CPY-9 (UDP by default, and UDP nodes forward):</strong> A node given no carrier
+binds a fresh UDP socket on 127.0.0.1, on a port the system chooses.
+Every single-carrier UDP node is built with <code>TransportConfig::routed_udp</code>,
+so it forwards PID-routed packets for its children. A pair node is built
+as a <code>DatagramSocketSet</code> on the switch backend, which forwards by
+connection ID across both carriers. A UDP node’s <code>Node.addresses</code> is the
+address it actually bound, which other nodes dial; a <code>VsockCarrier</code>
+node’s is its configured listen addresses, whose dial form depends on the
+deployment. A pair node’s advertised locator is its primary’s address, and
+its <code>Node.addresses</code> is the primary’s addresses followed by the other
+carrier’s.</li>
+</ul>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.ChrysalisError.html" title="struct chrysalis_extension::ChrysalisError">Chrysalis<wbr>Error</a></dt><dd>A Chrysalis node or transport failure.</dd></dl></section></div></main></body></html>
