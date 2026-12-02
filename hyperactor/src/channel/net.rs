@@ -1529,6 +1529,16 @@ pub(crate) mod unix {
         }
     }
 
+    /// The text of an abstract socket name: `@` and the name, or `@@` and the
+    /// name when the name itself starts with `@`. Parsing strips one `@`, and
+    /// [`SocketAddr::from_abstract_name`] strips another from a name that
+    /// still starts with one, so this text reads back as the same name.
+    #[cfg(target_os = "linux")]
+    fn abstract_name_text(name: &[u8]) -> String {
+        let marker = if name.starts_with(b"@") { "@@" } else { "@" };
+        format!("{marker}{}", String::from_utf8_lossy(name))
+    }
+
     impl From<&SocketAddr> for String {
         fn from(value: &SocketAddr) -> Self {
             match value {
@@ -1539,7 +1549,7 @@ pub(crate) mod unix {
                         .to_string(),
                     #[cfg(target_os = "linux")]
                     _ => match addr.as_abstract_name() {
-                        Some(name) => format!("@{}", String::from_utf8_lossy(name)),
+                        Some(name) => abstract_name_text(name),
                         _ => String::from("(unnamed)"),
                     },
                     #[cfg(not(target_os = "linux"))]
@@ -1613,12 +1623,7 @@ pub(crate) mod unix {
                     }
                     #[cfg(target_os = "linux")]
                     _ => match addr.as_abstract_name() {
-                        Some(name) => {
-                            if name.starts_with(b"@") {
-                                return write!(f, "{}", String::from_utf8_lossy(name));
-                            }
-                            write!(f, "@{}", String::from_utf8_lossy(name))
-                        }
+                        Some(name) => f.write_str(&abstract_name_text(name)),
                         _ => write!(f, "(unnamed)"),
                     },
                     #[cfg(not(target_os = "linux"))]
