@@ -39,10 +39,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 import rendezvous_owner
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Region
+from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
 from monarch._src.actor import rendezvous as rendezvous_mod
 from monarch._src.actor.actor_mesh import ActorMesh, context, Instance
 from monarch._src.actor.rendezvous import (
     connect,
+    ONE_RANK,
+    OneRank,
     open_rendezvous,
     RendezvousAddr,
     serve,
@@ -104,6 +107,27 @@ class Peer(Actor):
         )
         served.initialized.get(timeout=WAIT)
         return str(own.actor_id)
+
+    @endpoint
+    def offer_self(self) -> tuple[RendezvousAddr, str]:
+        """Open a rendezvous and offer this actor's own instance there to a
+        root client. Return the address and this actor's address."""
+        address = open_rendezvous()
+        own = context().actor_instance
+        serve(address, Actor, actor=own, region=ROOT_CLIENT)
+        return address, str(own.actor_id)
+
+    @endpoint
+    def receive(
+        self, address: RendezvousAddr, region: Region | OneRank
+    ) -> tuple[str, list[str]]:
+        """Connect to `address` expecting `region`, offering this actor's own
+        instance. Return the received mesh's region and member addresses."""
+        received = connect(
+            address, Actor, actor=context().actor_instance, region=region, timeout=WAIT
+        )
+        received.initialized.get(timeout=WAIT)
+        return str(received.region), [str(addr) for addr in received.actor_addrs()]
 
 
 class Specialist(Peer):
@@ -818,6 +842,179 @@ def test_a_base_class_matches_a_subclass() -> None:
         assert same.pid.call_one().get(timeout=WAIT) == pid
     finally:
         procs.stop().get(timeout=WAIT)
+
+
+@pytest.mark.timeout(120)
+def test_a_server_expecting_one_rank_admits_any_single_actor() -> None:
+    """A server passing `ONE_RANK` to `serve` admits a root client, an actor
+    offering itself from a labeled proc mesh at offset 3, and a one-rank slice
+    of a larger mesh. Each arrives as its own actor with the scalar shape, and
+    a call queued, or an endpoint saved, before the pairing reaches it."""
+    # TJ-2: see this module's docstring.
+    procs = this_host().spawn_procs(per_host={"gpus": 4})
+    try:
+        peers = procs.spawn("peers", Peer)
+        peers.initialized.get(timeout=WAIT)
+        pids = list(peers.pid.call().get(timeout=WAIT).values())
+        offer = this_proc().spawn("offer", Peer)
+        offer.initialized.get(timeout=WAIT)
+        address = open_rendezvous()
+        root = context().actor_instance
+
+        client = serve(address, Actor, actor=offer, region=ONE_RANK)
+        connect(address, Peer, actor=root, region=offer.region)
+        client.initialized.get(timeout=WAIT)
+        assert client.region == ROOT_CLIENT
+        assert client.actor_addrs() == [root.actor_id]
+
+        # Spawned over the sliced procs, so the second actor's own instance
+        # has region `3+gpus=1/2`.
+        selected = procs.slice(gpus=slice(1, 4, 2)).spawn("selected", Peer)
+        selected.initialized.get(timeout=WAIT)
+        client = serve(address, Peer, actor=offer, region=ONE_RANK)
+        assert client.region == ROOT_CLIENT
+        queued = client.pid.call_one()
+        saved = client.pid
+        own_id = (
+            selected.slice(gpus=1)
+            .connect_back.call_one(address, str(offer.region))
+            .get(timeout=WAIT)
+        )
+        assert queued.get(timeout=WAIT) == pids[3]
+        assert saved.call_one().get(timeout=WAIT) == pids[3]
+        assert [str(addr) for addr in client.actor_addrs()] == [own_id]
+
+        one = peers.slice(gpus=2)
+        one.initialized.get(timeout=WAIT)
+        client = serve(address, Peer, actor=offer, region=ONE_RANK)
+        connect(address, Peer, actor=one, region=offer.region)
+        assert list(client.pid.call().get(timeout=WAIT).values()) == [pids[2]]
+        assert client.region == ROOT_CLIENT
+        assert client.actor_addrs() == one.actor_addrs()
+    finally:
+        procs.stop().get(timeout=WAIT)
+
+
+@pytest.mark.timeout(120)
+def test_a_connector_expecting_one_rank_receives_any_single_actor() -> None:
+    """A connector passing `ONE_RANK` to `connect` receives a served root
+    client, an actor serving itself from a labeled proc mesh at offset 3, and
+    a served one-rank slice of a larger mesh, each as its own actor with the
+    scalar shape."""
+    # TJ-2: see this module's docstring.
+    procs = this_host().spawn_procs(per_host={"gpus": 4})
+    try:
+        peers = procs.spawn("peers", Peer)
+        peers.initialized.get(timeout=WAIT)
+        pids = list(peers.pid.call().get(timeout=WAIT).values())
+        address = open_rendezvous()
+        root = context().actor_instance
+
+        # An actor in this process receives the root client. `ONE_RANK`
+        # crosses the endpoint.
+        local = this_proc().spawn("local", Peer)
+        local.initialized.get(timeout=WAIT)
+        serve(address, Peer, actor=root, region=ROOT_CLIENT)
+        region, addrs = local.receive.call_one(address, ONE_RANK).get(timeout=WAIT)
+        assert region == str(ROOT_CLIENT)
+        assert addrs == [str(root.actor_id)]
+
+        selected = procs.slice(gpus=slice(1, 4, 2)).spawn("selected", Peer)
+        selected.initialized.get(timeout=WAIT)
+        own_address, own_id = (
+            selected.slice(gpus=1).offer_self.call_one().get(timeout=WAIT)
+        )
+        connected = connect(own_address, Peer, actor=root, region=ONE_RANK)
+        assert connected.region == ROOT_CLIENT
+        assert connected.pid.call_one().get(timeout=WAIT) == pids[3]
+        assert [str(addr) for addr in connected.actor_addrs()] == [own_id]
+
+        one = peers.slice(gpus=2)
+        one.initialized.get(timeout=WAIT)
+        serve(address, Actor, actor=one, region=ROOT_CLIENT)
+        connected = connect(address, Peer, actor=root, region=ONE_RANK)
+        assert list(connected.pid.call().get(timeout=WAIT).values()) == [pids[2]]
+        assert connected.region == ROOT_CLIENT
+        assert connected.actor_addrs() == one.actor_addrs()
+    finally:
+        procs.stop().get(timeout=WAIT)
+
+
+@pytest.mark.timeout(120)
+def test_one_rank_refuses_two_ranks_and_keeps_the_offer() -> None:
+    """A two-rank mesh doesn't satisfy `ONE_RANK` in either direction. Only the
+    refused connector fails, and a single actor then pairs with the same
+    serve."""
+    # TJ-2/TJ-3: see this module's docstring.
+    procs = this_host().spawn_procs(per_host={"gpus": 2})
+    try:
+        peers = procs.spawn("peers", Peer)
+        peers.initialized.get(timeout=WAIT)
+        address = open_rendezvous()
+        root = context().actor_instance
+
+        client = serve(address, Actor, actor=peers, region=ONE_RANK)
+        wrong = connect(address, Peer, actor=peers, region=peers.region)
+        with pytest.raises(
+            ValueError, match="the server expects .* over any one-rank region"
+        ):
+            wrong.initialized.get(timeout=WAIT)
+        with pytest.raises(TimeoutError):
+            client.initialized.get(timeout=0.5)
+        connect(address, Peer, actor=root, region=peers.region)
+        client.initialized.get(timeout=WAIT)
+        assert client.actor_addrs() == [root.actor_id]
+
+        client = serve(address, Actor, actor=peers, region=ROOT_CLIENT)
+        wrong = connect(address, Peer, actor=root, region=ONE_RANK)
+        with pytest.raises(
+            ValueError, match="the connector expects .* over any one-rank region"
+        ):
+            wrong.initialized.get(timeout=WAIT)
+        right = connect(address, Peer, actor=root, region=peers.region)
+        right.initialized.get(timeout=WAIT)
+        client.initialized.get(timeout=WAIT)
+        assert client.actor_addrs() == [root.actor_id]
+    finally:
+        procs.stop().get(timeout=WAIT)
+
+
+class ActorFailure(BaseException):
+    """Raised by an endpoint to fail its actor; an `Exception` would fail only
+    the call."""
+
+
+class Failing(Actor):
+    """Fails when asked, to show that supervision reaches a received reference."""
+
+    @endpoint
+    def fail(self) -> None:
+        raise ActorFailure("failing on request")
+
+
+@pytest.mark.timeout(120)
+def test_a_one_rank_reference_reports_its_actors_failure() -> None:
+    """A mesh received through `ONE_RANK` comes without the offered mesh's
+    controller, yet a call whose actor fails raises `SupervisionError` instead
+    of waiting."""
+    # TJ-2: see this module's docstring.
+    hooks = RecordingHooks()
+    set_client_hooks(hooks)
+    procs = this_host().spawn_procs(per_host={"gpus": 1})
+    try:
+        failing = procs.spawn("failing", Failing)
+        failing.initialized.get(timeout=WAIT)
+        address = open_rendezvous()
+        serve(address, Actor, actor=failing, region=ROOT_CLIENT)
+        received = connect(
+            address, Failing, actor=context().actor_instance, region=ONE_RANK
+        )
+        received.initialized.get(timeout=WAIT)
+        with pytest.raises(SupervisionError):
+            received.fail.call_one().get(timeout=WAIT)
+    finally:
+        procs.stop().get(timeout=WAIT)
+        set_client_hooks(None)
 
 
 @pytest.mark.timeout(120)

@@ -60,8 +60,9 @@ pub struct ExchangeSide {
     /// The offered mesh's class and its bases, in `__mro__` order, each as
     /// `module.qualname`.
     offered_classes: Vec<String>,
-    /// The region this caller asks the rendezvous to match on the peer's mesh.
-    expects: Region,
+    /// What this caller asks the rendezvous to check of the peer's mesh's
+    /// region.
+    expects: RegionPredicate,
     /// The class this caller asks for, as `module.qualname`. Any offered mesh
     /// whose class's ancestry includes it matches.
     expects_class: String,
@@ -76,6 +77,47 @@ wirevalue::register_type!(ExchangeSide);
 /// swapping the references.
 #[derive(Named)]
 pub struct PythonMeshExchange;
+
+/// A predicate over the region the other side offers (TJ-2).
+///
+/// A predicate a connector sends is checked inside the server's process,
+/// at the rendezvous, before any pairing. So it is data from this closed
+/// vocabulary, not code: running a peer's function there would let anyone
+/// who can reach the address run code in the server.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Named)]
+pub(super) enum RegionPredicate {
+    /// The offered region equals this one.
+    Equals(Region),
+    /// The offered region has exactly one rank, whatever its shape.
+    OneRank,
+}
+wirevalue::register_type!(RegionPredicate);
+
+impl RegionPredicate {
+    /// Whether `offered` satisfies this predicate. The rendezvous's check
+    /// and the receiver's re-check both call this (TJ-2).
+    fn holds(&self, offered: &Region) -> bool {
+        match self {
+            Self::Equals(expected) => offered == expected,
+            Self::OneRank => offered.num_ranks() == 1,
+        }
+    }
+}
+
+impl std::fmt::Display for RegionPredicate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Equals(region) => write!(f, "region '{region}'"),
+            Self::OneRank => f.write_str("any one-rank region"),
+        }
+    }
+}
+
+/// The canonical scalar region: no dimensions and offset 0, the value
+/// Python's `Extent([], []).region` builds. A one-actor reference has it.
+fn canonical_scalar() -> Region {
+    ndslice::extent!().into()
+}
 
 impl RendezvousProtocol for PythonMeshExchange {
     /// The server's offer, posted by `serve`.
@@ -92,7 +134,7 @@ impl RendezvousProtocol for PythonMeshExchange {
         // connector asked for?
         if !server.satisfies(&connector.expects, &connector.expects_class) {
             return Err(PairingRejection::new(format!(
-                "the connector expects {} over region '{}', but the server offers {} over region '{}'",
+                "the connector expects {} over {}, but the server offers {} over region '{}'",
                 connector.expects_class,
                 connector.expects,
                 server.offered_class(),
@@ -103,7 +145,7 @@ impl RendezvousProtocol for PythonMeshExchange {
         // asked for?
         if !connector.satisfies(&server.expects, &server.expects_class) {
             return Err(PairingRejection::new(format!(
-                "the server expects {} over region '{}', but the connector offers {} over region '{}'",
+                "the server expects {} over {}, but the connector offers {} over region '{}'",
                 server.expects_class,
                 server.expects,
                 connector.offered_class(),
@@ -220,11 +262,11 @@ pub(super) enum Offered<'py> {
 }
 
 impl ExchangeSide {
-    /// Whether this side's offer is what the other side asked for: exactly
-    /// region `expects`, and `expects_class` among the offered mesh's class
-    /// ancestry (TJ-2, TJ-6).
-    fn satisfies(&self, expects: &Region, expects_class: &str) -> bool {
-        self.offered.region() == expects
+    /// Whether this side's offer is what the other side asked for: a region
+    /// satisfying `expects`, and `expects_class` among the offered mesh's
+    /// class ancestry (TJ-2, TJ-6).
+    fn satisfies(&self, expects: &RegionPredicate, expects_class: &str) -> bool {
+        expects.holds(self.offered.region())
             && self
                 .offered_classes
                 .iter()
@@ -243,17 +285,53 @@ impl ExchangeSide {
     /// this check.
     fn accept(
         self,
-        expects: &Region,
+        expects: &RegionPredicate,
         expects_class: &str,
     ) -> PyResult<Box<dyn SupervisableActorMesh>> {
-        if !self.satisfies(expects, expects_class) {
-            return Err(PyRuntimeError::new_err(format!(
-                "the received mesh offers {} over region '{}', but this side expects {expects_class} over region '{expects}'",
-                self.offered_class(),
-                self.offered.region()
-            )));
+        let received = self
+            .received(expects, expects_class)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        Ok(Box::new(PythonActorMeshImpl::new_ref(received)))
+    }
+
+    /// The reference this side receives, if the delivered side satisfies
+    /// what it expected (TJ-2, TJ-6).
+    ///
+    /// An `Equals` expectation receives the offered reference unchanged, a
+    /// managed one included. A `OneRank` expectation receives one actor: the
+    /// offered rank-zero member, with its own address and routes, as a
+    /// detached one-rank data mesh over the canonical scalar region, the
+    /// shape Python built for it at the call. The offered mesh's controller
+    /// doesn't come with it, so the receiver observes the actor through the
+    /// data mesh's member monitor, as for any instance offer.
+    fn received(
+        self,
+        expects: &RegionPredicate,
+        expects_class: &str,
+    ) -> anyhow::Result<ActorMeshRef<PythonActor>> {
+        anyhow::ensure!(
+            self.satisfies(expects, expects_class),
+            "the received mesh offers {} over region '{}', but this side expects {expects_class} over {expects}",
+            self.offered_class(),
+            self.offered.region()
+        );
+        match expects {
+            RegionPredicate::Equals(_) => Ok(self.offered),
+            RegionPredicate::OneRank => {
+                let member = self
+                    .offered
+                    .get(0)
+                    .cloned()
+                    .expect("a one-rank region has rank 0");
+                let id =
+                    ActorMeshId::instance(Label::new("received").expect("should be a valid label"));
+                Ok(ActorMeshRef::try_new_data(
+                    id,
+                    canonical_scalar(),
+                    vec![member],
+                )?)
+            }
         }
-        Ok(Box::new(PythonActorMeshImpl::new_ref(self.offered)))
     }
 
     /// Build what a Python caller sends: the mesh reference for what it
@@ -263,7 +341,7 @@ impl ExchangeSide {
     fn from_python(
         instance: &PyInstance,
         offered: Offered<'_>,
-        expects: PyRegion,
+        expects: RegionPredicate,
         expects_class: &Bound<'_, PyType>,
     ) -> PyResult<Self> {
         let (offered, offered_class) = match offered {
@@ -312,7 +390,7 @@ impl ExchangeSide {
         Ok(Self {
             offered,
             offered_classes,
-            expects: expects.inner,
+            expects,
             expects_class: Self::class_name(expects_class.as_any())?,
         })
     }
@@ -344,7 +422,7 @@ impl ServeArgs {
         instance: &PyInstance,
         address: &RendezvousAddr,
         offered: Offered<'_>,
-        expects: PyRegion,
+        expects: RegionPredicate,
         expects_class: &Bound<'_, PyType>,
     ) -> PyResult<Self> {
         let opened = OPENED
@@ -417,7 +495,7 @@ impl ConnectArgs {
         instance: &PyInstance,
         address: &RendezvousAddr,
         offered: Offered<'_>,
-        expects: PyRegion,
+        expects: RegionPredicate,
         expects_class: &Bound<'_, PyType>,
         timeout_secs: f64,
     ) -> PyResult<Self> {
@@ -500,7 +578,7 @@ mod tests {
 
     /// A one-rank data mesh over a made-up actor, with `region`. Its member
     /// is never messaged.
-    fn side(offered: Region, expects: Region) -> ExchangeSide {
+    fn side(offered: Region, expects: impl Into<RegionPredicate>) -> ExchangeSide {
         let proc_addr = ProcAddr::new(
             ProcId::new(Uid::Instance(1, None), Some(Label::new("local").unwrap())),
             ChannelAddr::Local(1).into(),
@@ -512,8 +590,14 @@ mod tests {
         ExchangeSide {
             offered: ActorMeshRef::try_new_data(id, offered, members).unwrap(),
             offered_classes: vec!["test.Probe".into(), "test.Actor".into()],
-            expects,
+            expects: expects.into(),
             expects_class: "test.Actor".into(),
+        }
+    }
+
+    impl From<Region> for RegionPredicate {
+        fn from(region: Region) -> Self {
+            Self::Equals(region)
         }
     }
 
@@ -601,10 +685,14 @@ mod tests {
         pyo3::Python::initialize();
         let peer = side(gpus(), scalar());
         for matching in ["test.Probe", "test.Actor"] {
-            assert!(peer.clone().accept(&gpus(), matching).is_ok());
+            assert!(peer.clone().accept(&gpus().into(), matching).is_ok());
         }
 
-        let error = peer.clone().accept(&scalar(), "test.Probe").err().unwrap();
+        let error = peer
+            .clone()
+            .accept(&scalar().into(), "test.Probe")
+            .err()
+            .unwrap();
         assert!(
             error
                 .to_string()
@@ -612,7 +700,7 @@ mod tests {
             "{error}"
         );
 
-        let error = peer.accept(&gpus(), "test.Trainer").err().unwrap();
+        let error = peer.accept(&gpus().into(), "test.Trainer").err().unwrap();
         assert!(
             error
                 .to_string()
@@ -621,6 +709,74 @@ mod tests {
         );
         assert!(
             error.to_string().contains("this side expects test.Trainer"),
+            "{error}"
+        );
+    }
+
+    /// One actor at physical offset 3 of a labeled mesh.
+    fn labeled_one_rank() -> Region {
+        Region::try_from_parts(vec!["gpus".into()], 3, vec![1], vec![2]).unwrap()
+    }
+
+    // TJ-2: `OneRank` admits a single actor whatever its region, in either
+    // direction, and refuses more than one rank.
+    #[test]
+    fn one_rank_admits_any_single_actor() {
+        for offered in [scalar(), labeled_one_rank()] {
+            let server = side(offered.clone(), RegionPredicate::OneRank);
+            let connector = side(offered, RegionPredicate::OneRank);
+            assert_eq!(PythonMeshExchange::check(&server, &connector), Ok(()));
+        }
+        let two_ranks = side(gpus(), scalar());
+        let error =
+            PythonMeshExchange::check(&two_ranks, &side(scalar(), RegionPredicate::OneRank))
+                .unwrap_err();
+        assert!(
+            error
+                .reason
+                .contains("the connector expects test.Actor over any one-rank region"),
+            "{error}"
+        );
+    }
+
+    // TJ-2: a concrete region means exactly that region. The scalar region
+    // refuses a labeled single actor, and a zero-dimensional region at
+    // another offset is a different region.
+    #[test]
+    fn a_concrete_region_stays_exact() {
+        let server = side(labeled_one_rank(), scalar());
+        assert!(PythonMeshExchange::check(&server, &side(scalar(), scalar())).is_err());
+        let offset_three = Region::try_from_parts(vec![], 3, vec![], vec![]).unwrap();
+        let server = side(scalar(), scalar());
+        assert!(PythonMeshExchange::check(&server, &side(scalar(), offset_three)).is_err());
+    }
+
+    // TJ-2: a `OneRank` receiver gets the offered member itself, over the
+    // canonical scalar region; an `Equals` receiver gets the offered
+    // reference unchanged.
+    #[test]
+    fn one_rank_receives_the_offered_member_with_the_scalar_shape() {
+        let peer = side(labeled_one_rank(), scalar());
+        let offered_member = peer.offered.get(0).cloned().unwrap();
+        let received = peer
+            .clone()
+            .received(&RegionPredicate::OneRank, "test.Actor")
+            .unwrap();
+        assert_eq!(received.region(), &canonical_scalar());
+        assert_eq!(received.get(0), Some(&offered_member));
+
+        let received = peer
+            .received(&labeled_one_rank().into(), "test.Actor")
+            .unwrap();
+        assert_eq!(received.region(), &labeled_one_rank());
+
+        let error = side(gpus(), scalar())
+            .received(&RegionPredicate::OneRank, "test.Actor")
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("this side expects test.Actor over any one-rank region"),
             "{error}"
         );
     }
