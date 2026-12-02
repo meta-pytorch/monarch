@@ -15,7 +15,8 @@ in that process. When a patched actor starts, it draws its time to failure
 from its policy and arms one timer, on its event loop for an async actor or on
 a timer thread for a sync actor, which has no event loop. When the timer fires,
 it aborts the actor and reports a supervision error to its owner. A replacement
-actor draws a new time.
+actor draws a new time. A patched supervisor delegates injected failures to its
+normal ``__supervise__`` method and propagates every other failure.
 
 Every time to failure comes from a seeded random number generator. Each actor
 incarnation draws from its own generator, keyed by the base seed, the actor
@@ -29,17 +30,19 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import logging
 import math
 import random
 import threading
 from collections import Counter
-from collections.abc import Generator, Mapping
+from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from enum import auto, Enum
-from typing import cast
+from typing import Any, cast
 
+from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure
 from monarch._src.actor.actor_mesh import Instance
 from monarch._src.actor.mock import (
     _ensure_actor_registered,
@@ -131,14 +134,20 @@ class _InjectionConfig:
     """
 
     policies: Mapping[type[Actor], ActorFailurePolicy]
+    supervisors: tuple[type[Actor], ...]
     seed: int
 
     def patches(self) -> dict[type[Actor], type[Actor]]:
-        """Return the patched class for each selected actor class."""
-        return {
+        """Return the patched class for each selected actor and supervisor class."""
+        patches = {
             actor_type: _fault_injected_actor_class(actor_type, policy, self)
             for actor_type, policy in self.policies.items()
         }
+        for supervisor_type in self.supervisors:
+            patches[supervisor_type] = _chaos_supervisor_class(
+                patches.get(supervisor_type, supervisor_type), self
+            )
+        return patches
 
 
 def _install_patches(config: _InjectionConfig) -> None:
@@ -216,14 +225,71 @@ def _fault_injected_actor_class(
     return cast(type[Actor], type(actor_type.__name__, (actor_type,), namespace))
 
 
+def _chaos_supervisor_class(
+    supervisor_type: type[Actor],
+    config: _InjectionConfig,
+) -> type[Actor]:
+    original_init = supervisor_type.__init__
+    original_supervise = getattr(supervisor_type, "__supervise__", None)
+
+    if original_supervise is None or getattr(
+        original_supervise,
+        "_monarch_doc_stub",
+        False,
+    ):
+        raise TypeError("chaos supervisors must define __supervise__")
+
+    if inspect.iscoroutinefunction(original_supervise):
+
+        @functools.wraps(original_supervise)
+        async def async_supervise(actor: Any, failure: MeshFailure) -> Any:
+            if not failure.is_injected:
+                return False
+            return await original_supervise(actor, failure)
+
+        supervise = async_supervise
+    else:
+
+        @functools.wraps(original_supervise)
+        def sync_supervise(actor: Any, failure: MeshFailure) -> Any:
+            if not failure.is_injected:
+                return False
+            return original_supervise(actor, failure)
+
+        supervise = sync_supervise
+
+    @functools.wraps(original_init)
+    def supervisor_init(actor: Actor, *args: object, **kwargs: object) -> None:
+        _install_patches(config)
+        original_init(actor, *args, **kwargs)
+
+    namespace: dict[str, object] = {
+        "__module__": supervisor_type.__module__,
+        "__qualname__": supervisor_type.__qualname__,
+        "__doc__": supervisor_type.__doc__,
+        "__init__": supervisor_init,
+        "__supervise__": supervise,
+    }
+
+    return cast(
+        type[Actor],
+        type(supervisor_type.__name__, (supervisor_type,), namespace),
+    )
+
+
 @contextmanager
 def inject_actor_failures(
     policies: Mapping[type[Actor], ActorFailurePolicy],
     *,
+    supervisors: Collection[type[Actor]] = (),
     seed: int | None = None,
 ) -> Generator[int, None, None]:
-    """
-    Fail each selected actor once, at a time drawn from its policy.
+    """Inject actor crashes and restrict selected supervisors to those crashes.
+
+    Each selected actor fails once, at a time drawn from its policy. A patched
+    supervisor calls its original ``__supervise__`` only for a direct injected
+    failure. It returns ``False`` for every other failure so that the normal
+    supervision chain terminates the job.
 
     Times are drawn from ``seed``, or from a random seed when ``seed`` is
     ``None``. The seed in use is logged and is the value of the ``with``
@@ -235,7 +301,7 @@ def inject_actor_failures(
         "injecting actor failures with seed=%d; pass it as seed= to repeat these failure times",
         seed,
     )
-    config = _InjectionConfig(dict(policies), seed)
+    config = _InjectionConfig(dict(policies), tuple(supervisors), seed)
     with ExitStack() as stack:
         for actor_type, injected_type in config.patches().items():
             stack.enter_context(patch_actor(actor_type, injected_type))
