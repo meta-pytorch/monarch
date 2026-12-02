@@ -69,9 +69,9 @@
 //!
 //! The connector can await the future from `connect` before the server calls
 //! `serve`. When no offer is ready, the rendezvous actor queues a new, valid
-//! request if the queue has room. The rendezvous holds it up to the time
-//! limit the connector passed to `connect`, and the future waits
-//! [`RENDEZVOUS_REPLY_MARGIN`] longer for the rendezvous's answer.
+//! request if the queue has room. The connector passes a deadline; the
+//! rendezvous holds the request for the wait RDV-11 derives from it, and the
+//! future waits for the answer until the deadline.
 //!
 //! A successful call to `serve` posts one offer. That offer stays available
 //! until the rendezvous matches it with a request or stops. Another call to
@@ -200,6 +200,12 @@
 //!   encoded or the rendezvous actor can't accept the offer, as when it has
 //!   stopped. It never reports success for an offer the rendezvous's mailbox
 //!   refused.
+//! - **RDV-11 (the deadline bounds `connect`).** If no time is left when
+//!   `connect` checks the deadline before sending, it posts nothing. A posted
+//!   wait is the time left less the margin, or less half the time left when
+//!   that is smaller, and at most [`RENDEZVOUS_MAX_WAIT`]. So it grows with
+//!   the time left and always leaves time for the reply. `connect` stops
+//!   waiting at the deadline, and a ready reply wins.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -644,18 +650,16 @@ pub enum ServeError {
 /// for the server. On a match, `connect` returns the offered value and the
 /// rendezvous sends `connector_value` to the result port passed to `serve`.
 ///
-/// The rendezvous has `wait` to match the request, starting when it begins
-/// handling the request. It rejects waits above its configured maximum
-/// (RDV-5). If the request is still pending when its wait expires, the
-/// rendezvous replies with [`ConnectReply::Expired`].
+/// `connect` waits for the outcome until `deadline`. Immediately before
+/// posting, it asks the rendezvous to hold the request for the time left,
+/// less [`RENDEZVOUS_REPLY_MARGIN`] or half the time left, whichever is
+/// smaller, and at most [`RENDEZVOUS_MAX_WAIT`] (RDV-11). The rendezvous rejects waits
+/// above its own maximum (RDV-5), and replies [`ConnectReply::Expired`] if
+/// the request is still pending when its wait ends. When `connect` receives
+/// an expiry reply, it returns [`ConnectError::Expired`].
 ///
-/// The connector waits up to `wait` plus [`RENDEZVOUS_REPLY_MARGIN`] for
-/// the reply, measured from when `connect` starts running. The margin
-/// gives time to send the request, begin handling it at the rendezvous,
-/// and deliver the reply. When `connect` receives an expiry reply, it
-/// returns [`ConnectError::Expired`].
-///
-/// If the connector's timer wins, `connect` posts
+/// If no time is left, `connect` posts nothing and returns
+/// [`ConnectError::TimedOut`]. If no reply comes by `deadline`, it posts
 /// [`RendezvousRequest::CancelConnect`] for the request (RDV-4) and returns
 /// [`ConnectError::TimedOut`]. It posts the same cancellation if the reply
 /// port fails, or if the future is dropped after sending the request. A
@@ -665,22 +669,10 @@ pub async fn connect<P: RendezvousProtocol>(
     cx: &impl context::Actor,
     address: &RendezvousAddr,
     connector_value: P::InExchangeFor,
-    wait: Duration,
+    deadline: Instant,
 ) -> Result<P::Provides, ConnectError> {
-    // The rendezvous starts `wait` when the request arrives, so its deadline
-    // falls after one measured here. Waiting a margin longer lets its answer,
-    // including `Expired`, decide the outcome. The margin has to cover
-    // sending the request, the rendezvous getting to it, and the reply. When
-    // `connect` times out on its own, a match reaches it after it has given
-    // up only if those take longer than the margin or the reply is lost.
     let margin = global::get(RENDEZVOUS_REPLY_MARGIN);
-    let deadline = match Instant::now()
-        .checked_add(wait)
-        .and_then(|end| end.checked_add(margin))
-    {
-        Some(deadline) if !wait.is_zero() => deadline,
-        _ => return Err(ConnectError::InvalidWait { wait }),
-    };
+    let max_wait = global::get(RENDEZVOUS_MAX_WAIT);
     let value = wirevalue::Any::serialize(&connector_value)?;
     // Open a one-shot reply port on the calling actor for this request.
     // The request carries the port's address, and `connect` waits on its receiver.
@@ -692,16 +684,21 @@ pub async fn connect<P: RendezvousProtocol>(
     // rendezvous has stopped, `connect` reaches its own deadline.
     request_port.return_undeliverable(false);
 
-    // RDV-6: Assign the request ID and post under the same lock.
-    let id = post_numbered(cx, &request_port, |id| {
-        RendezvousRequest::Connect(Box::new(ConnectRequest {
+    // RDV-6, RDV-11: Assign the request ID and post under the same lock,
+    // with the wait left at that moment. Past the deadline, post nothing.
+    let posted = post_numbered(cx, &request_port, |id| {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        Some(RendezvousRequest::Connect(Box::new(ConnectRequest {
             id,
             protocol: P::typename().to_string(),
             value,
-            wait,
+            wait: posted_wait(left, margin, max_wait)?,
             reply: reply.bind(),
-        }))
+        })))
     });
+    let Some(id) = posted else {
+        return Err(ConnectError::TimedOut);
+    };
     // RDV-4: A queued request left behind by a caller that stopped waiting
     // would spend the next offer on a connector that is gone. Until the
     // rendezvous answers, dropping this guard withdraws the request. That
@@ -729,7 +726,7 @@ pub async fn connect<P: RendezvousProtocol>(
             // withdraw the request. A match made before the cancel arrives
             // stands.
             drop(pending);
-            return Err(ConnectError::TimedOut { wait });
+            return Err(ConnectError::TimedOut);
         }
     };
     pending.answered();
@@ -794,8 +791,8 @@ impl<C: context::Actor> Drop for Withdraw<'_, C> {
 fn post_numbered(
     cx: &impl context::Actor,
     port: &PortRef<RendezvousRequest>,
-    request: impl FnOnce(ConnectRequestId) -> RendezvousRequest,
-) -> ConnectRequestId {
+    request: impl FnOnce(ConnectRequestId) -> Option<RendezvousRequest>,
+) -> Option<ConnectRequestId> {
     static LAST_NUMBER: Mutex<u64> = Mutex::new(0);
     // A panic while building or posting a request under this lock, for
     // example when `post` dials outside any runtime (see
@@ -804,24 +801,26 @@ fn post_numbered(
     // numbers still go up. Use the lock anyway, so that one panic doesn't
     // make every later `connect` in the process panic here.
     let mut last = LAST_NUMBER.lock().unwrap_or_else(PoisonError::into_inner);
-    *last += 1;
     let id = ConnectRequestId {
         connector: cx.instance().self_addr().clone(),
-        number: *last,
+        number: *last + 1,
     };
-    port.post(cx, request(id.clone()));
-    id
+    let request = request(id.clone())?;
+    *last = id.number;
+    port.post(cx, request);
+    Some(id)
+}
+
+/// RDV-11: the wait to post with `left` before the deadline, or `None` if
+/// nothing is left.
+fn posted_wait(left: Duration, margin: Duration, max_wait: Duration) -> Option<Duration> {
+    let wait = left - margin.min(left / 2);
+    (!wait.is_zero()).then(|| wait.min(max_wait))
 }
 
 /// Why a connection failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
-    /// The wait is zero or too long to schedule, so `connect` sends nothing.
-    #[error("invalid wait {wait:?}: must be positive and fit in a timer")]
-    InvalidWait {
-        /// The wait given.
-        wait: Duration,
-    },
     /// The rendezvous refused the request; no offer was spent.
     #[error("connection rejected: {reason}")]
     Rejected {
@@ -831,13 +830,9 @@ pub enum ConnectError {
     /// The request's wait ended at the rendezvous before an offer it could take.
     #[error("connection expired before an offer was available")]
     Expired,
-    /// No reply arrived within the wait plus [`RENDEZVOUS_REPLY_MARGIN`].
-    /// `connect` posted a cancellation.
-    #[error("no reply from the rendezvous within {wait:?} plus the reply margin")]
-    TimedOut {
-        /// The wait given.
-        wait: Duration,
-    },
+    /// No reply arrived by the deadline. A posted request was cancelled.
+    #[error("no reply from the rendezvous by the deadline")]
+    TimedOut,
     /// A value could not be encoded or decoded.
     #[error(transparent)]
     Value(#[from] wirevalue::Error),
@@ -1264,6 +1259,10 @@ mod tests {
     //   test_a_caller_written_rendezvous_answers_connect.
 
     const WAIT: Duration = Duration::from_secs(10);
+
+    fn deadline() -> Instant {
+        Instant::now() + WAIT
+    }
     /// How long a test watches for a message that must not arrive.
     const QUIET: Duration = Duration::from_millis(300);
 
@@ -1323,8 +1322,13 @@ mod tests {
             cx: &Client,
             connector_value: &str,
         ) -> Result<String, ConnectError> {
-            connect::<TestProtocol>(cx, self.server.address(), connector_value.to_string(), WAIT)
-                .await
+            connect::<TestProtocol>(
+                cx,
+                self.server.address(),
+                connector_value.to_string(),
+                deadline(),
+            )
+            .await
         }
 
         /// The rendezvous port for tests that post messages directly.
@@ -1581,7 +1585,7 @@ mod tests {
                     byte,
                     can_encode: true,
                 },
-                WAIT,
+                deadline(),
             )
         };
         assert!(matches!(
@@ -1693,10 +1697,13 @@ mod tests {
     async fn test_connect_reports_the_rendezvous_expiry() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        let wait = Duration::from_millis(100);
+        let config = global::lock();
+        let _margin = config.override_key(RENDEZVOUS_REPLY_MARGIN, Duration::from_secs(1));
+        let deadline = Instant::now() + Duration::from_millis(1100);
 
         let result =
-            connect::<TestProtocol>(&connector, f.server.address(), "peer".to_string(), wait).await;
+            connect::<TestProtocol>(&connector, f.server.address(), "peer".to_string(), deadline)
+                .await;
         assert!(
             matches!(result, Err(ConnectError::Expired)),
             "got {result:?}"
@@ -1854,22 +1861,42 @@ mod tests {
         }
     }
 
-    /// Upholds RDV-5.
+    /// Upholds RDV-11.
     ///
-    /// `connect` refuses zero and unrepresentable waits before sending.
+    /// A `connect` first polled after its deadline returns `TimedOut` and
+    /// spends nothing: the next connector takes the offer (RDV-11's no-post
+    /// branch).
     #[tokio::test]
-    async fn test_connect_refuses_an_invalid_wait() {
+    async fn test_connect_posts_nothing_past_its_deadline() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
         f.serve("offer");
 
-        for wait in [Duration::ZERO, Duration::MAX] {
-            let result =
-                connect::<TestProtocol>(&connector, f.server.address(), "peer".to_string(), wait)
-                    .await;
-            assert!(matches!(result, Err(ConnectError::InvalidWait { .. })));
-        }
-        f.assert_no_pairing().await;
+        let late = connect::<TestProtocol>(
+            &connector,
+            f.server.address(),
+            "late".to_string(),
+            Instant::now(),
+        );
+        assert!(matches!(late.await, Err(ConnectError::TimedOut)));
+        assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
+        assert_eq!(f.next_served().await, paired("peer"));
+    }
+
+    /// Upholds RDV-11.
+    #[test]
+    fn test_the_posted_wait_fits_the_deadline() {
+        let s = Duration::from_secs;
+        let ms = Duration::from_millis;
+        assert_eq!(posted_wait(s(10), s(5), s(600)), Some(s(5)));
+        assert_eq!(posted_wait(s(4), s(5), s(600)), Some(s(2)));
+        assert_eq!(posted_wait(s(1000), s(5), s(600)), Some(s(600)));
+        assert_eq!(posted_wait(Duration::ZERO, s(5), s(600)), None);
+        // More time left never posts a shorter wait, across the margin too.
+        let waits: Vec<_> = (1..=12_000)
+            .map(|left| posted_wait(ms(left), s(5), s(600)).unwrap())
+            .collect();
+        assert!(waits.windows(2).all(|pair| pair[0] <= pair[1]));
     }
 
     /// Upholds RDV-5.
@@ -1884,24 +1911,15 @@ mod tests {
             let _wait_limit = config.override_key(RENDEZVOUS_MAX_WAIT, limit);
             Fixture::open()
         };
-        let connector = f.proc.client("connector");
+        let raw = f.proc.client("raw");
         f.serve("offer");
 
-        let connect = |wait| {
-            connect::<TestProtocol>(&connector, f.server.address(), "peer".to_string(), wait)
-        };
-        let result = tokio::time::timeout(WAIT, connect(limit + Duration::from_secs(1)))
-            .await
-            .unwrap();
+        let over = f.post(&raw, 1, protocol(), limit + Duration::from_secs(1));
+        assert_rejected(recv(over).await, "exceeds the maximum 601s");
         assert!(matches!(
-            result,
-            Err(ConnectError::Rejected { reason }) if reason.contains("exceeds the maximum 601s")
+            recv(f.post(&raw, 2, protocol(), limit)).await,
+            ConnectReply::Paired { .. }
         ));
-        let offered = tokio::time::timeout(WAIT, connect(limit))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(offered, "offer");
     }
 
     /// Upholds RDV-5.
@@ -2012,10 +2030,14 @@ mod tests {
                 result.bind(),
             )
             .unwrap();
-        let received =
-            connect::<UnencodableOfferProtocol>(&owner, server.address(), "peer".to_string(), WAIT)
-                .await
-                .unwrap();
+        let received = connect::<UnencodableOfferProtocol>(
+            &owner,
+            server.address(),
+            "peer".to_string(),
+            deadline(),
+        )
+        .await
+        .unwrap();
         assert_eq!(received.byte, 2);
     }
 
@@ -2030,7 +2052,7 @@ mod tests {
         let port = f.request_port();
 
         let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            post_numbered(&connector, &port, |_| -> RendezvousRequest {
+            post_numbered(&connector, &port, |_| -> Option<RendezvousRequest> {
                 panic!("test panic while posting")
             })
         }));
@@ -2060,7 +2082,7 @@ mod tests {
             // A protocol rejection proves the offer reached the actor and
             // leaves the offer queued for the shutdown check.
             assert!(matches!(
-                connect::<TestProtocol>(this, server.address(), "wrong".to_string(), WAIT).await,
+                connect::<TestProtocol>(this, server.address(), "wrong".to_string(), deadline()).await,
                 Err(ConnectError::Rejected { reason }) if reason == "wrong request"
             ));
             self.address.post(this, server.address().clone());
@@ -2101,9 +2123,15 @@ mod tests {
             other => panic!("expected a failed offer, got {other:?}"),
         }
 
-        let wait = Duration::from_millis(500);
-        let result = connect::<TestProtocol>(&connector, &address, "peer".to_string(), wait).await;
-        assert!(matches!(result, Err(ConnectError::TimedOut { .. })));
+        // RDV-11: it gives up at its deadline, not the deadline plus the margin.
+        let config = global::lock();
+        let _margin = config.override_key(RENDEZVOUS_REPLY_MARGIN, WAIT);
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(500);
+        let result =
+            connect::<TestProtocol>(&connector, &address, "peer".to_string(), deadline).await;
+        assert!(matches!(result, Err(ConnectError::TimedOut)));
+        assert!(started.elapsed() < WAIT);
     }
 
     /// Upholds RDV-7.
@@ -2186,9 +2214,11 @@ mod tests {
         let address =
             RendezvousAddr::try_from(picky.bind::<RendezvousLike>().actor_addr().clone()).unwrap();
 
-        let first = connect::<TestProtocol>(&connector, &address, "peer".to_string(), WAIT).await;
+        let first =
+            connect::<TestProtocol>(&connector, &address, "peer".to_string(), deadline()).await;
         assert!(matches!(first, Err(ConnectError::Rejected { reason }) if reason == "not yet"));
-        let second = connect::<TestProtocol>(&connector, &address, "peer".to_string(), WAIT).await;
+        let second =
+            connect::<TestProtocol>(&connector, &address, "peer".to_string(), deadline()).await;
         assert_eq!(second.unwrap(), "custom");
     }
 
