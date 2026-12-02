@@ -115,6 +115,7 @@ import time
 import traceback
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import cast
 
 import monarch.actor
@@ -149,7 +150,7 @@ from monarch.actor import (
     shutdown_context,
     this_host,
 )
-from monarch.config import configure, get_global_config
+from monarch.config import configure, get_duration
 
 # Give up on messages to an unreachable process after 5 seconds instead of 30.
 MESSAGE_DELIVERY_TIMEOUT_SECONDS = 5
@@ -969,8 +970,10 @@ def keeper_main() -> int:
 
     # Environment configuration outranks `configure`. Refuse to derive the
     # quiet period from five seconds unless five seconds is effective globally.
-    effective_delivery_timeout = get_global_config()["message_delivery_timeout"]
-    if effective_delivery_timeout != EXPECTED_MESSAGE_DELIVERY_TIMEOUT:
+    effective_delivery_timeout = get_duration("message_delivery_timeout")
+    if effective_delivery_timeout != timedelta(
+        seconds=MESSAGE_DELIVERY_TIMEOUT_SECONDS
+    ):
         print(
             "[keeper] effective message_delivery_timeout is "
             f"{effective_delivery_timeout!r}, expected "
