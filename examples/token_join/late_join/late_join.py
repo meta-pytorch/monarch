@@ -63,9 +63,8 @@ TResult = TypeVar("TResult")
 
 # Delay between simulated training steps, in seconds.
 STEP_INTERVAL = 0.2
-# How long the rendezvous holds the client's connection request, and the
-# limit on each probe reply, in seconds. The client waits for the connection
-# reply up to this plus the rendezvous's reply margin, five seconds by default.
+# How long the client waits for its connection, and the limit on each probe
+# reply, in seconds.
 REPLY_TIMEOUT = 10.0
 
 

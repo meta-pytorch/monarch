@@ -125,7 +125,7 @@ impl rendezvous::RendezvousProtocol for ProbeProtocol {
 /// Delay between simulated training steps.
 const STEP_INTERVAL: Duration = Duration::from_millis(200);
 /// Time allowed for the rendezvous to match the request or for `Probe` to
-/// reply to a message. `connect` adds the reply margin to its own wait.
+/// reply to a message.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// State of the simulated training loop, shared with the probe.
@@ -436,8 +436,8 @@ async fn run_trainer(token_file: PathBuf) -> anyhow::Result<()> {
 /// Connect to the running trainer, read its state, change its learning rate,
 /// and read its state again. The token is the rendezvous actor's address;
 /// connecting returns a `Probe` reference for the subsequent requests.
-/// The connection waits up to `REPLY_TIMEOUT` plus the rendezvous reply
-/// margin. Each probe reply has its own `REPLY_TIMEOUT`. Returning does
+/// The connection waits up to `REPLY_TIMEOUT`. Each probe reply has its own
+/// `REPLY_TIMEOUT`. Returning does
 /// not stop the trainer.
 async fn run_client(token_file: PathBuf, learning_rate: f64) -> anyhow::Result<()> {
     // Read the token published by the trainer, possibly copied to this host.
@@ -467,12 +467,12 @@ async fn run_client(token_file: PathBuf, learning_rate: f64) -> anyhow::Result<(
         &client,
         &address,
         client.self_addr().clone(),
-        REPLY_TIMEOUT,
+        tokio::time::Instant::now() + REPLY_TIMEOUT,
     )
     .await
     {
         Ok(probe) => probe,
-        Err(ConnectError::TimedOut { .. }) => {
+        Err(ConnectError::TimedOut) => {
             anyhow::bail!("no answer from the trainer; is it running?")
         }
         Err(ConnectError::Rejected { reason }) => {

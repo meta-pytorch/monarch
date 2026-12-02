@@ -37,12 +37,10 @@ declare_attrs! {
     ))
     pub attr RENDEZVOUS_MAX_QUEUED: usize = 1024;
 
-    /// How much longer a connector waits for the rendezvous's answer after
-    /// its requested wait ends. The rendezvous starts the wait when the
-    /// request arrives, so its deadline falls after the connector's
-    /// unpadded one. The margin covers sending the request, the rendezvous
-    /// getting to it, and the reply, so the rendezvous's answer normally
-    /// decides the outcome.
+    /// The time `connect` reserves for the rendezvous's answer, or half the
+    /// time left when that is less (RDV-11). The margin covers sending the
+    /// request, the rendezvous getting to it, and the reply, so the
+    /// rendezvous's answer normally arrives before the connector's deadline.
     @meta(CONFIG = ConfigAttr::new(
         Some("HYPERACTOR_REMOTE_RENDEZVOUS_REPLY_MARGIN".to_string()),
         Some("rendezvous_reply_margin".to_string()),
