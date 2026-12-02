@@ -10,6 +10,7 @@
 Type hints for the monarch_hyperactor.config Rust bindings.
 """
 
+from datetime import timedelta
 from enum import Enum
 from typing import Any, Dict, Optional
 
@@ -250,6 +251,10 @@ def get_global_config() -> Dict[str, Any]:
     (defaults plus any overrides from environment or Python), useful
     for debugging and tests.
     """
+    ...
+
+def get_duration(name: str) -> timedelta:
+    """Return the duration configured for `name` as a `timedelta`."""
     ...
 
 def get_runtime_config() -> Dict[str, Any]:

@@ -31,6 +31,7 @@ use hyperactor_config::attrs::declare_attrs;
 use hyperactor_config::global::Source;
 use pyo3::conversion::IntoPyObject;
 use pyo3::conversion::IntoPyObjectExt;
+use pyo3::exceptions::PyKeyError;
 use pyo3::exceptions::PyTypeError;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -634,6 +635,23 @@ fn get_global_config(py: Python<'_>) -> PyResult<HashMap<String, Py<PyAny>>> {
         .collect()
 }
 
+/// Read the `Duration` configured for the Python kwarg `name`, across all
+/// layers, as a `datetime.timedelta`. Sub-microsecond parts are truncated,
+/// and a duration beyond `timedelta`'s range raises `OverflowError`. An
+/// unknown name, or a key with no value, raises `KeyError`; a key that
+/// isn't a plain `Duration` raises `TypeError`.
+#[pyfunction]
+fn get_duration(name: &str) -> PyResult<Duration> {
+    let key = KEY_BY_NAME
+        .get(name)
+        .ok_or_else(|| PyKeyError::new_err(format!("unknown config key `{name}`")))?;
+    let key = key
+        .downcast_ref::<Duration>()
+        .ok_or_else(|| PyTypeError::new_err(format!("config key `{name}` is not a duration")))?;
+    hyperactor_config::global::try_get_cloned(*key)
+        .ok_or_else(|| PyKeyError::new_err(format!("config key `{name}` has no value")))
+}
+
 /// Get only the Runtime layer configuration (Python-exposed keys).
 ///
 /// The Runtime layer is effectively the "Python configuration layer",
@@ -720,6 +738,13 @@ pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_function(get_global_config)?;
 
+    let get_duration = wrap_pyfunction!(get_duration, module)?;
+    get_duration.setattr(
+        "__module__",
+        "monarch._rust_bindings.monarch_hyperactor.config",
+    )?;
+    module.add_function(get_duration)?;
+
     let get_runtime_config = wrap_pyfunction!(get_runtime_config, module)?;
     get_runtime_config.setattr(
         "__module__",
@@ -746,7 +771,6 @@ mod tests {
 
     use hyperactor_config::attrs::declare_attrs;
     use pyo3::exceptions::PyValueError;
-    use pyo3::prelude::*;
     use pyo3::types::PyString;
     use pyo3::types::PyTuple;
 

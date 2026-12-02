@@ -13,6 +13,7 @@ configuration overrides.
 
 import contextlib
 import sys
+from datetime import timedelta
 from typing import Any, Callable, Dict, Iterator, TYPE_CHECKING, TypedDict
 
 from monarch._rust_bindings.monarch_hyperactor.channel import ChannelTransport
@@ -20,6 +21,7 @@ from monarch._rust_bindings.monarch_hyperactor.config import (
     clear_runtime_config as _clear_runtime_config,
     configure as _configure,
     Encoding,
+    get_duration as _get_duration,
     get_global_config as _get_global_config,
     get_runtime_config as _get_runtime_config,
 )
@@ -30,6 +32,7 @@ __all__ = [
     "configure",
     "configured",
     "Encoding",
+    "get_duration",
     "get_global_config",
     "get_runtime_config",
     "parametrize_config",
@@ -266,6 +269,17 @@ def get_global_config() -> Dict[str, Any]:
     """
 
     return _get_global_config()
+
+
+def get_duration(name: str) -> timedelta:
+    """Return the duration configured for `name` as a `timedelta`.
+
+    Sub-microsecond parts are truncated. An unknown name, or a key with no
+    value, raises `KeyError`; a key that isn't a plain duration raises
+    `TypeError`.
+    """
+
+    return _get_duration(name)
 
 
 def get_runtime_config() -> Dict[str, Any]:

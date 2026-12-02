@@ -4,13 +4,15 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
+from datetime import timedelta
+
 import monarch
 import pytest
 from isolate_in_subprocess import isolate_in_subprocess
 from monarch._rust_bindings.monarch_hyperactor.channel import BindSpec, ChannelTransport
 from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
 from monarch.actor import Actor, endpoint, this_host
-from monarch.config import configured, get_global_config
+from monarch.config import configured, get_duration, get_global_config
 from rdma_test_utils import requires_native_rdma
 
 
@@ -216,6 +218,21 @@ def test_duration_config_basic() -> None:
     assert config["host_spawn_ready_timeout"] == "30s"
     assert config["message_delivery_timeout"] == "30s"
     assert config["mesh_proc_spawn_max_idle"] == "30s"
+
+
+def test_get_duration_reads_a_timedelta() -> None:
+    """`get_duration` returns the effective duration as a `timedelta`,
+    truncating below a microsecond, and refuses keys that aren't durations."""
+    assert get_duration("message_delivery_timeout") == timedelta(seconds=30)
+    with configured(message_delivery_timeout="1m 30s"):
+        assert get_duration("message_delivery_timeout") == timedelta(seconds=90)
+    with configured(message_delivery_timeout="1500ns"):
+        assert get_duration("message_delivery_timeout") == timedelta(microseconds=1)
+    with pytest.raises(KeyError):
+        get_duration("no_such_key")
+    for name in ("mesh_orphan_timeout", "enable_log_forwarding"):
+        with pytest.raises(TypeError):
+            get_duration(name)
 
 
 def test_duration_config_formats() -> None:
