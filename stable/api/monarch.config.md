@@ -69,6 +69,23 @@ message_delivery_timeout: Max delivery time (humantime).
 - **timeouts** (*Host mesh*) - host_spawn_ready_timeout: Max host bootstrapping time (humantime).
 mesh_proc_spawn_max_idle: Max idle time while spawning procs (humantime).
 - **handling** (*Hyperactor timeouts and message*) - 
+actor_monitor_request_timeout: Maximum wait for an actor monitor's status or
+
+delivery-progress reply (humantime, default 20s), read when the monitor is
+spawned. A timeout fails the observer without stopping the remote actor;
+that observer retains the failure. For data meshes, keep this plus the
+initial polling delay (2s) and worker keepalive interval (5s) below
+data_supervision_timeout, with room for message delivery and scheduling.
+
+actor_monitor_poll_interval: Interval between an actor monitor's status
+
+polls (humantime, default 1s), read when the monitor is spawned.
+Larger values poll less frequently.
+
+actor_monitor_delivery_timeout: How long an actor monitor waits for
+
+delivery progress before reporting a stall (humantime, default 30s),
+read when the monitor is spawned.
 
 process_exit_timeout: Timeout for process exit (humantime).
 message_ack_time_interval: Time interval for message acknowledgments (humantime).
@@ -89,7 +106,11 @@ channel_tcp_congestion: TCP congestion control: `"cubic"`, `"reno"`,
 
 message_latency_sampling_rate: Sampling rate for message latency tracking (0.0 to 1.0).
 enable_dest_actor_reordering_buffer: Enable reordering buffer in dest actor.
-- **configuration** - mesh_bootstrap_enable_pdeathsig: Enable parent-death signal for spawned processes.
+- **configuration** - 
+mesh_bootstrap_enable_pdeathsig: Enable parent-death signal for spawned processes.
+
+An extra safeguard. Use normal shutdown to stop and clean up processes.
+
 mesh_terminate_concurrency: Maximum concurrent terminations during shutdown.
 mesh_terminate_timeout: Timeout per child during graceful termination (humantime).
 - **buffering** (*Runtime and*) - small_write_threshold: Threshold below which writes are copied (bytes).
@@ -107,7 +128,9 @@ get_actor_state_max_idle: Maximum idle time for actor state queries (humantime).
 use_direct_spawn: Use data-backed actor meshes for ordinary instance actor mesh spawns.
 data_supervision_timeout: Maximum gap between data worker keepalives before notifying
 
-> the owner (humantime, default 30s); workers send keepalives every 5s. Independent of
+> the owner of a permanent supervision failure (humantime, default 30s);
+> workers send keepalives every 5s. See actor_monitor_request_timeout for the
+> recommended ordering; scheduling delays can change the observed order. Independent of
 > mesh_orphan_timeout, which should be at least as long.
 
 supervision_watchdog_timeout: Watchdog timeout for the actor-mesh supervision stream; prolonged
@@ -400,7 +423,7 @@ Maximum idle time between updates while spawning actors in a proc mesh.
 Maximum idle time for actor state queries.
 
 - **Type**: `str` (duration format)
-- **Default**: `"1m"`
+- **Default**: `"30s"`
 - **Environment**: `HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE`
 
 `supervision_watchdog_timeout`
@@ -422,6 +445,66 @@ a message-delivery guarantee, and may conservatively treat a quiet
 but healthy controller as failed. Increase this value in
 environments with long startup times or extended periods of
 inactivity (e.g., opt mode with PAR extraction).
+
+`actor_monitor_request_timeout`
+
+Maximum wait for an actor monitor's status or delivery-progress reply.
+
+- **Type**: `str` (duration format)
+- **Default**: `"20s"`
+- **Environment**: `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT`
+
+Read when the monitor is spawned. A timeout fails the observer with
+`StatusRequestTimedOut`; it does not stop the monitored actor unless
+the monitor is used as a supervisor. For data meshes, keep this plus
+the initial polling delay (2s) and worker keepalive interval (5s)
+below `data_supervision_timeout`.
+
+`actor_monitor_poll_interval`
+
+Interval between an actor monitor's status polls.
+
+- **Type**: `str` (duration format)
+- **Default**: `"1s"`
+- **Environment**: `HYPERACTOR_ACTOR_MONITOR_POLL_INTERVAL`
+
+Read when the monitor is spawned. Larger values poll less frequently,
+reducing load at the cost of slower failure detection.
+
+`actor_monitor_delivery_timeout`
+
+How long an actor monitor waits for delivery progress before reporting
+`DeliveryProgressStalled`.
+
+- **Type**: `str` (duration format)
+- **Default**: `"30s"`
+- **Environment**: `HYPERACTOR_ACTOR_MONITOR_DELIVERY_TIMEOUT`
+
+Read when the monitor is spawned via `ActorRef::monitor()` or an
+endpoint `monitor()`. The status replies still arrive; the failure
+means the actor made no mailbox dequeue progress while behind, so it
+requires messages in flight to trigger.
+
+`data_supervision_timeout`
+
+Maximum gap between data worker keepalives before the owner permanently
+fails the worker.
+
+- **Type**: `str` (duration format)
+- **Default**: `"30s"`
+- **Environment**: `HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT`
+
+Workers send keepalives every 5s. Independent of
+`mesh_orphan_timeout`, which should be at least as long.
+
+`mesh_orphan_timeout`
+
+Maximum gap between owner keepalives before a worker stops its
+orphaned actors.
+
+- **Type**: `str` (duration format)
+- **Default**: `"60s"`
+- **Environment**: `HYPERACTOR_MESH_ORPHAN_TIMEOUT`
 
 `proc_stop_max_idle`
 
@@ -627,8 +710,11 @@ Enable parent-death signal for spawned processes.
 - **Default**: `True`
 - **Environment**: `HYPERACTOR_MESH_BOOTSTRAP_ENABLE_PDEATHSIG`
 
-When `True`, child processes receive SIGTERM if their parent dies,
-preventing orphaned processes.
+When `True`, a spawned process tries to set up a way to stop if its
+parent dies. On Linux it asks the kernel to send `SIGKILL`. On macOS a
+watcher exits the process when the parent goes away. This is an extra
+safeguard. Use the normal shutdown protocol to stop and clean up processes.
+Tests usually disable this setting.
 
 `mesh_terminate_concurrency`
 

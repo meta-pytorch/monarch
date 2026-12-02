@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["append_rows","create_editor","execute","format_bytes","format_value","history_path","is_complete","is_meta_command","print_meta_query","read_line","run","run_meta_command","save_history"]};

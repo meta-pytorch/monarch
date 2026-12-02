@@ -1,0 +1,872 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `chrysalis/crates/chrysalis-cli/src/main.rs`."><title>main.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="chrysalis_cli" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">chrysalis_cli/</div>main.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">/*
+<a href=#2 id=2 data-nosnippet>2</a> * Copyright (c) Meta Platforms, Inc. and affiliates.
+<a href=#3 id=3 data-nosnippet>3</a> * All rights reserved.
+<a href=#4 id=4 data-nosnippet>4</a> *
+<a href=#5 id=5 data-nosnippet>5</a> * This source code is licensed under the BSD-style license found in the
+<a href=#6 id=6 data-nosnippet>6</a> * LICENSE file in the root directory of this source tree.
+<a href=#7 id=7 data-nosnippet>7</a> */
+<a href=#8 id=8 data-nosnippet>8</a>
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">mod </span>address;
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">mod </span>identity;
+<a href=#11 id=11 data-nosnippet>11</a><span class="kw">mod </span>socket;
+<a href=#12 id=12 data-nosnippet>12</a><span class="kw">mod </span>sqlite_shell;
+<a href=#13 id=13 data-nosnippet>13</a>
+<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span>std::io::Write <span class="kw">as _</span>;
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span>std::path::Path;
+<a href=#16 id=16 data-nosnippet>16</a><span class="kw">use </span>std::path::PathBuf;
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">use </span>std::str::FromStr;
+<a href=#18 id=18 data-nosnippet>18</a><span class="kw">use </span>std::sync::Arc;
+<a href=#19 id=19 data-nosnippet>19</a>
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span>anyhow::Context;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span>anyhow::Result;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">use </span>anyhow::anyhow;
+<a href=#23 id=23 data-nosnippet>23</a><span class="kw">use </span>anyhow::bail;
+<a href=#24 id=24 data-nosnippet>24</a><span class="kw">use </span>chrysalis::IncomingStream;
+<a href=#25 id=25 data-nosnippet>25</a><span class="kw">use </span>chrysalis::LabelKey;
+<a href=#26 id=26 data-nosnippet>26</a><span class="kw">use </span>chrysalis::LabelValue;
+<a href=#27 id=27 data-nosnippet>27</a><span class="kw">use </span>chrysalis::Labels;
+<a href=#28 id=28 data-nosnippet>28</a><span class="kw">use </span>chrysalis::Locator;
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">use </span>chrysalis::NamespaceConfig;
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">use </span>chrysalis::Node;
+<a href=#31 id=31 data-nosnippet>31</a><span class="kw">use </span>chrysalis::NodeConfig;
+<a href=#32 id=32 data-nosnippet>32</a><span class="kw">use </span>chrysalis::ParentEndpoint;
+<a href=#33 id=33 data-nosnippet>33</a><span class="kw">use </span>chrysalis::ParentManagerStatus;
+<a href=#34 id=34 data-nosnippet>34</a><span class="kw">use </span>chrysalis::ProcEntry;
+<a href=#35 id=35 data-nosnippet>35</a><span class="kw">use </span>chrysalis::Resolution;
+<a href=#36 id=36 data-nosnippet>36</a><span class="kw">use </span>chrysalis::ResolveConsistency;
+<a href=#37 id=37 data-nosnippet>37</a><span class="kw">use </span>chrysalis::TransportConfig;
+<a href=#38 id=38 data-nosnippet>38</a><span class="kw">use </span>chrysalis_resolver::IdentityProvider;
+<a href=#39 id=39 data-nosnippet>39</a><span class="kw">use </span>clap::Parser;
+<a href=#40 id=40 data-nosnippet>40</a><span class="kw">use </span>clap::Subcommand;
+<a href=#41 id=41 data-nosnippet>41</a><span class="kw">use </span>clap::ValueEnum;
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">use </span>libsql::Builder;
+<a href=#43 id=43 data-nosnippet>43</a><span class="kw">use </span>libsql::Connection;
+<a href=#44 id=44 data-nosnippet>44</a><span class="kw">use </span>tokio::io::AsyncReadExt;
+<a href=#45 id=45 data-nosnippet>45</a><span class="kw">use </span>tokio::io::AsyncWriteExt;
+<a href=#46 id=46 data-nosnippet>46</a><span class="kw">use </span>tokio::sync::mpsc;
+<a href=#47 id=47 data-nosnippet>47</a><span class="kw">use </span>tokio::task::JoinSet;
+<a href=#48 id=48 data-nosnippet>48</a><span class="kw">use </span>tracing::error;
+<a href=#49 id=49 data-nosnippet>49</a><span class="kw">use </span>tracing::info;
+<a href=#50 id=50 data-nosnippet>50</a><span class="kw">use </span>tracing::level_filters::LevelFilter;
+<a href=#51 id=51 data-nosnippet>51</a><span class="kw">use </span>tracing::warn;
+<a href=#52 id=52 data-nosnippet>52</a>
+<a href=#53 id=53 data-nosnippet>53</a><span class="kw">use </span><span class="kw">crate</span>::address::CarrierSpec;
+<a href=#54 id=54 data-nosnippet>54</a><span class="kw">use </span><span class="kw">crate</span>::address::ClusterLocator;
+<a href=#55 id=55 data-nosnippet>55</a><span class="kw">use </span><span class="kw">crate</span>::address::JoinToken;
+<a href=#56 id=56 data-nosnippet>56</a><span class="kw">use </span><span class="kw">crate</span>::address::NodeAddr;
+<a href=#57 id=57 data-nosnippet>57</a><span class="kw">use </span><span class="kw">crate</span>::address::Reference;
+<a href=#58 id=58 data-nosnippet>58</a><span class="kw">use </span><span class="kw">crate</span>::address::format_datagram_addr;
+<a href=#59 id=59 data-nosnippet>59</a><span class="kw">use </span><span class="kw">crate</span>::address::format_pid;
+<a href=#60 id=60 data-nosnippet>60</a><span class="kw">use </span><span class="kw">crate</span>::socket::BoundSockets;
+<a href=#61 id=61 data-nosnippet>61</a>
+<a href=#62 id=62 data-nosnippet>62</a><span class="kw">const </span>DEFAULT_SQLITE_DATABASE: <span class="kw-2">&amp;</span>str = <span class="string">":memory:"</span>;
+<a href=#63 id=63 data-nosnippet>63</a><span class="kw">const </span>ECHO_QUEUE_CAPACITY: usize = <span class="number">8</span>;
+<a href=#64 id=64 data-nosnippet>64</a>
+<a href=#65 id=65 data-nosnippet>65</a><span class="attr">#[derive(Debug, Parser)]
+<a href=#66 id=66 data-nosnippet>66</a>#[command(
+<a href=#67 id=67 data-nosnippet>67</a>    name = <span class="string">"chrysalis"</span>,
+<a href=#68 id=68 data-nosnippet>68</a>    bin_name = <span class="string">"chrysalis"</span>,
+<a href=#69 id=69 data-nosnippet>69</a>    about = <span class="string">"Inspect and interact with Chrysalis process namespaces"
+<a href=#70 id=70 data-nosnippet>70</a></span>)]
+<a href=#71 id=71 data-nosnippet>71</a></span><span class="kw">struct </span>Cli {
+<a href=#72 id=72 data-nosnippet>72</a>    <span class="doccomment">/// Diagnostic verbosity
+<a href=#73 id=73 data-nosnippet>73</a>    </span><span class="attr">#[arg(long, global = <span class="bool-val">true</span>, default_value = <span class="string">"info"</span>)]
+<a href=#74 id=74 data-nosnippet>74</a>    </span>log_level: LevelFilter,
+<a href=#75 id=75 data-nosnippet>75</a>
+<a href=#76 id=76 data-nosnippet>76</a>    <span class="doccomment">/// Cluster locator used by commands without a qualified reference
+<a href=#77 id=77 data-nosnippet>77</a>    </span><span class="attr">#[arg(long, global = <span class="bool-val">true</span>)]
+<a href=#78 id=78 data-nosnippet>78</a>    </span>cluster: <span class="prelude-ty">Option</span>&lt;ClusterLocator&gt;,
+<a href=#79 id=79 data-nosnippet>79</a>
+<a href=#80 id=80 data-nosnippet>80</a>    <span class="doccomment">/// Deprecated alias for `--cluster`
+<a href=#81 id=81 data-nosnippet>81</a>    </span><span class="attr">#[arg(long, global = <span class="bool-val">true</span>, hide = <span class="bool-val">true</span>, conflicts_with = <span class="string">"cluster"</span>)]
+<a href=#82 id=82 data-nosnippet>82</a>    </span>join: <span class="prelude-ty">Option</span>&lt;ClusterLocator&gt;,
+<a href=#83 id=83 data-nosnippet>83</a>
+<a href=#84 id=84 data-nosnippet>84</a>    <span class="doccomment">/// Public datagram carrier to advertise
+<a href=#85 id=85 data-nosnippet>85</a>    </span><span class="attr">#[arg(long, global = <span class="bool-val">true</span>)]
+<a href=#86 id=86 data-nosnippet>86</a>    </span>carrier: <span class="prelude-ty">Option</span>&lt;CarrierSpec&gt;,
+<a href=#87 id=87 data-nosnippet>87</a>
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="doccomment">/// Identity and trust configuration
+<a href=#89 id=89 data-nosnippet>89</a>    </span><span class="attr">#[arg(long, global = <span class="bool-val">true</span>, value_enum)]
+<a href=#90 id=90 data-nosnippet>90</a>    </span>identity: <span class="prelude-ty">Option</span>&lt;IdentityKind&gt;,
+<a href=#91 id=91 data-nosnippet>91</a>
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="doccomment">/// Kubernetes-style process label (`KEY=VALUE`); may be repeated
+<a href=#93 id=93 data-nosnippet>93</a>    </span><span class="attr">#[arg(long = <span class="string">"label"</span>, global = <span class="bool-val">true</span>, value_name = <span class="string">"KEY=VALUE"</span>)]
+<a href=#94 id=94 data-nosnippet>94</a>    </span>labels: Vec&lt;LabelArg&gt;,
+<a href=#95 id=95 data-nosnippet>95</a>
+<a href=#96 id=96 data-nosnippet>96</a>    <span class="attr">#[command(subcommand)]
+<a href=#97 id=97 data-nosnippet>97</a>    </span>command: Command,
+<a href=#98 id=98 data-nosnippet>98</a>}
+<a href=#99 id=99 data-nosnippet>99</a>
+<a href=#100 id=100 data-nosnippet>100</a><span class="attr">#[derive(Clone, Debug, Eq, PartialEq)]
+<a href=#101 id=101 data-nosnippet>101</a></span><span class="kw">struct </span>LabelArg {
+<a href=#102 id=102 data-nosnippet>102</a>    key: LabelKey,
+<a href=#103 id=103 data-nosnippet>103</a>    value: LabelValue,
+<a href=#104 id=104 data-nosnippet>104</a>}
+<a href=#105 id=105 data-nosnippet>105</a>
+<a href=#106 id=106 data-nosnippet>106</a><span class="kw">impl </span>FromStr <span class="kw">for </span>LabelArg {
+<a href=#107 id=107 data-nosnippet>107</a>    <span class="kw">type </span><span class="prelude-val">Err </span>= anyhow::Error;
+<a href=#108 id=108 data-nosnippet>108</a>
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">fn </span>from_str(value: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, <span class="self">Self</span>::Err&gt; {
+<a href=#110 id=110 data-nosnippet>110</a>        <span class="kw">let </span>(key, value) = value
+<a href=#111 id=111 data-nosnippet>111</a>            .split_once(<span class="string">'='</span>)
+<a href=#112 id=112 data-nosnippet>112</a>            .context(<span class="string">"label must have the form KEY=VALUE"</span>)<span class="question-mark">?</span>;
+<a href=#113 id=113 data-nosnippet>113</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#114 id=114 data-nosnippet>114</a>            key: key.parse()<span class="question-mark">?</span>,
+<a href=#115 id=115 data-nosnippet>115</a>            value: value.parse()<span class="question-mark">?</span>,
+<a href=#116 id=116 data-nosnippet>116</a>        })
+<a href=#117 id=117 data-nosnippet>117</a>    }
+<a href=#118 id=118 data-nosnippet>118</a>}
+<a href=#119 id=119 data-nosnippet>119</a>
+<a href=#120 id=120 data-nosnippet>120</a><span class="attr">#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+<a href=#121 id=121 data-nosnippet>121</a></span><span class="kw">enum </span>IdentityKind {
+<a href=#122 id=122 data-nosnippet>122</a>    Ephemeral,
+<a href=#123 id=123 data-nosnippet>123</a>    Meta,
+<a href=#124 id=124 data-nosnippet>124</a>}
+<a href=#125 id=125 data-nosnippet>125</a>
+<a href=#126 id=126 data-nosnippet>126</a><span class="attr">#[derive(Debug, Subcommand)]
+<a href=#127 id=127 data-nosnippet>127</a></span><span class="kw">enum </span>Command {
+<a href=#128 id=128 data-nosnippet>128</a>    <span class="doccomment">/// Serve streams, print received bytes, and echo them to each sender
+<a href=#129 id=129 data-nosnippet>129</a>    </span>Serve,
+<a href=#130 id=130 data-nosnippet>130</a>    <span class="doccomment">/// Copy stdin to a process stream and copy its response to stdout
+<a href=#131 id=131 data-nosnippet>131</a>    </span>Cat {
+<a href=#132 id=132 data-nosnippet>132</a>        <span class="doccomment">/// Process reference (`PID-PREFIX[@LOCATOR]`)
+<a href=#133 id=133 data-nosnippet>133</a>        </span>target: Reference,
+<a href=#134 id=134 data-nosnippet>134</a>    },
+<a href=#135 id=135 data-nosnippet>135</a>    <span class="doccomment">/// List processes visible in the namespace
+<a href=#136 id=136 data-nosnippet>136</a>    </span>Ps {
+<a href=#137 id=137 data-nosnippet>137</a>        <span class="doccomment">/// Cluster locator; overrides `--cluster`
+<a href=#138 id=138 data-nosnippet>138</a>        </span>locator: <span class="prelude-ty">Option</span>&lt;ClusterLocator&gt;,
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="doccomment">/// Display complete 32-digit PIDs
+<a href=#140 id=140 data-nosnippet>140</a>        </span><span class="attr">#[arg(long)]
+<a href=#141 id=141 data-nosnippet>141</a>        </span>full: bool,
+<a href=#142 id=142 data-nosnippet>142</a>    },
+<a href=#143 id=143 data-nosnippet>143</a>    <span class="doccomment">/// Show one complete nameserver entry
+<a href=#144 id=144 data-nosnippet>144</a>    </span>Show {
+<a href=#145 id=145 data-nosnippet>145</a>        <span class="doccomment">/// Process reference (`PID-PREFIX[@LOCATOR]`)
+<a href=#146 id=146 data-nosnippet>146</a>        </span>reference: Reference,
+<a href=#147 id=147 data-nosnippet>147</a>    },
+<a href=#148 id=148 data-nosnippet>148</a>    <span class="doccomment">/// Inspect a local SQLite database
+<a href=#149 id=149 data-nosnippet>149</a>    </span>Sqlite {
+<a href=#150 id=150 data-nosnippet>150</a>        <span class="attr">#[command(subcommand)]
+<a href=#151 id=151 data-nosnippet>151</a>        </span>command: <span class="prelude-ty">Option</span>&lt;SqliteCommand&gt;,
+<a href=#152 id=152 data-nosnippet>152</a>    },
+<a href=#153 id=153 data-nosnippet>153</a>}
+<a href=#154 id=154 data-nosnippet>154</a>
+<a href=#155 id=155 data-nosnippet>155</a><span class="kw">impl </span>Command {
+<a href=#156 id=156 data-nosnippet>156</a>    <span class="kw">const fn </span>label(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str {
+<a href=#157 id=157 data-nosnippet>157</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#158 id=158 data-nosnippet>158</a>            <span class="self">Self</span>::Serve =&gt; <span class="string">"serve"</span>,
+<a href=#159 id=159 data-nosnippet>159</a>            <span class="self">Self</span>::Cat { .. } =&gt; <span class="string">"cat"</span>,
+<a href=#160 id=160 data-nosnippet>160</a>            <span class="self">Self</span>::Ps { .. } =&gt; <span class="string">"ps"</span>,
+<a href=#161 id=161 data-nosnippet>161</a>            <span class="self">Self</span>::Show { .. } =&gt; <span class="string">"show"</span>,
+<a href=#162 id=162 data-nosnippet>162</a>            <span class="self">Self</span>::Sqlite { .. } =&gt; <span class="string">"sqlite"</span>,
+<a href=#163 id=163 data-nosnippet>163</a>        }
+<a href=#164 id=164 data-nosnippet>164</a>    }
+<a href=#165 id=165 data-nosnippet>165</a>
+<a href=#166 id=166 data-nosnippet>166</a>    <span class="kw">fn </span>cluster(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>ClusterLocator&gt; {
+<a href=#167 id=167 data-nosnippet>167</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#168 id=168 data-nosnippet>168</a>            <span class="self">Self</span>::Cat { target } =&gt; target.cluster.as_ref(),
+<a href=#169 id=169 data-nosnippet>169</a>            <span class="self">Self</span>::Ps { locator, .. } =&gt; locator.as_ref(),
+<a href=#170 id=170 data-nosnippet>170</a>            <span class="self">Self</span>::Show { reference } =&gt; reference.cluster.as_ref(),
+<a href=#171 id=171 data-nosnippet>171</a>            <span class="self">Self</span>::Serve | <span class="self">Self</span>::Sqlite { .. } =&gt; <span class="prelude-val">None</span>,
+<a href=#172 id=172 data-nosnippet>172</a>        }
+<a href=#173 id=173 data-nosnippet>173</a>    }
+<a href=#174 id=174 data-nosnippet>174</a>}
+<a href=#175 id=175 data-nosnippet>175</a>
+<a href=#176 id=176 data-nosnippet>176</a><span class="attr">#[derive(Debug, Subcommand)]
+<a href=#177 id=177 data-nosnippet>177</a></span><span class="kw">enum </span>SqliteCommand {
+<a href=#178 id=178 data-nosnippet>178</a>    <span class="doccomment">/// Open an interactive SQLite shell
+<a href=#179 id=179 data-nosnippet>179</a>    </span>Repl {
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="attr">#[arg(default_value = DEFAULT_SQLITE_DATABASE)]
+<a href=#181 id=181 data-nosnippet>181</a>        </span>database: PathBuf,
+<a href=#182 id=182 data-nosnippet>182</a>    },
+<a href=#183 id=183 data-nosnippet>183</a>    <span class="doccomment">/// Execute SQL against a local database file
+<a href=#184 id=184 data-nosnippet>184</a>    </span>Query { database: PathBuf, sql: String },
+<a href=#185 id=185 data-nosnippet>185</a>}
+<a href=#186 id=186 data-nosnippet>186</a>
+<a href=#187 id=187 data-nosnippet>187</a><span class="kw">struct </span>ConnectionArgs {
+<a href=#188 id=188 data-nosnippet>188</a>    join: <span class="prelude-ty">Option</span>&lt;JoinToken&gt;,
+<a href=#189 id=189 data-nosnippet>189</a>    carrier: CarrierSpec,
+<a href=#190 id=190 data-nosnippet>190</a>    identity: IdentityKind,
+<a href=#191 id=191 data-nosnippet>191</a>}
+<a href=#192 id=192 data-nosnippet>192</a>
+<a href=#193 id=193 data-nosnippet>193</a><span class="attr">#[tokio::main]
+<a href=#194 id=194 data-nosnippet>194</a></span><span class="kw">async fn </span>main() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">let </span>cli = Cli::parse();
+<a href=#196 id=196 data-nosnippet>196</a>    tracing_subscriber::fmt()
+<a href=#197 id=197 data-nosnippet>197</a>        .with_max_level(cli.log_level)
+<a href=#198 id=198 data-nosnippet>198</a>        .with_writer(std::io::stderr)
+<a href=#199 id=199 data-nosnippet>199</a>        .try_init()
+<a href=#200 id=200 data-nosnippet>200</a>        .map_err(|error| <span class="macro">anyhow!</span>(<span class="string">"initialize diagnostics: {error}"</span>))<span class="question-mark">?</span>;
+<a href=#201 id=201 data-nosnippet>201</a>    run(cli).<span class="kw">await
+<a href=#202 id=202 data-nosnippet>202</a></span>}
+<a href=#203 id=203 data-nosnippet>203</a>
+<a href=#204 id=204 data-nosnippet>204</a><span class="kw">async fn </span>run(cli: Cli) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="kw">let </span>Cli {
+<a href=#206 id=206 data-nosnippet>206</a>        log_level: <span class="kw">_</span>,
+<a href=#207 id=207 data-nosnippet>207</a>        cluster,
+<a href=#208 id=208 data-nosnippet>208</a>        join,
+<a href=#209 id=209 data-nosnippet>209</a>        carrier,
+<a href=#210 id=210 data-nosnippet>210</a>        identity,
+<a href=#211 id=211 data-nosnippet>211</a>        labels,
+<a href=#212 id=212 data-nosnippet>212</a>        command,
+<a href=#213 id=213 data-nosnippet>213</a>    } = cli;
+<a href=#214 id=214 data-nosnippet>214</a>    <span class="kw">if </span><span class="macro">matches!</span>(<span class="kw-2">&amp;</span>command, Command::Sqlite { .. })
+<a href=#215 id=215 data-nosnippet>215</a>        &amp;&amp; (cluster.is_some()
+<a href=#216 id=216 data-nosnippet>216</a>            || join.is_some()
+<a href=#217 id=217 data-nosnippet>217</a>            || carrier.is_some()
+<a href=#218 id=218 data-nosnippet>218</a>            || identity.is_some()
+<a href=#219 id=219 data-nosnippet>219</a>            || !labels.is_empty())
+<a href=#220 id=220 data-nosnippet>220</a>    {
+<a href=#221 id=221 data-nosnippet>221</a>        <span class="macro">bail!</span>(<span class="string">"SQLite commands do not accept mesh connection options"</span>);
+<a href=#222 id=222 data-nosnippet>222</a>    }
+<a href=#223 id=223 data-nosnippet>223</a>    <span class="kw">let </span>cluster = <span class="kw">match </span>(cluster, join) {
+<a href=#224 id=224 data-nosnippet>224</a>        (<span class="prelude-val">Some</span>(cluster), <span class="prelude-val">None</span>) =&gt; <span class="prelude-val">Some</span>(cluster),
+<a href=#225 id=225 data-nosnippet>225</a>        (<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(cluster)) =&gt; {
+<a href=#226 id=226 data-nosnippet>226</a>            <span class="macro">warn!</span>(<span class="string">"--join is deprecated; use --cluster"</span>);
+<a href=#227 id=227 data-nosnippet>227</a>            <span class="prelude-val">Some</span>(cluster)
+<a href=#228 id=228 data-nosnippet>228</a>        }
+<a href=#229 id=229 data-nosnippet>229</a>        (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>) =&gt; <span class="prelude-val">None</span>,
+<a href=#230 id=230 data-nosnippet>230</a>        (<span class="prelude-val">Some</span>(<span class="kw">_</span>), <span class="prelude-val">Some</span>(<span class="kw">_</span>)) =&gt; <span class="macro">unreachable!</span>(<span class="string">"clap rejects --cluster with --join"</span>),
+<a href=#231 id=231 data-nosnippet>231</a>    };
+<a href=#232 id=232 data-nosnippet>232</a>    <span class="kw">let </span>command = <span class="kw">match </span>command {
+<a href=#233 id=233 data-nosnippet>233</a>        Command::Sqlite { command: <span class="prelude-val">None </span>} =&gt; Command::Sqlite {
+<a href=#234 id=234 data-nosnippet>234</a>            command: <span class="prelude-val">Some</span>(SqliteCommand::Repl {
+<a href=#235 id=235 data-nosnippet>235</a>                database: PathBuf::from(DEFAULT_SQLITE_DATABASE),
+<a href=#236 id=236 data-nosnippet>236</a>            }),
+<a href=#237 id=237 data-nosnippet>237</a>        },
+<a href=#238 id=238 data-nosnippet>238</a>        command =&gt; command,
+<a href=#239 id=239 data-nosnippet>239</a>    };
+<a href=#240 id=240 data-nosnippet>240</a>    <span class="kw">let </span>command = <span class="kw">match </span>command {
+<a href=#241 id=241 data-nosnippet>241</a>        Command::Sqlite {
+<a href=#242 id=242 data-nosnippet>242</a>            command: <span class="prelude-val">Some</span>(SqliteCommand::Query { database, sql }),
+<a href=#243 id=243 data-nosnippet>243</a>        } =&gt; <span class="kw">return </span>sqlite_query(<span class="kw-2">&amp;</span>database, <span class="kw-2">&amp;</span>sql).<span class="kw">await</span>,
+<a href=#244 id=244 data-nosnippet>244</a>        Command::Sqlite {
+<a href=#245 id=245 data-nosnippet>245</a>            command: <span class="prelude-val">Some</span>(SqliteCommand::Repl { database }),
+<a href=#246 id=246 data-nosnippet>246</a>        } =&gt; <span class="kw">return </span>sqlite_repl(<span class="kw-2">&amp;</span>database).<span class="kw">await</span>,
+<a href=#247 id=247 data-nosnippet>247</a>        command =&gt; command,
+<a href=#248 id=248 data-nosnippet>248</a>    };
+<a href=#249 id=249 data-nosnippet>249</a>    <span class="kw">let </span>selected_cluster = command.cluster().cloned().or(cluster);
+<a href=#250 id=250 data-nosnippet>250</a>    <span class="kw">let </span>connection = resolve_connection(selected_cluster, carrier, identity).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#251 id=251 data-nosnippet>251</a>    <span class="kw">let </span>labels = cli_labels(labels, connection.join.is_some(), <span class="kw-2">&amp;</span>command)<span class="question-mark">?</span>;
+<a href=#252 id=252 data-nosnippet>252</a>    <span class="kw">let </span>ConnectionArgs {
+<a href=#253 id=253 data-nosnippet>253</a>        join,
+<a href=#254 id=254 data-nosnippet>254</a>        carrier,
+<a href=#255 id=255 data-nosnippet>255</a>        identity: identity_kind,
+<a href=#256 id=256 data-nosnippet>256</a>    } = connection;
+<a href=#257 id=257 data-nosnippet>257</a>    <span class="kw">let </span>identity = <span class="kw">match </span>identity_kind {
+<a href=#258 id=258 data-nosnippet>258</a>        IdentityKind::Ephemeral =&gt; identity::generate().<span class="kw">await</span><span class="question-mark">?</span>,
+<a href=#259 id=259 data-nosnippet>259</a>        IdentityKind::Meta =&gt; chrysalis_identity_meta::issue_host().<span class="kw">await</span><span class="question-mark">?</span>,
+<a href=#260 id=260 data-nosnippet>260</a>    };
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="kw">let </span>pid = identity.pid();
+<a href=#262 id=262 data-nosnippet>262</a>    <span class="kw">let </span>advertise_to = join.as_ref().map(|parent| <span class="kw">match </span>parent {
+<a href=#263 id=263 data-nosnippet>263</a>        JoinToken::Pinned(parent) =&gt; <span class="kw-2">&amp;</span>parent.address,
+<a href=#264 id=264 data-nosnippet>264</a>        JoinToken::Discover(address) =&gt; address,
+<a href=#265 id=265 data-nosnippet>265</a>    });
+<a href=#266 id=266 data-nosnippet>266</a>    <span class="kw">let </span>bindings = BoundSockets::bind(<span class="kw-2">&amp;</span>carrier, pid, advertise_to).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#267 id=267 data-nosnippet>267</a>    <span class="kw">let </span>address = NodeAddr {
+<a href=#268 id=268 data-nosnippet>268</a>        pid,
+<a href=#269 id=269 data-nosnippet>269</a>        address: bindings.address.clone(),
+<a href=#270 id=270 data-nosnippet>270</a>    };
+<a href=#271 id=271 data-nosnippet>271</a>    <span class="kw">let </span><span class="kw-2">mut </span>config = NodeConfig::new(TransportConfig::new(bindings.socket.clone(), identity))
+<a href=#272 id=272 data-nosnippet>272</a>        .with_labels(labels)
+<a href=#273 id=273 data-nosnippet>273</a>        .with_locators(<span class="macro">vec!</span>[Locator {
+<a href=#274 id=274 data-nosnippet>274</a>            address: bindings.address.datagram_addr(),
+<a href=#275 id=275 data-nosnippet>275</a>            priority: <span class="number">0</span>,
+<a href=#276 id=276 data-nosnippet>276</a>        }]);
+<a href=#277 id=277 data-nosnippet>277</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(parent) = <span class="kw-2">&amp;</span>join {
+<a href=#278 id=278 data-nosnippet>278</a>        <span class="kw">let </span>parent = <span class="kw">match </span>parent {
+<a href=#279 id=279 data-nosnippet>279</a>            JoinToken::Pinned(parent) =&gt; NamespaceConfig::try_new(
+<a href=#280 id=280 data-nosnippet>280</a>                parent.pid,
+<a href=#281 id=281 data-nosnippet>281</a>                <span class="macro">vec!</span>[ParentEndpoint::new(parent.address.datagram_addr())],
+<a href=#282 id=282 data-nosnippet>282</a>            )<span class="question-mark">?</span>,
+<a href=#283 id=283 data-nosnippet>283</a>            JoinToken::Discover(address) =&gt; {
+<a href=#284 id=284 data-nosnippet>284</a>                NamespaceConfig::try_discover(<span class="macro">vec!</span>[ParentEndpoint::new(address.datagram_addr())])<span class="question-mark">?
+<a href=#285 id=285 data-nosnippet>285</a>            </span>}
+<a href=#286 id=286 data-nosnippet>286</a>        };
+<a href=#287 id=287 data-nosnippet>287</a>        config = config.with_parent(parent);
+<a href=#288 id=288 data-nosnippet>288</a>    }
+<a href=#289 id=289 data-nosnippet>289</a>    <span class="kw">let </span>node = Arc::new(Node::create(config)<span class="question-mark">?</span>);
+<a href=#290 id=290 data-nosnippet>290</a>    wait_until_ready(<span class="kw-2">&amp;</span>node).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">let </span>result = <span class="kw">match </span>command {
+<a href=#292 id=292 data-nosnippet>292</a>        Command::Serve =&gt; serve(node.clone(), address).<span class="kw">await</span>,
+<a href=#293 id=293 data-nosnippet>293</a>        Command::Cat { target } =&gt; cat(<span class="kw-2">&amp;</span>node, target).<span class="kw">await</span>,
+<a href=#294 id=294 data-nosnippet>294</a>        Command::Ps { full, .. } =&gt; ps(<span class="kw-2">&amp;</span>node, full).<span class="kw">await</span>,
+<a href=#295 id=295 data-nosnippet>295</a>        Command::Show { reference } =&gt; show(<span class="kw-2">&amp;</span>node, reference).<span class="kw">await</span>,
+<a href=#296 id=296 data-nosnippet>296</a>        Command::Sqlite { .. } =&gt; <span class="macro">unreachable!</span>(<span class="string">"SQLite commands returned before node construction"</span>),
+<a href=#297 id=297 data-nosnippet>297</a>    };
+<a href=#298 id=298 data-nosnippet>298</a>    node.shutdown();
+<a href=#299 id=299 data-nosnippet>299</a>    node.join().<span class="kw">await</span>;
+<a href=#300 id=300 data-nosnippet>300</a>    drop(bindings);
+<a href=#301 id=301 data-nosnippet>301</a>    result
+<a href=#302 id=302 data-nosnippet>302</a>}
+<a href=#303 id=303 data-nosnippet>303</a>
+<a href=#304 id=304 data-nosnippet>304</a><span class="kw">fn </span>cli_labels(labels: Vec&lt;LabelArg&gt;, joined: bool, command: <span class="kw-2">&amp;</span>Command) -&gt; <span class="prelude-ty">Result</span>&lt;Labels&gt; {
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="kw">let </span>automatic = [
+<a href=#306 id=306 data-nosnippet>306</a>        (<span class="string">"client"</span>.to_owned(), <span class="string">"chrysalis"</span>.to_owned()),
+<a href=#307 id=307 data-nosnippet>307</a>        (<span class="string">"command"</span>.to_owned(), command.label().to_owned()),
+<a href=#308 id=308 data-nosnippet>308</a>        (
+<a href=#309 id=309 data-nosnippet>309</a>            <span class="string">"role"</span>.to_owned(),
+<a href=#310 id=310 data-nosnippet>310</a>            <span class="kw">if </span>joined { <span class="string">"leaf" </span>} <span class="kw">else </span>{ <span class="string">"root" </span>}.to_owned(),
+<a href=#311 id=311 data-nosnippet>311</a>        ),
+<a href=#312 id=312 data-nosnippet>312</a>    ];
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="prelude-val">Ok</span>(Labels::try_from_iter(
+<a href=#314 id=314 data-nosnippet>314</a>        automatic.into_iter().chain(
+<a href=#315 id=315 data-nosnippet>315</a>            labels
+<a href=#316 id=316 data-nosnippet>316</a>                .into_iter()
+<a href=#317 id=317 data-nosnippet>317</a>                .map(|label| (label.key.to_string(), label.value.to_string())),
+<a href=#318 id=318 data-nosnippet>318</a>        ),
+<a href=#319 id=319 data-nosnippet>319</a>    )<span class="question-mark">?</span>)
+<a href=#320 id=320 data-nosnippet>320</a>}
+<a href=#321 id=321 data-nosnippet>321</a>
+<a href=#322 id=322 data-nosnippet>322</a><span class="kw">async fn </span>resolve_connection(
+<a href=#323 id=323 data-nosnippet>323</a>    cluster: <span class="prelude-ty">Option</span>&lt;ClusterLocator&gt;,
+<a href=#324 id=324 data-nosnippet>324</a>    carrier: <span class="prelude-ty">Option</span>&lt;CarrierSpec&gt;,
+<a href=#325 id=325 data-nosnippet>325</a>    identity: <span class="prelude-ty">Option</span>&lt;IdentityKind&gt;,
+<a href=#326 id=326 data-nosnippet>326</a>) -&gt; <span class="prelude-ty">Result</span>&lt;ConnectionArgs&gt; {
+<a href=#327 id=327 data-nosnippet>327</a>    <span class="kw">let </span>(join, resolved) = <span class="kw">match </span>cluster {
+<a href=#328 id=328 data-nosnippet>328</a>        <span class="prelude-val">Some</span>(ClusterLocator::Direct(join)) =&gt; (<span class="prelude-val">Some</span>(join), <span class="prelude-val">None</span>),
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="prelude-val">Some</span>(ClusterLocator::Resolver(resolver)) =&gt; {
+<a href=#330 id=330 data-nosnippet>330</a>            <span class="kw">let </span>resolved = resolver.resolve().<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#331 id=331 data-nosnippet>331</a>            <span class="kw">let </span>join = JoinToken::Discover(<span class="kw">crate</span>::address::CarrierAddr::Udp(resolved.join()));
+<a href=#332 id=332 data-nosnippet>332</a>            (<span class="prelude-val">Some</span>(join), <span class="prelude-val">Some</span>(resolved))
+<a href=#333 id=333 data-nosnippet>333</a>        }
+<a href=#334 id=334 data-nosnippet>334</a>        <span class="prelude-val">None </span>=&gt; (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>),
+<a href=#335 id=335 data-nosnippet>335</a>    };
+<a href=#336 id=336 data-nosnippet>336</a>    <span class="kw">let </span>carrier = <span class="kw">match </span>carrier {
+<a href=#337 id=337 data-nosnippet>337</a>        <span class="prelude-val">Some</span>(carrier) =&gt; carrier,
+<a href=#338 id=338 data-nosnippet>338</a>        <span class="prelude-val">None </span>=&gt; resolved
+<a href=#339 id=339 data-nosnippet>339</a>            .as_ref()
+<a href=#340 id=340 data-nosnippet>340</a>            .map(|resolved| CarrierSpec::Udp(resolved.carrier().to_string()))
+<a href=#341 id=341 data-nosnippet>341</a>            .unwrap_or_else(|| CarrierSpec::Udp(<span class="string">"127.0.0.1:0"</span>.into())),
+<a href=#342 id=342 data-nosnippet>342</a>    };
+<a href=#343 id=343 data-nosnippet>343</a>    <span class="kw">let </span>identity = identity
+<a href=#344 id=344 data-nosnippet>344</a>        .or_else(|| resolved.as_ref().map(|resolved| resolved.identity().into()))
+<a href=#345 id=345 data-nosnippet>345</a>        .unwrap_or(IdentityKind::Ephemeral);
+<a href=#346 id=346 data-nosnippet>346</a>    <span class="prelude-val">Ok</span>(ConnectionArgs {
+<a href=#347 id=347 data-nosnippet>347</a>        join,
+<a href=#348 id=348 data-nosnippet>348</a>        carrier,
+<a href=#349 id=349 data-nosnippet>349</a>        identity,
+<a href=#350 id=350 data-nosnippet>350</a>    })
+<a href=#351 id=351 data-nosnippet>351</a>}
+<a href=#352 id=352 data-nosnippet>352</a>
+<a href=#353 id=353 data-nosnippet>353</a><span class="kw">impl </span>From&lt;IdentityProvider&gt; <span class="kw">for </span>IdentityKind {
+<a href=#354 id=354 data-nosnippet>354</a>    <span class="kw">fn </span>from(provider: IdentityProvider) -&gt; <span class="self">Self </span>{
+<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw">match </span>provider {
+<a href=#356 id=356 data-nosnippet>356</a>            IdentityProvider::Meta =&gt; <span class="self">Self</span>::Meta,
+<a href=#357 id=357 data-nosnippet>357</a>        }
+<a href=#358 id=358 data-nosnippet>358</a>    }
+<a href=#359 id=359 data-nosnippet>359</a>}
+<a href=#360 id=360 data-nosnippet>360</a>
+<a href=#361 id=361 data-nosnippet>361</a><span class="kw">async fn </span>open_sqlite(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;Connection&gt; {
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="kw">let </span>path = path
+<a href=#363 id=363 data-nosnippet>363</a>        .to_str()
+<a href=#364 id=364 data-nosnippet>364</a>        .with_context(|| <span class="macro">format!</span>(<span class="string">"database path is not UTF-8: {}"</span>, path.display()))<span class="question-mark">?</span>;
+<a href=#365 id=365 data-nosnippet>365</a>    <span class="kw">let </span>database = Builder::new_local(path)
+<a href=#366 id=366 data-nosnippet>366</a>        .build()
+<a href=#367 id=367 data-nosnippet>367</a>        .<span class="kw">await
+<a href=#368 id=368 data-nosnippet>368</a>        </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"open SQLite database {path}"</span>))<span class="question-mark">?</span>;
+<a href=#369 id=369 data-nosnippet>369</a>    database
+<a href=#370 id=370 data-nosnippet>370</a>        .connect()
+<a href=#371 id=371 data-nosnippet>371</a>        .with_context(|| <span class="macro">format!</span>(<span class="string">"connect to SQLite database {path}"</span>))
+<a href=#372 id=372 data-nosnippet>372</a>}
+<a href=#373 id=373 data-nosnippet>373</a>
+<a href=#374 id=374 data-nosnippet>374</a><span class="kw">async fn </span>sqlite_query(database: <span class="kw-2">&amp;</span>Path, sql: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">let </span>connection = open_sqlite(database).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#376 id=376 data-nosnippet>376</a>    <span class="kw">let </span>output = sqlite_shell::execute(<span class="kw-2">&amp;</span>connection, sql)
+<a href=#377 id=377 data-nosnippet>377</a>        .<span class="kw">await
+<a href=#378 id=378 data-nosnippet>378</a>        </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"execute SQL against {}"</span>, database.display()))<span class="question-mark">?</span>;
+<a href=#379 id=379 data-nosnippet>379</a>    <span class="macro">print!</span>(<span class="string">"{output}"</span>);
+<a href=#380 id=380 data-nosnippet>380</a>    std::io::stdout()
+<a href=#381 id=381 data-nosnippet>381</a>        .flush()
+<a href=#382 id=382 data-nosnippet>382</a>        .context(<span class="string">"flush SQLite query output"</span>)<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>    <span class="prelude-val">Ok</span>(())
+<a href=#384 id=384 data-nosnippet>384</a>}
+<a href=#385 id=385 data-nosnippet>385</a>
+<a href=#386 id=386 data-nosnippet>386</a><span class="kw">async fn </span>sqlite_repl(database: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#387 id=387 data-nosnippet>387</a>    <span class="kw">let </span>connection = open_sqlite(database).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#388 id=388 data-nosnippet>388</a>    sqlite_shell::run(<span class="kw-2">&amp;</span>connection).<span class="kw">await
+<a href=#389 id=389 data-nosnippet>389</a></span>}
+<a href=#390 id=390 data-nosnippet>390</a>
+<a href=#391 id=391 data-nosnippet>391</a><span class="kw">async fn </span>wait_until_ready(node: <span class="kw-2">&amp;</span>Node) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#392 id=392 data-nosnippet>392</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">mut </span>parent) = node.subscribe_parent() <span class="kw">else </span>{
+<a href=#393 id=393 data-nosnippet>393</a>        <span class="macro">info!</span>(pid = %format_pid(node.pid()), <span class="string">"started root"</span>);
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#395 id=395 data-nosnippet>395</a>    };
+<a href=#396 id=396 data-nosnippet>396</a>    <span class="kw">loop </span>{
+<a href=#397 id=397 data-nosnippet>397</a>        <span class="kw">let </span>status = parent.borrow().clone();
+<a href=#398 id=398 data-nosnippet>398</a>        <span class="kw">match </span>status {
+<a href=#399 id=399 data-nosnippet>399</a>            ParentManagerStatus::Connected { peer, address, .. } =&gt; {
+<a href=#400 id=400 data-nosnippet>400</a>                <span class="macro">info!</span>(
+<a href=#401 id=401 data-nosnippet>401</a>                    peer = %format_pid(peer),
+<a href=#402 id=402 data-nosnippet>402</a>                    address = %format_datagram_addr(<span class="kw-2">&amp;</span>address),
+<a href=#403 id=403 data-nosnippet>403</a>                    <span class="string">"joined parent"
+<a href=#404 id=404 data-nosnippet>404</a>                </span>);
+<a href=#405 id=405 data-nosnippet>405</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#406 id=406 data-nosnippet>406</a>            }
+<a href=#407 id=407 data-nosnippet>407</a>            ParentManagerStatus::Stopped =&gt; <span class="macro">anyhow::bail!</span>(<span class="string">"parent manager stopped while joining"</span>),
+<a href=#408 id=408 data-nosnippet>408</a>            ParentManagerStatus::Failed { error } =&gt; <span class="macro">anyhow::bail!</span>(error),
+<a href=#409 id=409 data-nosnippet>409</a>            ParentManagerStatus::Connecting =&gt; {}
+<a href=#410 id=410 data-nosnippet>410</a>        }
+<a href=#411 id=411 data-nosnippet>411</a>        <span class="macro">tokio::select!</span> {
+<a href=#412 id=412 data-nosnippet>412</a>            result = parent.changed() =&gt; {
+<a href=#413 id=413 data-nosnippet>413</a>                result.context(<span class="string">"parent manager stopped while joining"</span>)<span class="question-mark">?</span>;
+<a href=#414 id=414 data-nosnippet>414</a>            }
+<a href=#415 id=415 data-nosnippet>415</a>            result = tokio::signal::ctrl_c() =&gt; {
+<a href=#416 id=416 data-nosnippet>416</a>                result.context(<span class="string">"wait for interrupt"</span>)<span class="question-mark">?</span>;
+<a href=#417 id=417 data-nosnippet>417</a>                <span class="macro">anyhow::bail!</span>(<span class="string">"interrupted while joining parent"</span>);
+<a href=#418 id=418 data-nosnippet>418</a>            }
+<a href=#419 id=419 data-nosnippet>419</a>        }
+<a href=#420 id=420 data-nosnippet>420</a>    }
+<a href=#421 id=421 data-nosnippet>421</a>}
+<a href=#422 id=422 data-nosnippet>422</a>
+<a href=#423 id=423 data-nosnippet>423</a><span class="kw">async fn </span>serve(node: Arc&lt;Node&gt;, address: NodeAddr) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#424 id=424 data-nosnippet>424</a>    <span class="macro">println!</span>(<span class="string">"{address}"</span>);
+<a href=#425 id=425 data-nosnippet>425</a>    std::io::stdout().flush().context(<span class="string">"flush join token"</span>)<span class="question-mark">?</span>;
+<a href=#426 id=426 data-nosnippet>426</a>    <span class="macro">info!</span>(pid = %format_pid(node.pid()), address = %address.address, <span class="string">"serving streams"</span>);
+<a href=#427 id=427 data-nosnippet>427</a>    <span class="kw">let </span><span class="kw-2">mut </span>streams = JoinSet::new();
+<a href=#428 id=428 data-nosnippet>428</a>    <span class="kw">loop </span>{
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="macro">tokio::select!</span> {
+<a href=#430 id=430 data-nosnippet>430</a>            incoming = node.accept() =&gt; {
+<a href=#431 id=431 data-nosnippet>431</a>                <span class="kw">let </span>incoming = incoming.context(<span class="string">"accept application stream"</span>)<span class="question-mark">?</span>;
+<a href=#432 id=432 data-nosnippet>432</a>                <span class="macro">info!</span>(source = %format_pid(incoming.source()), <span class="string">"accepted stream"</span>);
+<a href=#433 id=433 data-nosnippet>433</a>                streams.spawn(handle_stream(incoming));
+<a href=#434 id=434 data-nosnippet>434</a>            }
+<a href=#435 id=435 data-nosnippet>435</a>            completed = streams.join_next(), <span class="kw">if </span>!streams.is_empty() =&gt; {
+<a href=#436 id=436 data-nosnippet>436</a>                <span class="kw">match </span>completed.expect(<span class="string">"stream set is not empty"</span>) {
+<a href=#437 id=437 data-nosnippet>437</a>                    <span class="prelude-val">Ok</span>(<span class="prelude-val">Ok</span>(())) =&gt; {}
+<a href=#438 id=438 data-nosnippet>438</a>                    <span class="prelude-val">Ok</span>(<span class="prelude-val">Err</span>(error)) =&gt; <span class="macro">error!</span>(%error, <span class="string">"stream failed"</span>),
+<a href=#439 id=439 data-nosnippet>439</a>                    <span class="prelude-val">Err</span>(error) =&gt; <span class="macro">error!</span>(%error, <span class="string">"stream task failed"</span>),
+<a href=#440 id=440 data-nosnippet>440</a>                }
+<a href=#441 id=441 data-nosnippet>441</a>            }
+<a href=#442 id=442 data-nosnippet>442</a>            result = tokio::signal::ctrl_c() =&gt; {
+<a href=#443 id=443 data-nosnippet>443</a>                result.context(<span class="string">"wait for interrupt"</span>)<span class="question-mark">?</span>;
+<a href=#444 id=444 data-nosnippet>444</a>                <span class="macro">info!</span>(pid = %format_pid(node.pid()), <span class="string">"shutting down"</span>);
+<a href=#445 id=445 data-nosnippet>445</a>                <span class="kw">break</span>;
+<a href=#446 id=446 data-nosnippet>446</a>            }
+<a href=#447 id=447 data-nosnippet>447</a>        }
+<a href=#448 id=448 data-nosnippet>448</a>    }
+<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(result) = streams.join_next().<span class="kw">await </span>{
+<a href=#450 id=450 data-nosnippet>450</a>        <span class="kw">match </span>result {
+<a href=#451 id=451 data-nosnippet>451</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Ok</span>(())) =&gt; {}
+<a href=#452 id=452 data-nosnippet>452</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Err</span>(error)) =&gt; <span class="macro">error!</span>(%error, <span class="string">"stream failed during shutdown"</span>),
+<a href=#453 id=453 data-nosnippet>453</a>            <span class="prelude-val">Err</span>(error) =&gt; <span class="macro">error!</span>(%error, <span class="string">"stream task failed during shutdown"</span>),
+<a href=#454 id=454 data-nosnippet>454</a>        }
+<a href=#455 id=455 data-nosnippet>455</a>    }
+<a href=#456 id=456 data-nosnippet>456</a>    <span class="prelude-val">Ok</span>(())
+<a href=#457 id=457 data-nosnippet>457</a>}
+<a href=#458 id=458 data-nosnippet>458</a>
+<a href=#459 id=459 data-nosnippet>459</a><span class="kw">async fn </span>handle_stream(incoming: IncomingStream) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#460 id=460 data-nosnippet>460</a>    <span class="kw">let </span>source = incoming.source();
+<a href=#461 id=461 data-nosnippet>461</a>    <span class="kw">let </span>(<span class="kw">_</span>, stream) = incoming.into_parts();
+<a href=#462 id=462 data-nosnippet>462</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>send, <span class="kw-2">mut </span>recv) = stream.into_parts();
+<a href=#463 id=463 data-nosnippet>463</a>    <span class="kw">let </span>(echo_sender, <span class="kw-2">mut </span>echo_receiver) = mpsc::channel::&lt;Vec&lt;u8&gt;&gt;(ECHO_QUEUE_CAPACITY);
+<a href=#464 id=464 data-nosnippet>464</a>    <span class="kw">let </span><span class="kw-2">mut </span>echo_task = tokio::spawn(<span class="kw">async move </span>{
+<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">while let </span><span class="prelude-val">Some</span>(bytes) = echo_receiver.recv().<span class="kw">await </span>{
+<a href=#466 id=466 data-nosnippet>466</a>            send.write_all(<span class="kw-2">&amp;</span>bytes)
+<a href=#467 id=467 data-nosnippet>467</a>                .<span class="kw">await
+<a href=#468 id=468 data-nosnippet>468</a>                </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"echo stream to {}"</span>, format_pid(source)))<span class="question-mark">?</span>;
+<a href=#469 id=469 data-nosnippet>469</a>        }
+<a href=#470 id=470 data-nosnippet>470</a>        send.finish().<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#471 id=471 data-nosnippet>471</a>        <span class="prelude-ty">Result</span>::&lt;()&gt;::Ok(())
+<a href=#472 id=472 data-nosnippet>472</a>    });
+<a href=#473 id=473 data-nosnippet>473</a>    <span class="kw">let </span><span class="kw-2">mut </span>stdout = tokio::io::stdout();
+<a href=#474 id=474 data-nosnippet>474</a>    <span class="kw">let </span><span class="kw-2">mut </span>buffer = [<span class="number">0</span>; <span class="number">16 </span>* <span class="number">1024</span>];
+<a href=#475 id=475 data-nosnippet>475</a>    <span class="kw">loop </span>{
+<a href=#476 id=476 data-nosnippet>476</a>        <span class="kw">let </span>length = <span class="macro">tokio::select!</span> {
+<a href=#477 id=477 data-nosnippet>477</a>            result = AsyncReadExt::read(<span class="kw-2">&amp;mut </span>recv, <span class="kw-2">&amp;mut </span>buffer) =&gt; {
+<a href=#478 id=478 data-nosnippet>478</a>                result.with_context(|| <span class="macro">format!</span>(<span class="string">"read stream from {}"</span>, format_pid(source)))<span class="question-mark">?
+<a href=#479 id=479 data-nosnippet>479</a>            </span>}
+<a href=#480 id=480 data-nosnippet>480</a>            result = <span class="kw-2">&amp;mut </span>echo_task =&gt; {
+<a href=#481 id=481 data-nosnippet>481</a>                <span class="kw">return </span>result.context(<span class="string">"join echo writer task"</span>)<span class="question-mark">?</span>;
+<a href=#482 id=482 data-nosnippet>482</a>            }
+<a href=#483 id=483 data-nosnippet>483</a>        };
+<a href=#484 id=484 data-nosnippet>484</a>        <span class="kw">if </span>length == <span class="number">0 </span>{
+<a href=#485 id=485 data-nosnippet>485</a>            <span class="kw">break</span>;
+<a href=#486 id=486 data-nosnippet>486</a>        }
+<a href=#487 id=487 data-nosnippet>487</a>        stdout.write_all(<span class="kw-2">&amp;</span>buffer[..length]).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#488 id=488 data-nosnippet>488</a>        stdout.flush().<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#489 id=489 data-nosnippet>489</a>        <span class="kw">if </span>echo_sender.send(buffer[..length].to_vec()).<span class="kw">await</span>.is_err() {
+<a href=#490 id=490 data-nosnippet>490</a>            <span class="kw">return </span>echo_task.<span class="kw">await</span>.context(<span class="string">"join echo writer task"</span>)<span class="question-mark">?</span>;
+<a href=#491 id=491 data-nosnippet>491</a>        }
+<a href=#492 id=492 data-nosnippet>492</a>    }
+<a href=#493 id=493 data-nosnippet>493</a>    drop(echo_sender);
+<a href=#494 id=494 data-nosnippet>494</a>    echo_task.<span class="kw">await</span>.context(<span class="string">"join echo writer task"</span>)<span class="question-mark">??</span>;
+<a href=#495 id=495 data-nosnippet>495</a>    <span class="macro">info!</span>(source = %format_pid(source), <span class="string">"closed stream"</span>);
+<a href=#496 id=496 data-nosnippet>496</a>    <span class="prelude-val">Ok</span>(())
+<a href=#497 id=497 data-nosnippet>497</a>}
+<a href=#498 id=498 data-nosnippet>498</a>
+<a href=#499 id=499 data-nosnippet>499</a><span class="kw">async fn </span>cat(node: <span class="kw-2">&amp;</span>Node, target: Reference) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#500 id=500 data-nosnippet>500</a>    <span class="kw">let </span>target = node
+<a href=#501 id=501 data-nosnippet>501</a>        .expand_pid(target.pid, ResolveConsistency::Refresh)
+<a href=#502 id=502 data-nosnippet>502</a>        .<span class="kw">await
+<a href=#503 id=503 data-nosnippet>503</a>        </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"resolve PID prefix {}"</span>, target.pid))<span class="question-mark">?</span>;
+<a href=#504 id=504 data-nosnippet>504</a>    <span class="kw">let </span>stream = node
+<a href=#505 id=505 data-nosnippet>505</a>        .dial(target, ResolveConsistency::Refresh)
+<a href=#506 id=506 data-nosnippet>506</a>        .<span class="kw">await
+<a href=#507 id=507 data-nosnippet>507</a>        </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"dial {}"</span>, format_pid(target)))<span class="question-mark">?</span>;
+<a href=#508 id=508 data-nosnippet>508</a>    <span class="macro">info!</span>(target = %format_pid(target), <span class="string">"connected stream"</span>);
+<a href=#509 id=509 data-nosnippet>509</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>send, <span class="kw-2">mut </span>recv) = stream.into_parts();
+<a href=#510 id=510 data-nosnippet>510</a>    <span class="kw">let </span><span class="kw-2">mut </span>stdin = tokio::io::stdin();
+<a href=#511 id=511 data-nosnippet>511</a>    <span class="kw">let </span><span class="kw-2">mut </span>stdout = tokio::io::stdout();
+<a href=#512 id=512 data-nosnippet>512</a>    <span class="kw">let </span>upload = <span class="kw">async </span>{
+<a href=#513 id=513 data-nosnippet>513</a>        tokio::io::copy(<span class="kw-2">&amp;mut </span>stdin, <span class="kw-2">&amp;mut </span>send).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#514 id=514 data-nosnippet>514</a>        send.finish().<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#515 id=515 data-nosnippet>515</a>        <span class="prelude-ty">Result</span>::&lt;()&gt;::Ok(())
+<a href=#516 id=516 data-nosnippet>516</a>    };
+<a href=#517 id=517 data-nosnippet>517</a>    <span class="kw">let </span>download = <span class="kw">async </span>{
+<a href=#518 id=518 data-nosnippet>518</a>        tokio::io::copy(<span class="kw-2">&amp;mut </span>recv, <span class="kw-2">&amp;mut </span>stdout).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#519 id=519 data-nosnippet>519</a>        stdout.flush().<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#520 id=520 data-nosnippet>520</a>        <span class="prelude-ty">Result</span>::&lt;()&gt;::Ok(())
+<a href=#521 id=521 data-nosnippet>521</a>    };
+<a href=#522 id=522 data-nosnippet>522</a>    <span class="macro">tokio::try_join!</span>(upload, download)<span class="question-mark">?</span>;
+<a href=#523 id=523 data-nosnippet>523</a>    <span class="prelude-val">Ok</span>(())
+<a href=#524 id=524 data-nosnippet>524</a>}
+<a href=#525 id=525 data-nosnippet>525</a>
+<a href=#526 id=526 data-nosnippet>526</a><span class="kw">async fn </span>show(node: <span class="kw-2">&amp;</span>Node, reference: Reference) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#527 id=527 data-nosnippet>527</a>    <span class="kw">let </span>prefix = reference.pid;
+<a href=#528 id=528 data-nosnippet>528</a>    <span class="kw">let </span>pid = node
+<a href=#529 id=529 data-nosnippet>529</a>        .expand_pid(prefix, ResolveConsistency::Refresh)
+<a href=#530 id=530 data-nosnippet>530</a>        .<span class="kw">await
+<a href=#531 id=531 data-nosnippet>531</a>        </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"resolve PID prefix {prefix}"</span>))<span class="question-mark">?</span>;
+<a href=#532 id=532 data-nosnippet>532</a>    <span class="kw">let </span>Resolution::Found { entry, .. } = node
+<a href=#533 id=533 data-nosnippet>533</a>        .resolve(pid, ResolveConsistency::Refresh)
+<a href=#534 id=534 data-nosnippet>534</a>        .<span class="kw">await
+<a href=#535 id=535 data-nosnippet>535</a>        </span>.with_context(|| <span class="macro">format!</span>(<span class="string">"resolve process {}"</span>, format_pid(pid)))<span class="question-mark">?
+<a href=#536 id=536 data-nosnippet>536</a>    </span><span class="kw">else </span>{
+<a href=#537 id=537 data-nosnippet>537</a>        <span class="macro">anyhow::bail!</span>(<span class="string">"process disappeared while resolving {}"</span>, format_pid(pid));
+<a href=#538 id=538 data-nosnippet>538</a>    };
+<a href=#539 id=539 data-nosnippet>539</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, format_process_entry(entry));
+<a href=#540 id=540 data-nosnippet>540</a>    std::io::stdout().flush().context(<span class="string">"flush process entry"</span>)<span class="question-mark">?</span>;
+<a href=#541 id=541 data-nosnippet>541</a>    <span class="prelude-val">Ok</span>(())
+<a href=#542 id=542 data-nosnippet>542</a>}
+<a href=#543 id=543 data-nosnippet>543</a>
+<a href=#544 id=544 data-nosnippet>544</a><span class="kw">async fn </span>ps(node: <span class="kw-2">&amp;</span>Node, full: bool) -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#545 id=545 data-nosnippet>545</a>    <span class="kw">let </span>entries = node
+<a href=#546 id=546 data-nosnippet>546</a>        .enumerate(ResolveConsistency::Refresh)
+<a href=#547 id=547 data-nosnippet>547</a>        .<span class="kw">await
+<a href=#548 id=548 data-nosnippet>548</a>        </span>.context(<span class="string">"enumerate namespace"</span>)<span class="question-mark">?</span>;
+<a href=#549 id=549 data-nosnippet>549</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, format_process_table(entries, full));
+<a href=#550 id=550 data-nosnippet>550</a>    std::io::stdout().flush().context(<span class="string">"flush process table"</span>)<span class="question-mark">?</span>;
+<a href=#551 id=551 data-nosnippet>551</a>    <span class="prelude-val">Ok</span>(())
+<a href=#552 id=552 data-nosnippet>552</a>}
+<a href=#553 id=553 data-nosnippet>553</a>
+<a href=#554 id=554 data-nosnippet>554</a><span class="kw">fn </span>format_process_table(<span class="kw-2">mut </span>entries: Vec&lt;ProcEntry&gt;, full: bool) -&gt; String {
+<a href=#555 id=555 data-nosnippet>555</a>    entries.sort_by_key(|entry| entry.pid);
+<a href=#556 id=556 data-nosnippet>556</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows = Vec::new();
+<a href=#557 id=557 data-nosnippet>557</a>    <span class="kw">for </span>entry <span class="kw">in </span>entries {
+<a href=#558 id=558 data-nosnippet>558</a>        <span class="kw">let </span>pid = format_pid(entry.pid);
+<a href=#559 id=559 data-nosnippet>559</a>        <span class="kw">let </span>pid = <span class="kw">if </span>full { pid } <span class="kw">else </span>{ pid[..<span class="number">8</span>].to_owned() };
+<a href=#560 id=560 data-nosnippet>560</a>        <span class="kw">let </span>labels = <span class="kw">if </span>entry.labels.is_empty() {
+<a href=#561 id=561 data-nosnippet>561</a>            <span class="string">"-"</span>.to_owned()
+<a href=#562 id=562 data-nosnippet>562</a>        } <span class="kw">else </span>{
+<a href=#563 id=563 data-nosnippet>563</a>            entry
+<a href=#564 id=564 data-nosnippet>564</a>                .labels
+<a href=#565 id=565 data-nosnippet>565</a>                .iter()
+<a href=#566 id=566 data-nosnippet>566</a>                .map(|(key, value)| <span class="macro">format!</span>(<span class="string">"{key}={value}"</span>))
+<a href=#567 id=567 data-nosnippet>567</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
+<a href=#568 id=568 data-nosnippet>568</a>                .join(<span class="string">","</span>)
+<a href=#569 id=569 data-nosnippet>569</a>        };
+<a href=#570 id=570 data-nosnippet>570</a>        <span class="kw">if </span>entry.locators.is_empty() {
+<a href=#571 id=571 data-nosnippet>571</a>            rows.push((pid, <span class="string">"-"</span>.to_owned(), labels, <span class="string">"-"</span>.to_owned()));
+<a href=#572 id=572 data-nosnippet>572</a>            <span class="kw">continue</span>;
+<a href=#573 id=573 data-nosnippet>573</a>        }
+<a href=#574 id=574 data-nosnippet>574</a>        <span class="kw">let </span><span class="kw-2">mut </span>locators = entry.locators;
+<a href=#575 id=575 data-nosnippet>575</a>        locators.sort_by_key(|locator| locator.priority);
+<a href=#576 id=576 data-nosnippet>576</a>        <span class="kw">for </span>locator <span class="kw">in </span>locators {
+<a href=#577 id=577 data-nosnippet>577</a>            rows.push((
+<a href=#578 id=578 data-nosnippet>578</a>                pid.clone(),
+<a href=#579 id=579 data-nosnippet>579</a>                locator.priority.to_string(),
+<a href=#580 id=580 data-nosnippet>580</a>                labels.clone(),
+<a href=#581 id=581 data-nosnippet>581</a>                format_datagram_addr(<span class="kw-2">&amp;</span>locator.address),
+<a href=#582 id=582 data-nosnippet>582</a>            ));
+<a href=#583 id=583 data-nosnippet>583</a>        }
+<a href=#584 id=584 data-nosnippet>584</a>    }
+<a href=#585 id=585 data-nosnippet>585</a>
+<a href=#586 id=586 data-nosnippet>586</a>    <span class="kw">let </span>pid_width = rows
+<a href=#587 id=587 data-nosnippet>587</a>        .iter()
+<a href=#588 id=588 data-nosnippet>588</a>        .map(|(pid, <span class="kw">_</span>, <span class="kw">_</span>, <span class="kw">_</span>)| pid.len())
+<a href=#589 id=589 data-nosnippet>589</a>        .max()
+<a href=#590 id=590 data-nosnippet>590</a>        .unwrap_or(<span class="number">0</span>)
+<a href=#591 id=591 data-nosnippet>591</a>        .max(<span class="string">"PID"</span>.len());
+<a href=#592 id=592 data-nosnippet>592</a>    <span class="kw">let </span>priority_width = rows
+<a href=#593 id=593 data-nosnippet>593</a>        .iter()
+<a href=#594 id=594 data-nosnippet>594</a>        .map(|(<span class="kw">_</span>, priority, <span class="kw">_</span>, <span class="kw">_</span>)| priority.len())
+<a href=#595 id=595 data-nosnippet>595</a>        .max()
+<a href=#596 id=596 data-nosnippet>596</a>        .unwrap_or(<span class="number">0</span>)
+<a href=#597 id=597 data-nosnippet>597</a>        .max(<span class="string">"PRIORITY"</span>.len());
+<a href=#598 id=598 data-nosnippet>598</a>    <span class="kw">let </span>labels_width = rows
+<a href=#599 id=599 data-nosnippet>599</a>        .iter()
+<a href=#600 id=600 data-nosnippet>600</a>        .map(|(<span class="kw">_</span>, <span class="kw">_</span>, labels, <span class="kw">_</span>)| labels.len())
+<a href=#601 id=601 data-nosnippet>601</a>        .max()
+<a href=#602 id=602 data-nosnippet>602</a>        .unwrap_or(<span class="number">0</span>)
+<a href=#603 id=603 data-nosnippet>603</a>        .max(<span class="string">"LABELS"</span>.len());
+<a href=#604 id=604 data-nosnippet>604</a>    <span class="kw">let </span><span class="kw-2">mut </span>output = String::new();
+<a href=#605 id=605 data-nosnippet>605</a>    <span class="kw">use </span>std::fmt::Write <span class="kw">as _</span>;
+<a href=#606 id=606 data-nosnippet>606</a>    <span class="macro">writeln!</span>(
+<a href=#607 id=607 data-nosnippet>607</a>        <span class="kw-2">&amp;mut </span>output,
+<a href=#608 id=608 data-nosnippet>608</a>        <span class="string">"{:&lt;pid_width$}  {:&gt;priority_width$}  {:&lt;labels_width$}  ADDRESS"</span>,
+<a href=#609 id=609 data-nosnippet>609</a>        <span class="string">"PID"</span>, <span class="string">"PRIORITY"</span>, <span class="string">"LABELS"
+<a href=#610 id=610 data-nosnippet>610</a>    </span>)
+<a href=#611 id=611 data-nosnippet>611</a>    .expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#612 id=612 data-nosnippet>612</a>    <span class="kw">for </span>(pid, priority, labels, address) <span class="kw">in </span>rows {
+<a href=#613 id=613 data-nosnippet>613</a>        <span class="macro">writeln!</span>(
+<a href=#614 id=614 data-nosnippet>614</a>            <span class="kw-2">&amp;mut </span>output,
+<a href=#615 id=615 data-nosnippet>615</a>            <span class="string">"{pid:&lt;pid_width$}  {priority:&gt;priority_width$}  {labels:&lt;labels_width$}  {address}"
+<a href=#616 id=616 data-nosnippet>616</a>        </span>)
+<a href=#617 id=617 data-nosnippet>617</a>        .expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#618 id=618 data-nosnippet>618</a>    }
+<a href=#619 id=619 data-nosnippet>619</a>    output
+<a href=#620 id=620 data-nosnippet>620</a>}
+<a href=#621 id=621 data-nosnippet>621</a>
+<a href=#622 id=622 data-nosnippet>622</a><span class="kw">fn </span>format_process_entry(<span class="kw-2">mut </span>entry: ProcEntry) -&gt; String {
+<a href=#623 id=623 data-nosnippet>623</a>    <span class="kw">use </span>std::fmt::Write <span class="kw">as _</span>;
+<a href=#624 id=624 data-nosnippet>624</a>
+<a href=#625 id=625 data-nosnippet>625</a>    <span class="kw">let </span><span class="kw-2">mut </span>output = String::new();
+<a href=#626 id=626 data-nosnippet>626</a>    <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"pid: {}"</span>, format_pid(entry.pid))
+<a href=#627 id=627 data-nosnippet>627</a>        .expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#628 id=628 data-nosnippet>628</a>    <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"tls_server_name: {}"</span>, entry.tls_server_name)
+<a href=#629 id=629 data-nosnippet>629</a>        .expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#630 id=630 data-nosnippet>630</a>    <span class="kw">if </span>entry.labels.is_empty() {
+<a href=#631 id=631 data-nosnippet>631</a>        <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"labels: []"</span>).expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#632 id=632 data-nosnippet>632</a>    } <span class="kw">else </span>{
+<a href=#633 id=633 data-nosnippet>633</a>        <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"labels:"</span>).expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#634 id=634 data-nosnippet>634</a>        <span class="kw">for </span>(key, value) <span class="kw">in </span>entry.labels.iter() {
+<a href=#635 id=635 data-nosnippet>635</a>            <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"  {key}={value}"</span>).expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#636 id=636 data-nosnippet>636</a>        }
+<a href=#637 id=637 data-nosnippet>637</a>    }
+<a href=#638 id=638 data-nosnippet>638</a>    <span class="kw">if </span>entry.locators.is_empty() {
+<a href=#639 id=639 data-nosnippet>639</a>        <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"locators: []"</span>).expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#640 id=640 data-nosnippet>640</a>    } <span class="kw">else </span>{
+<a href=#641 id=641 data-nosnippet>641</a>        <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"locators:"</span>).expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#642 id=642 data-nosnippet>642</a>        entry.locators.sort_by_key(|locator| locator.priority);
+<a href=#643 id=643 data-nosnippet>643</a>        <span class="kw">for </span>locator <span class="kw">in </span>entry.locators {
+<a href=#644 id=644 data-nosnippet>644</a>            <span class="macro">writeln!</span>(<span class="kw-2">&amp;mut </span>output, <span class="string">"  - priority: {}"</span>, locator.priority)
+<a href=#645 id=645 data-nosnippet>645</a>                .expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#646 id=646 data-nosnippet>646</a>            <span class="macro">writeln!</span>(
+<a href=#647 id=647 data-nosnippet>647</a>                <span class="kw-2">&amp;mut </span>output,
+<a href=#648 id=648 data-nosnippet>648</a>                <span class="string">"    address: {}"</span>,
+<a href=#649 id=649 data-nosnippet>649</a>                format_datagram_addr(<span class="kw-2">&amp;</span>locator.address)
+<a href=#650 id=650 data-nosnippet>650</a>            )
+<a href=#651 id=651 data-nosnippet>651</a>            .expect(<span class="string">"writing to a string cannot fail"</span>);
+<a href=#652 id=652 data-nosnippet>652</a>        }
+<a href=#653 id=653 data-nosnippet>653</a>    }
+<a href=#654 id=654 data-nosnippet>654</a>    output
+<a href=#655 id=655 data-nosnippet>655</a>}
+<a href=#656 id=656 data-nosnippet>656</a>
+<a href=#657 id=657 data-nosnippet>657</a><span class="attr">#[cfg(test)]
+<a href=#658 id=658 data-nosnippet>658</a></span><span class="kw">mod </span>tests {
+<a href=#659 id=659 data-nosnippet>659</a>    <span class="kw">use </span>chrysalis::DatagramAddr;
+<a href=#660 id=660 data-nosnippet>660</a>    <span class="kw">use </span>chrysalis::Labels;
+<a href=#661 id=661 data-nosnippet>661</a>    <span class="kw">use </span>chrysalis::Locator;
+<a href=#662 id=662 data-nosnippet>662</a>    <span class="kw">use </span>chrysalis::Pid;
+<a href=#663 id=663 data-nosnippet>663</a>    <span class="kw">use </span>chrysalis_resolver::ResolverSpec;
+<a href=#664 id=664 data-nosnippet>664</a>
+<a href=#665 id=665 data-nosnippet>665</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#666 id=666 data-nosnippet>666</a>
+<a href=#667 id=667 data-nosnippet>667</a>    <span class="attr">#[test]
+<a href=#668 id=668 data-nosnippet>668</a>    </span><span class="kw">fn </span>bare_sqlite_command_uses_no_explicit_nested_command() {
+<a href=#669 id=669 data-nosnippet>669</a>        <span class="kw">let </span>cli = Cli::try_parse_from([<span class="string">"chrysalis"</span>, <span class="string">"sqlite"</span>]).unwrap();
+<a href=#670 id=670 data-nosnippet>670</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(cli.command, Command::Sqlite { command: <span class="prelude-val">None </span>}));
+<a href=#671 id=671 data-nosnippet>671</a>    }
+<a href=#672 id=672 data-nosnippet>672</a>
+<a href=#673 id=673 data-nosnippet>673</a>    <span class="attr">#[test]
+<a href=#674 id=674 data-nosnippet>674</a>    </span><span class="kw">fn </span>top_level_command_is_required() {
+<a href=#675 id=675 data-nosnippet>675</a>        <span class="macro">assert!</span>(Cli::try_parse_from([<span class="string">"chrysalis"</span>]).is_err());
+<a href=#676 id=676 data-nosnippet>676</a>    }
+<a href=#677 id=677 data-nosnippet>677</a>
+<a href=#678 id=678 data-nosnippet>678</a>    <span class="attr">#[test]
+<a href=#679 id=679 data-nosnippet>679</a>    </span><span class="kw">fn </span>cli_nodes_include_command_and_topology_labels() {
+<a href=#680 id=680 data-nosnippet>680</a>        <span class="kw">let </span>labels = cli_labels(
+<a href=#681 id=681 data-nosnippet>681</a>            <span class="macro">vec!</span>[<span class="string">"team=runtime"</span>.parse().expect(<span class="string">"parse user label"</span>)],
+<a href=#682 id=682 data-nosnippet>682</a>            <span class="bool-val">true</span>,
+<a href=#683 id=683 data-nosnippet>683</a>            <span class="kw-2">&amp;</span>Command::Ps {
+<a href=#684 id=684 data-nosnippet>684</a>                locator: <span class="prelude-val">None</span>,
+<a href=#685 id=685 data-nosnippet>685</a>                full: <span class="bool-val">false</span>,
+<a href=#686 id=686 data-nosnippet>686</a>            },
+<a href=#687 id=687 data-nosnippet>687</a>        )
+<a href=#688 id=688 data-nosnippet>688</a>        .expect(<span class="string">"construct CLI labels"</span>);
+<a href=#689 id=689 data-nosnippet>689</a>        <span class="macro">assert_eq!</span>(
+<a href=#690 id=690 data-nosnippet>690</a>            labels
+<a href=#691 id=691 data-nosnippet>691</a>                .iter()
+<a href=#692 id=692 data-nosnippet>692</a>                .map(|(key, value)| <span class="macro">format!</span>(<span class="string">"{key}={value}"</span>))
+<a href=#693 id=693 data-nosnippet>693</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#694 id=694 data-nosnippet>694</a>            [
+<a href=#695 id=695 data-nosnippet>695</a>                <span class="string">"client=chrysalis"</span>,
+<a href=#696 id=696 data-nosnippet>696</a>                <span class="string">"command=ps"</span>,
+<a href=#697 id=697 data-nosnippet>697</a>                <span class="string">"role=leaf"</span>,
+<a href=#698 id=698 data-nosnippet>698</a>                <span class="string">"team=runtime"</span>,
+<a href=#699 id=699 data-nosnippet>699</a>            ]
+<a href=#700 id=700 data-nosnippet>700</a>        );
+<a href=#701 id=701 data-nosnippet>701</a>        <span class="macro">assert!</span>(cli_labels(Vec::new(), <span class="bool-val">false</span>, <span class="kw-2">&amp;</span>Command::Serve).is_ok());
+<a href=#702 id=702 data-nosnippet>702</a>        <span class="macro">assert!</span>(
+<a href=#703 id=703 data-nosnippet>703</a>            cli_labels(
+<a href=#704 id=704 data-nosnippet>704</a>                <span class="macro">vec!</span>[<span class="string">"role=custom"</span>.parse().expect(<span class="string">"parse conflicting label"</span>)],
+<a href=#705 id=705 data-nosnippet>705</a>                <span class="bool-val">true</span>,
+<a href=#706 id=706 data-nosnippet>706</a>                <span class="kw-2">&amp;</span>Command::Ps {
+<a href=#707 id=707 data-nosnippet>707</a>                    locator: <span class="prelude-val">None</span>,
+<a href=#708 id=708 data-nosnippet>708</a>                    full: <span class="bool-val">false</span>,
+<a href=#709 id=709 data-nosnippet>709</a>                },
+<a href=#710 id=710 data-nosnippet>710</a>            )
+<a href=#711 id=711 data-nosnippet>711</a>            .is_err()
+<a href=#712 id=712 data-nosnippet>712</a>        );
+<a href=#713 id=713 data-nosnippet>713</a>    }
+<a href=#714 id=714 data-nosnippet>714</a>
+<a href=#715 id=715 data-nosnippet>715</a>    <span class="attr">#[test]
+<a href=#716 id=716 data-nosnippet>716</a>    </span><span class="kw">fn </span>deprecated_join_alias_still_selects_a_cluster() {
+<a href=#717 id=717 data-nosnippet>717</a>        <span class="kw">let </span>cli = Cli::try_parse_from([<span class="string">"chrysalis"</span>, <span class="string">"--join"</span>, <span class="string">"mast://scale_job"</span>, <span class="string">"ps"</span>])
+<a href=#718 id=718 data-nosnippet>718</a>            .expect(<span class="string">"parse MAST resolver"</span>);
+<a href=#719 id=719 data-nosnippet>719</a>        <span class="macro">assert_eq!</span>(
+<a href=#720 id=720 data-nosnippet>720</a>            cli.join,
+<a href=#721 id=721 data-nosnippet>721</a>            <span class="prelude-val">Some</span>(ClusterLocator::Resolver(ResolverSpec::Mast {
+<a href=#722 id=722 data-nosnippet>722</a>                job: <span class="string">"scale_job"</span>.into()
+<a href=#723 id=723 data-nosnippet>723</a>            }))
+<a href=#724 id=724 data-nosnippet>724</a>        );
+<a href=#725 id=725 data-nosnippet>725</a>        <span class="macro">assert_eq!</span>(cli.cluster, <span class="prelude-val">None</span>);
+<a href=#726 id=726 data-nosnippet>726</a>        <span class="macro">assert_eq!</span>(cli.carrier, <span class="prelude-val">None</span>);
+<a href=#727 id=727 data-nosnippet>727</a>        <span class="macro">assert_eq!</span>(cli.identity, <span class="prelude-val">None</span>);
+<a href=#728 id=728 data-nosnippet>728</a>    }
+<a href=#729 id=729 data-nosnippet>729</a>
+<a href=#730 id=730 data-nosnippet>730</a>    <span class="attr">#[test]
+<a href=#731 id=731 data-nosnippet>731</a>    </span><span class="kw">fn </span>command_locators_override_the_global_cluster() {
+<a href=#732 id=732 data-nosnippet>732</a>        <span class="kw">let </span>cli = Cli::try_parse_from([
+<a href=#733 id=733 data-nosnippet>733</a>            <span class="string">"chrysalis"</span>,
+<a href=#734 id=734 data-nosnippet>734</a>            <span class="string">"--cluster"</span>,
+<a href=#735 id=735 data-nosnippet>735</a>            <span class="string">"mast://global"</span>,
+<a href=#736 id=736 data-nosnippet>736</a>            <span class="string">"cat"</span>,
+<a href=#737 id=737 data-nosnippet>737</a>            <span class="string">"4242@mast://override"</span>,
+<a href=#738 id=738 data-nosnippet>738</a>        ])
+<a href=#739 id=739 data-nosnippet>739</a>        .expect(<span class="string">"parse qualified reference"</span>);
+<a href=#740 id=740 data-nosnippet>740</a>        <span class="kw">let </span>Command::Cat { target } = <span class="kw-2">&amp;</span>cli.command <span class="kw">else </span>{
+<a href=#741 id=741 data-nosnippet>741</a>            <span class="macro">panic!</span>(<span class="string">"cat command must parse"</span>);
+<a href=#742 id=742 data-nosnippet>742</a>        };
+<a href=#743 id=743 data-nosnippet>743</a>        <span class="macro">assert_eq!</span>(
+<a href=#744 id=744 data-nosnippet>744</a>            target.cluster,
+<a href=#745 id=745 data-nosnippet>745</a>            <span class="prelude-val">Some</span>(ClusterLocator::Resolver(ResolverSpec::Mast {
+<a href=#746 id=746 data-nosnippet>746</a>                job: <span class="string">"override"</span>.into()
+<a href=#747 id=747 data-nosnippet>747</a>            }))
+<a href=#748 id=748 data-nosnippet>748</a>        );
+<a href=#749 id=749 data-nosnippet>749</a>        <span class="macro">assert_eq!</span>(
+<a href=#750 id=750 data-nosnippet>750</a>            cli.command.cluster(),
+<a href=#751 id=751 data-nosnippet>751</a>            target.cluster.as_ref(),
+<a href=#752 id=752 data-nosnippet>752</a>            <span class="string">"qualified reference should select its locator"
+<a href=#753 id=753 data-nosnippet>753</a>        </span>);
+<a href=#754 id=754 data-nosnippet>754</a>
+<a href=#755 id=755 data-nosnippet>755</a>        <span class="kw">let </span>ps = Cli::try_parse_from([<span class="string">"chrysalis"</span>, <span class="string">"ps"</span>, <span class="string">"mast://scale_job"</span>, <span class="string">"--full"</span>])
+<a href=#756 id=756 data-nosnippet>756</a>            .expect(<span class="string">"parse qualified ps"</span>);
+<a href=#757 id=757 data-nosnippet>757</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#758 id=758 data-nosnippet>758</a>            ps.command,
+<a href=#759 id=759 data-nosnippet>759</a>            Command::Ps {
+<a href=#760 id=760 data-nosnippet>760</a>                locator: <span class="prelude-val">Some</span>(ClusterLocator::Resolver(ResolverSpec::Mast { .. })),
+<a href=#761 id=761 data-nosnippet>761</a>                full: <span class="bool-val">true</span>,
+<a href=#762 id=762 data-nosnippet>762</a>            }
+<a href=#763 id=763 data-nosnippet>763</a>        ));
+<a href=#764 id=764 data-nosnippet>764</a>        Cli::try_parse_from([<span class="string">"chrysalis"</span>, <span class="string">"show"</span>, <span class="string">"4242@mast://scale_job"</span>])
+<a href=#765 id=765 data-nosnippet>765</a>            .expect(<span class="string">"parse qualified show"</span>);
+<a href=#766 id=766 data-nosnippet>766</a>    }
+<a href=#767 id=767 data-nosnippet>767</a>
+<a href=#768 id=768 data-nosnippet>768</a>    <span class="attr">#[tokio::test]
+<a href=#769 id=769 data-nosnippet>769</a>    </span><span class="kw">async fn </span>direct_connections_preserve_local_defaults_and_overrides() {
+<a href=#770 id=770 data-nosnippet>770</a>        <span class="kw">let </span>defaults = resolve_connection(<span class="prelude-val">None</span>, <span class="prelude-val">None</span>, <span class="prelude-val">None</span>)
+<a href=#771 id=771 data-nosnippet>771</a>            .<span class="kw">await
+<a href=#772 id=772 data-nosnippet>772</a>            </span>.expect(<span class="string">"resolve local defaults"</span>);
+<a href=#773 id=773 data-nosnippet>773</a>        <span class="macro">assert_eq!</span>(defaults.join, <span class="prelude-val">None</span>);
+<a href=#774 id=774 data-nosnippet>774</a>        <span class="macro">assert_eq!</span>(defaults.carrier, CarrierSpec::Udp(<span class="string">"127.0.0.1:0"</span>.into()));
+<a href=#775 id=775 data-nosnippet>775</a>        <span class="macro">assert_eq!</span>(defaults.identity, IdentityKind::Ephemeral);
+<a href=#776 id=776 data-nosnippet>776</a>
+<a href=#777 id=777 data-nosnippet>777</a>        <span class="kw">let </span>direct = <span class="string">"udp://127.0.0.1:26600"
+<a href=#778 id=778 data-nosnippet>778</a>            </span>.parse()
+<a href=#779 id=779 data-nosnippet>779</a>            .expect(<span class="string">"parse direct cluster"</span>);
+<a href=#780 id=780 data-nosnippet>780</a>        <span class="kw">let </span>explicit_carrier = CarrierSpec::Udp(<span class="string">"0.0.0.0:0"</span>.into());
+<a href=#781 id=781 data-nosnippet>781</a>        <span class="kw">let </span>resolved = resolve_connection(
+<a href=#782 id=782 data-nosnippet>782</a>            <span class="prelude-val">Some</span>(ClusterLocator::Direct(direct)),
+<a href=#783 id=783 data-nosnippet>783</a>            <span class="prelude-val">Some</span>(explicit_carrier.clone()),
+<a href=#784 id=784 data-nosnippet>784</a>            <span class="prelude-val">Some</span>(IdentityKind::Meta),
+<a href=#785 id=785 data-nosnippet>785</a>        )
+<a href=#786 id=786 data-nosnippet>786</a>        .<span class="kw">await
+<a href=#787 id=787 data-nosnippet>787</a>        </span>.expect(<span class="string">"resolve direct connection"</span>);
+<a href=#788 id=788 data-nosnippet>788</a>        <span class="macro">assert_eq!</span>(resolved.carrier, explicit_carrier);
+<a href=#789 id=789 data-nosnippet>789</a>        <span class="macro">assert_eq!</span>(resolved.identity, IdentityKind::Meta);
+<a href=#790 id=790 data-nosnippet>790</a>    }
+<a href=#791 id=791 data-nosnippet>791</a>
+<a href=#792 id=792 data-nosnippet>792</a>    <span class="attr">#[test]
+<a href=#793 id=793 data-nosnippet>793</a>    </span><span class="kw">fn </span>process_table_sorts_processes_and_locators() {
+<a href=#794 id=794 data-nosnippet>794</a>        <span class="kw">let </span>first = Pid::from_bytes([<span class="number">1</span>; <span class="number">16</span>]);
+<a href=#795 id=795 data-nosnippet>795</a>        <span class="kw">let </span>second = Pid::from_bytes([<span class="number">2</span>; <span class="number">16</span>]);
+<a href=#796 id=796 data-nosnippet>796</a>        <span class="kw">let </span>entries = <span class="macro">vec!</span>[
+<a href=#797 id=797 data-nosnippet>797</a>            ProcEntry {
+<a href=#798 id=798 data-nosnippet>798</a>                pid: second,
+<a href=#799 id=799 data-nosnippet>799</a>                tls_server_name: <span class="string">"second.test"</span>.into(),
+<a href=#800 id=800 data-nosnippet>800</a>                labels: Labels::new(),
+<a href=#801 id=801 data-nosnippet>801</a>                locators: Vec::new(),
+<a href=#802 id=802 data-nosnippet>802</a>            },
+<a href=#803 id=803 data-nosnippet>803</a>            ProcEntry {
+<a href=#804 id=804 data-nosnippet>804</a>                pid: first,
+<a href=#805 id=805 data-nosnippet>805</a>                tls_server_name: <span class="string">"first.test"</span>.into(),
+<a href=#806 id=806 data-nosnippet>806</a>                labels: Labels::try_from_iter([
+<a href=#807 id=807 data-nosnippet>807</a>                    (<span class="string">"app.kubernetes.io/name"</span>, <span class="string">"api"</span>),
+<a href=#808 id=808 data-nosnippet>808</a>                    (<span class="string">"tier"</span>, <span class="string">"frontend"</span>),
+<a href=#809 id=809 data-nosnippet>809</a>                ])
+<a href=#810 id=810 data-nosnippet>810</a>                .expect(<span class="string">"valid labels"</span>),
+<a href=#811 id=811 data-nosnippet>811</a>                locators: <span class="macro">vec!</span>[
+<a href=#812 id=812 data-nosnippet>812</a>                    Locator {
+<a href=#813 id=813 data-nosnippet>813</a>                        address: DatagramAddr::new(<span class="string">"test"</span>, [<span class="number">2</span>]),
+<a href=#814 id=814 data-nosnippet>814</a>                        priority: <span class="number">20</span>,
+<a href=#815 id=815 data-nosnippet>815</a>                    },
+<a href=#816 id=816 data-nosnippet>816</a>                    Locator {
+<a href=#817 id=817 data-nosnippet>817</a>                        address: DatagramAddr::new(<span class="string">"test"</span>, [<span class="number">1</span>]),
+<a href=#818 id=818 data-nosnippet>818</a>                        priority: <span class="number">10</span>,
+<a href=#819 id=819 data-nosnippet>819</a>                    },
+<a href=#820 id=820 data-nosnippet>820</a>                ],
+<a href=#821 id=821 data-nosnippet>821</a>            },
+<a href=#822 id=822 data-nosnippet>822</a>        ];
+<a href=#823 id=823 data-nosnippet>823</a>        <span class="kw">let </span>table = format_process_table(entries.clone(), <span class="bool-val">false</span>);
+<a href=#824 id=824 data-nosnippet>824</a>
+<a href=#825 id=825 data-nosnippet>825</a>        <span class="macro">assert_eq!</span>(
+<a href=#826 id=826 data-nosnippet>826</a>            table,
+<a href=#827 id=827 data-nosnippet>827</a>            <span class="macro">concat!</span>(
+<a href=#828 id=828 data-nosnippet>828</a>                <span class="string">"PID       PRIORITY  LABELS                                    ADDRESS\n"</span>,
+<a href=#829 id=829 data-nosnippet>829</a>                <span class="string">"01010101        10  app.kubernetes.io/name=api,tier=frontend  test://01\n"</span>,
+<a href=#830 id=830 data-nosnippet>830</a>                <span class="string">"01010101        20  app.kubernetes.io/name=api,tier=frontend  test://02\n"</span>,
+<a href=#831 id=831 data-nosnippet>831</a>                <span class="string">"02020202         -  -                                         -\n"</span>,
+<a href=#832 id=832 data-nosnippet>832</a>            )
+<a href=#833 id=833 data-nosnippet>833</a>        );
+<a href=#834 id=834 data-nosnippet>834</a>        <span class="macro">assert!</span>(format_process_table(entries, <span class="bool-val">true</span>).contains(<span class="string">"01010101010101010101010101010101"</span>));
+<a href=#835 id=835 data-nosnippet>835</a>    }
+<a href=#836 id=836 data-nosnippet>836</a>
+<a href=#837 id=837 data-nosnippet>837</a>    <span class="attr">#[test]
+<a href=#838 id=838 data-nosnippet>838</a>    </span><span class="kw">fn </span>process_entry_renders_every_nameserver_field() {
+<a href=#839 id=839 data-nosnippet>839</a>        <span class="kw">let </span>entry = ProcEntry {
+<a href=#840 id=840 data-nosnippet>840</a>            pid: Pid::from_bytes([<span class="number">1</span>; <span class="number">16</span>]),
+<a href=#841 id=841 data-nosnippet>841</a>            tls_server_name: <span class="string">"first.test"</span>.into(),
+<a href=#842 id=842 data-nosnippet>842</a>            labels: Labels::try_from_iter([(<span class="string">"role"</span>, <span class="string">"leaf"</span>), (<span class="string">"rank"</span>, <span class="string">"7"</span>)]).expect(<span class="string">"valid labels"</span>),
+<a href=#843 id=843 data-nosnippet>843</a>            locators: <span class="macro">vec!</span>[
+<a href=#844 id=844 data-nosnippet>844</a>                Locator {
+<a href=#845 id=845 data-nosnippet>845</a>                    address: DatagramAddr::new(<span class="string">"test"</span>, [<span class="number">2</span>]),
+<a href=#846 id=846 data-nosnippet>846</a>                    priority: <span class="number">20</span>,
+<a href=#847 id=847 data-nosnippet>847</a>                },
+<a href=#848 id=848 data-nosnippet>848</a>                Locator {
+<a href=#849 id=849 data-nosnippet>849</a>                    address: DatagramAddr::new(<span class="string">"test"</span>, [<span class="number">1</span>]),
+<a href=#850 id=850 data-nosnippet>850</a>                    priority: <span class="number">10</span>,
+<a href=#851 id=851 data-nosnippet>851</a>                },
+<a href=#852 id=852 data-nosnippet>852</a>            ],
+<a href=#853 id=853 data-nosnippet>853</a>        };
+<a href=#854 id=854 data-nosnippet>854</a>
+<a href=#855 id=855 data-nosnippet>855</a>        <span class="macro">assert_eq!</span>(
+<a href=#856 id=856 data-nosnippet>856</a>            format_process_entry(entry),
+<a href=#857 id=857 data-nosnippet>857</a>            <span class="macro">concat!</span>(
+<a href=#858 id=858 data-nosnippet>858</a>                <span class="string">"pid: 01010101010101010101010101010101\n"</span>,
+<a href=#859 id=859 data-nosnippet>859</a>                <span class="string">"tls_server_name: first.test\n"</span>,
+<a href=#860 id=860 data-nosnippet>860</a>                <span class="string">"labels:\n"</span>,
+<a href=#861 id=861 data-nosnippet>861</a>                <span class="string">"  rank=7\n"</span>,
+<a href=#862 id=862 data-nosnippet>862</a>                <span class="string">"  role=leaf\n"</span>,
+<a href=#863 id=863 data-nosnippet>863</a>                <span class="string">"locators:\n"</span>,
+<a href=#864 id=864 data-nosnippet>864</a>                <span class="string">"  - priority: 10\n"</span>,
+<a href=#865 id=865 data-nosnippet>865</a>                <span class="string">"    address: test://01\n"</span>,
+<a href=#866 id=866 data-nosnippet>866</a>                <span class="string">"  - priority: 20\n"</span>,
+<a href=#867 id=867 data-nosnippet>867</a>                <span class="string">"    address: test://02\n"</span>,
+<a href=#868 id=868 data-nosnippet>868</a>            )
+<a href=#869 id=869 data-nosnippet>869</a>        );
+<a href=#870 id=870 data-nosnippet>870</a>    }
+<a href=#871 id=871 data-nosnippet>871</a>}
+</code></pre></div></section></main></body></html>

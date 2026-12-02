@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SITE_ID_LEN","SQLITE_LINK_PROTOCOL"],"enum":["Error","ProtocolError","SiteScope","SiteSetError"],"fn":["changes_excluding","changes_for","changes_for_scope"],"struct":["Change","ChangeBatch","Replica","ReplicaTransaction","ReplicationTopology","SitePublisher","SiteSet","TableSchema"],"type":["VersionFrontier"]};

@@ -1,9 +1,9 @@
 (function() {
-    const implementors = Object.fromEntries([["hyperactor_mesh_admin_tui_lib",[["impl ValueEnum for <a class=\"enum\" href=\"hyperactor_mesh_admin_tui_lib/enum.LangName.html\" title=\"enum hyperactor_mesh_admin_tui_lib::LangName\">LangName</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"hyperactor_mesh_admin_tui_lib/enum.ThemeName.html\" title=\"enum hyperactor_mesh_admin_tui_lib::ThemeName\">ThemeName</a>",0]]]]);
+    const implementors = Object.fromEntries([["chrysalis_cli",[["impl ValueEnum for <a class=\"enum\" href=\"chrysalis_cli/enum.IdentityKind.html\" title=\"enum chrysalis_cli::IdentityKind\">IdentityKind</a>",0]]],["chrysalis_scale",[["impl ValueEnum for <a class=\"enum\" href=\"chrysalis_scale/admin/enum.ExperimentKindArg.html\" title=\"enum chrysalis_scale::admin::ExperimentKindArg\">ExperimentKindArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"chrysalis_scale/network_baseline/enum.NetworkBaselineProfile.html\" title=\"enum chrysalis_scale::network_baseline::NetworkBaselineProfile\">NetworkBaselineProfile</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"chrysalis_scale/network_baseline/enum.NetworkBaselineProtocol.html\" title=\"enum chrysalis_scale::network_baseline::NetworkBaselineProtocol\">NetworkBaselineProtocol</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"chrysalis_scale/mast/enum.OpecTag.html\" title=\"enum chrysalis_scale::mast::OpecTag\">OpecTag</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"chrysalis_scale/benchmark/enum.Topology.html\" title=\"enum chrysalis_scale::benchmark::Topology\">Topology</a>",0]]],["hyperactor_mesh_admin_tui_lib",[["impl ValueEnum for <a class=\"enum\" href=\"hyperactor_mesh_admin_tui_lib/enum.LangName.html\" title=\"enum hyperactor_mesh_admin_tui_lib::LangName\">LangName</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"hyperactor_mesh_admin_tui_lib/enum.ThemeName.html\" title=\"enum hyperactor_mesh_admin_tui_lib::ThemeName\">ThemeName</a>",0]]]]);
     if (window.register_implementors) {
         window.register_implementors(implementors);
     } else {
         window.pending_implementors = implementors;
     }
 })()
-//{"start":59,"fragment_lengths":[376]}
+//{"start":59,"fragment_lengths":[168,953,377]}

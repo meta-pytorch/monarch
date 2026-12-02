@@ -1,0 +1,73 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Python’s `serve` and `connect`: a rendezvous-facilitated exchange of actor mesh references."><title>monarch_hyperactor::rendezvous - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="monarch_hyperactor" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (6eeff9a52 2026-09-23)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module rendezvous</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../monarch_hyperactor/index.html">monarch_<wbr>hyperactor</a><span class="version">0.0.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module rendezvous</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#token-join-invariants-tj-" title="Token-join invariants (TJ-*)">Token-join invariants (TJ-*)</a></li></ul><h3><a href="#functions">Module Items</a></h3><ul class="block"><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate monarch_<wbr>hyperactor</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">monarch_hyperactor</a></div><h1>Module <span>rendezvous</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/monarch_hyperactor/rendezvous.rs.html#9-267">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Python’s <code>serve</code> and <code>connect</code>: a rendezvous-facilitated exchange of actor
+mesh references.</p>
+<p>An actor opens a rendezvous and hands out its address. Python uses a
+<code>RendezvousAddr</code> for calls and its text form when passing it to another
+process. Each <code>serve</code> offers a mesh reference through the rendezvous, and
+each <code>connect</code> asks for that reference while offering one of its own.
+Every call names the class it expects of the other side’s mesh, and
+either the exact region it expects or <code>ONE_RANK</code>, any one-rank region.
+The rendezvous checks both expectations, then swaps the two references.</p>
+<p>Both calls return a pending mesh at once, built from the region the call
+expects, or with the scalar shape for <code>ONE_RANK</code>. Calls on it queue until
+the pairing supplies the reference.</p>
+<p>A side offers a reference it holds, or itself, and what it offers always
+crosses as a mesh reference. A mesh offers its own reference. The
+caller’s own instance is offered as a one-rank data mesh over its own
+actor, which neither owns nor stops that actor, though its on-demand
+monitor can still report the actor’s failure. Only the caller’s own
+instance can be offered, so an instance offer always names the caller
+(TJ-1). A mesh offer names the offered actors.</p>
+<p>The native rendezvous is <code>hyperactor_remote::rendezvous</code>; this module
+gives it Python’s protocol and the Python calls.</p>
+<p>See <code>monarch._src.actor.rendezvous</code> for a Python example showing
+<code>open_rendezvous</code>, <code>serve</code>, and <code>connect</code>.</p>
+<h3 id="token-join-invariants-tj-"><a class="doc-anchor" href="#token-join-invariants-tj-">§</a>Token-join invariants (TJ-*)</h3>
+<ul>
+<li><strong>TJ-1 (check before sending).</strong> <code>RendezvousAddr.from_str</code> checks the
+address text and raises <code>ValueError</code> if it cannot be parsed. Passing
+text to <code>serve</code> or <code>connect</code> raises <code>TypeError</code> before sending. An
+invalid timeout or an offered instance that isn’t the caller’s own
+raises <code>ValueError</code> before sending. An offer that is neither a mesh nor an
+instance raises <code>TypeError</code>, also before sending. An expected class is
+checked before sending too: Python calls <code>_MeshInterface.of</code> on it
+before the binding (SA-5 in <code>actor_mesh.py</code>), which raises <code>TypeError</code>
+for a non-class and <code>ValueError</code> for a class that fails the checks.
+Regions are checked where they are made, through
+<code>Region::try_from_parts</code> (ndslice’s NDR-1): <code>Region(labels, slice)</code>,
+<code>Region.from_str</code> and unpickling a <code>Region</code> raise <code>ValueError</code> for bad
+parts, and a request whose region fails to decode is rejected before
+<code>check</code>, keeping the offer.
+<code>Shape.region</code> on a <code>Shape</code> decoded from crafted bytes is not checked.</li>
+<li><strong>TJ-2 (region checked twice).</strong> Each side’s region expectation is a
+predicate over the other side’s offered region: a concrete region means
+exactly that region, and <code>ONE_RANK</code> means any region with one rank. It
+is checked at the rendezvous before commit, and again by the receiver
+against the reference it receives, before queued calls are released. A
+<code>ONE_RANK</code> expectation receives one actor: the offered member, as a
+one-rank data mesh over the scalar region.</li>
+<li><strong>TJ-3 (failures stay local).</strong> A failed or abandoned pairing fails the
+pending mesh’s <code>initialized</code> and reply-bearing calls, never the calling
+actor. A failed check reaches only the connector; the server’s offer
+stays for a matching one.</li>
+<li><strong>TJ-4 (opener owns its rendezvous).</strong> Opening neither changes mesh
+ownership nor permits the rendezvous to outlive the actor that opened it.</li>
+<li><strong>TJ-5 (serve through the opener).</strong> <code>serve</code> names an address opened by
+the calling actor in this process. Any other address raises <code>ValueError</code>.</li>
+<li><strong>TJ-6 (class checked twice).</strong> Each side’s expected class must be in the
+other side’s offered ancestry: every class in the offered class’s
+<code>__mro__</code>, as <code>module.qualname</code>. So a base class matches, and <code>Actor</code>
+matches any actor. The rendezvous checks it before commit, in both
+directions, and a failure behaves as a region mismatch does (TJ-3). Like
+the region (TJ-2), it is checked again by the receiver, against the class
+names that arrive with the reference, before queued calls are released.
+Both sides must import a class under the same name, and the check catches
+programs that disagree, not a peer that misreports its ancestry.</li>
+<li><strong>TJ-7 (a refused offer raises).</strong> A <code>serve</code> whose offer the rendezvous
+refuses raises <code>RuntimeError</code> at the call and returns no mesh. A
+rendezvous refuses offers once stopping has closed it to new messages
+(<code>hyperactor_remote</code>’s RDV-10), which has usually happened before its
+opener’s <code>__cleanup__</code> runs. An offer accepted just before that can go
+unanswered if the rendezvous stops before handling it: stopping fails
+only the offers in its queue (RDV-7).</li>
+</ul>
+</div></details><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.register_python_bindings.html" title="fn monarch_hyperactor::rendezvous::register_python_bindings">register_<wbr>python_<wbr>bindings</a></dt></dl></section></div></main></body></html>

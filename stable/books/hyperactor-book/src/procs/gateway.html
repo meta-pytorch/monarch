@@ -16,7 +16,7 @@
 <meta property="og:image:alt" content="Monarch" />
 <meta name="description" content="A Gateway provides connectivity for one or more Proc s. It advertises their locations, accepts inbound messages, and routes outbound traffic. A Host shares one gateway among its in-process procs an..." />
 
-    <title>Gateway &#8212; Monarch v0.8.0 documentation</title>
+    <title>Gateway &#8212; Monarch v0.8.1 documentation</title>
   
   
   
@@ -50,7 +50,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=b3dab91b"></script>
+    <script src="../../../../_static/documentation_options.js?v=17a23d02"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/js/search-tuning.js?v=87be1517"></script>
@@ -60,7 +60,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://meta-pytorch.org/monarch/versions.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v0.8.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v0.8.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner = true;
         </script>
     <link rel="canonical" href="https://meta-pytorch.org/monarch/books/hyperactor-book/src/procs/gateway.html" />
@@ -84,7 +84,7 @@
 
 <meta name="llm:navigation-file" content="https://meta-pytorch.org/monarch/llms.txt">
 <meta name="llm:sitemap" content="https://meta-pytorch.org/monarch/sitemap.xml">
-<meta name="llm:version" content="v0.8.0">
+<meta name="llm:version" content="v0.8.1">
 <meta name="llm:project" content="Monarch">
 <meta name="llm:page-type" content="documentation">
 <link rel="alternate" type="text/plain" href="https://meta-pytorch.org/monarch/llms.txt" title="LLM Navigation Guide">
@@ -198,7 +198,7 @@
   fbq('track', 'PageView');
 </script>
 <script>
-  document.documentElement.setAttribute('data-version', 'v0.8.0');
+  document.documentElement.setAttribute('data-version', 'v0.8.1');
 </script>
 <noscript>
   <img height="1" width="1" src="https://www.facebook.com/tr?id=243028289693773&ev=PageView&noscript=1" />
@@ -1421,6 +1421,7 @@ Their guards remove the local registration when the proc dies.</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">serve(addr)</span></code> starts a simplex listener.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">serve_duplex(addr)</span></code> accepts actor traffic and attachment handshakes.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">serve_with_listener(addr,</span> <span class="pre">listener)</span></code> can reuse a pre-bound listener.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">serve_frontend_with_listener(addr,</span> <span class="pre">listener,</span> <span class="pre">proc)</span></code> registers a frontend’s owner before receiving requests. Use it when clients know the address before startup; transports where <code class="docutils literal notranslate"><span class="pre">is_net()</span></code> is true use the mux, including Vsock.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">serve_via(addr)</span></code> attaches to one upstream under this gateway’s uid.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">serve_via_with_key(addr,</span> <span class="pre">Some(key))</span></code> selects a deployment-chosen slot.</p></li>
 </ul>
@@ -1710,7 +1711,7 @@ does not recursively flush peer gateways.</p>
        "headline": "Gateway",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/books/hyperactor-book/src/procs/gateway.html",
-       "articleBody": "Gateway# A Gateway provides connectivity for one or more Procs. It advertises their locations, accepts inbound messages, and routes outbound traffic. A Host shares one gateway among its in-process procs and registers child proc gateways as attachments. Locations name one core address and a top-down path of attachment keys. Core gateways can all dial one another; each leaf has one upstream. See Stable Locations for the topology, slot/identity split, cursor protocol, stability limits, and failure semantics. State# procs maps ProcId to weak in-process proc registrations. peers maps an attachment key to a sender, registration id, and replacement cancellation token. Old guards cannot remove a newer registration. Synchronized routing state holds listeners, the optional upstream, the base forwarder, and the default advertised location. uid supplies the default instance attachment key. Deployment-chosen singleton keys are independent of the gateway\u2019s incarnation. Routing# Every envelope retains its canonical destination and sender. Its optional route_cursor records only how many destination attachment keys have been consumed: None: go up the existing upstream, or dial the core address Some(n), n \u003c path_len: select peers[path_key(n)], advance, and forward Some(path_len): deliver by concrete ProcId, or fail at this endpoint An ordinary message may start descent at a recognized local ancestor, without going to the core and back. A prepared cursor is never reset at subsequent gateways. Endpoint-scoped discovery must reach the selected ingress rather than using that shortcut. Terminal misses never go back through the forwarder. Construction and serving# Gateway::new() uses a DialMailboxRouter as its base forwarder. Gateway::isolated() uses an UnroutableMailboxSender; attaching an upstream still lets it reach destinations through that existing connection. Gateway::global() is process-wide. configured supplies an explicit fallback location and base forwarder. Procs register during Proc::builder().shared_gateway(gateway).build(). Their guards remove the local registration when the proc dies. serve(addr) starts a simplex listener. serve_duplex(addr) accepts actor traffic and attachment handshakes. serve_with_listener(addr, listener) can reuse a pre-bound listener. serve_via(addr) attaches to one upstream under this gateway\u2019s uid. serve_via_with_key(addr, Some(key)) selects a deployment-chosen slot. An active upstream supplies both the default advertised location and outbound forwarder. A later private listener does not replace that location. With no upstream, the newest listener becomes the default. Other active listener locations remain valid aliases. The attach handshake appends the client\u2019s key to the upstream\u2019s advertised path and installs its duplex sender. The newest attach for a key wins and closes the previous session. A gateway rejects a second active or connecting upstream. Lifetime and flushing# Serving returns a GatewayServeHandle. stop(reason) signals shutdown and removes the active location; join() waits for teardown. Call both before changing upstreams. Dropping an outbound attachment handle also removes its routing registration. Gateway::flush snapshots local procs, the base forwarder, and the upstream. It drains each without holding routing locks across asynchronous waits and does not recursively flush peer gateways. See Also# Stable Locations Host Proc Routers",
+       "articleBody": "Gateway# A Gateway provides connectivity for one or more Procs. It advertises their locations, accepts inbound messages, and routes outbound traffic. A Host shares one gateway among its in-process procs and registers child proc gateways as attachments. Locations name one core address and a top-down path of attachment keys. Core gateways can all dial one another; each leaf has one upstream. See Stable Locations for the topology, slot/identity split, cursor protocol, stability limits, and failure semantics. State# procs maps ProcId to weak in-process proc registrations. peers maps an attachment key to a sender, registration id, and replacement cancellation token. Old guards cannot remove a newer registration. Synchronized routing state holds listeners, the optional upstream, the base forwarder, and the default advertised location. uid supplies the default instance attachment key. Deployment-chosen singleton keys are independent of the gateway\u2019s incarnation. Routing# Every envelope retains its canonical destination and sender. Its optional route_cursor records only how many destination attachment keys have been consumed: None: go up the existing upstream, or dial the core address Some(n), n \u003c path_len: select peers[path_key(n)], advance, and forward Some(path_len): deliver by concrete ProcId, or fail at this endpoint An ordinary message may start descent at a recognized local ancestor, without going to the core and back. A prepared cursor is never reset at subsequent gateways. Endpoint-scoped discovery must reach the selected ingress rather than using that shortcut. Terminal misses never go back through the forwarder. Construction and serving# Gateway::new() uses a DialMailboxRouter as its base forwarder. Gateway::isolated() uses an UnroutableMailboxSender; attaching an upstream still lets it reach destinations through that existing connection. Gateway::global() is process-wide. configured supplies an explicit fallback location and base forwarder. Procs register during Proc::builder().shared_gateway(gateway).build(). Their guards remove the local registration when the proc dies. serve(addr) starts a simplex listener. serve_duplex(addr) accepts actor traffic and attachment handshakes. serve_with_listener(addr, listener) can reuse a pre-bound listener. serve_frontend_with_listener(addr, listener, proc) registers a frontend\u2019s owner before receiving requests. Use it when clients know the address before startup; transports where is_net() is true use the mux, including Vsock. serve_via(addr) attaches to one upstream under this gateway\u2019s uid. serve_via_with_key(addr, Some(key)) selects a deployment-chosen slot. An active upstream supplies both the default advertised location and outbound forwarder. A later private listener does not replace that location. With no upstream, the newest listener becomes the default. Other active listener locations remain valid aliases. The attach handshake appends the client\u2019s key to the upstream\u2019s advertised path and installs its duplex sender. The newest attach for a key wins and closes the previous session. A gateway rejects a second active or connecting upstream. Lifetime and flushing# Serving returns a GatewayServeHandle. stop(reason) signals shutdown and removes the active location; join() waits for teardown. Call both before changing upstreams. Dropping an outbound attachment handle also removes its routing registration. Gateway::flush snapshots local procs, the base forwarder, and the upstream. It drains each without holding routing locks across asynchronous waits and does not recursively flush peer gateways. See Also# Stable Locations Host Proc Routers",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

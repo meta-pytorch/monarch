@@ -7,7 +7,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>monarch._src.actor.supervision &#8212; Monarch v0.8.0 documentation</title>
+    <title>monarch._src.actor.supervision &#8212; Monarch v0.8.1 documentation</title>
   
   
   
@@ -41,7 +41,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=b3dab91b"></script>
+    <script src="../../../../_static/documentation_options.js?v=17a23d02"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/js/search-tuning.js?v=87be1517"></script>
@@ -409,7 +409,7 @@ window.runMermaid = runMermaid;</script>
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://meta-pytorch.org/monarch/versions.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v0.8.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v0.8.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner = true;
         </script>
     <link rel="canonical" href="https://meta-pytorch.org/monarch/_modules/monarch/_src/actor/supervision.html" />
@@ -433,7 +433,7 @@ window.runMermaid = runMermaid;</script>
 
 <meta name="llm:navigation-file" content="https://meta-pytorch.org/monarch/llms.txt">
 <meta name="llm:sitemap" content="https://meta-pytorch.org/monarch/sitemap.xml">
-<meta name="llm:version" content="v0.8.0">
+<meta name="llm:version" content="v0.8.1">
 <meta name="llm:project" content="Monarch">
 <meta name="llm:page-type" content="documentation">
 <link rel="alternate" type="text/plain" href="https://meta-pytorch.org/monarch/llms.txt" title="LLM Navigation Guide">
@@ -547,7 +547,7 @@ window.runMermaid = runMermaid;</script>
   fbq('track', 'PageView');
 </script>
 <script>
-  document.documentElement.setAttribute('data-version', 'v0.8.0');
+  document.documentElement.setAttribute('data-version', 'v0.8.1');
 </script>
 <noscript>
   <img height="1" width="1" src="https://www.facebook.com/tr?id=243028289693773&ev=PageView&noscript=1" />
@@ -1740,14 +1740,9 @@ document.write(`
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">UnhandledFaultHookException</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Wraps exceptions raised by the unhandled fault hook.</span>
-
-<span class="sd">    When `unhandled_fault_hook` raises (e.g. `sys.exit`), the</span>
-<span class="sd">    `RootClientActor` catches the exception, logs it, and re-raises</span>
-<span class="sd">    it wrapped in this type. The Rust root-client message loop</span>
-<span class="sd">    recognises this wrapper and skips re-dispatching the supervision</span>
-<span class="sd">    event, which would otherwise call `__supervise__` a second time.</span>
-<span class="sd">    &quot;&quot;&quot;</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Wraps an exception, such as `SystemExit`, that `unhandled_fault_hook` or</span>
+<span class="sd">    a `ClientHooks` hook raises in the root client, so that the client reports</span>
+<span class="sd">    it instead of its event loop ending silently.&quot;&quot;&quot;</span>
 
 
 <div class="viewcode-block" id="unhandled_fault_hook">
@@ -1755,8 +1750,26 @@ document.write(`
 <span class="k">def</span><span class="w"> </span><span class="nf">unhandled_fault_hook</span><span class="p">(</span><span class="n">failure</span><span class="p">:</span> <span class="n">MeshFailure</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;When a supervision event is unhandled and is propagated back to the client,</span>
 <span class="sd">    this hook is called.</span>
+
+<span class="sd">    .. deprecated::</span>
+<span class="sd">        Replacing this hook will stop working in a future release. Override</span>
+<span class="sd">        ``__supervise__`` in a :class:`ClientHooks` subclass and pass an</span>
+<span class="sd">        instance to :func:`set_client_hooks` instead::</span>
+
+<span class="sd">            class Hooks(ClientHooks):</span>
+<span class="sd">                def __supervise__(self, failure: MeshFailure) -&gt; bool:</span>
+<span class="sd">                    my_unhandled_fault_hook(failure)</span>
+<span class="sd">                    return True</span>
+
+<span class="sd">            set_client_hooks(Hooks())</span>
+
+<span class="sd">        Return True where your hook returns normally. Unlike this hook,</span>
+<span class="sd">        ``__supervise__`` treats a result of None or False as unhandled, and</span>
+<span class="sd">        the default, which exits the process, takes over.</span>
+
 <span class="sd">    The default implementation is to exit the process with error code 1</span>
-<span class="sd">    after logging the event.</span>
+<span class="sd">    after logging the event. If you override :meth:`ClientHooks.__supervise__`,</span>
+<span class="sd">    this hook runs only when your override returns False.</span>
 <span class="sd">    If this function raises any exception (including BaseException classes such</span>
 <span class="sd">    as SystemExit from sys.exit), this fault is considered unhandled.</span>
 <span class="sd">    Any normal return value will cause the fault to be dropped. Logs will be</span>
@@ -1964,7 +1977,7 @@ document.write(`
        "headline": "monarch._src.actor.supervision",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/_modules/monarch/_src/actor/supervision.html",
-       "articleBody": "Source code for monarch._src.actor.supervision # Copyright (c) Meta Platforms, Inc. and affiliates. # All rights reserved. # # This source code is licensed under the BSD-style license found in the # LICENSE file in the root directory of this source tree. # pyre-strict import sys from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure class UnhandledFaultHookException(Exception): \"\"\"Wraps exceptions raised by the unhandled fault hook. When `unhandled_fault_hook` raises (e.g. `sys.exit`), the `RootClientActor` catches the exception, logs it, and re-raises it wrapped in this type. The Rust root-client message loop recognises this wrapper and skips re-dispatching the supervision event, which would otherwise call `__supervise__` a second time. \"\"\" [docs] def unhandled_fault_hook(failure: MeshFailure) -\u003e None: \"\"\"When a supervision event is unhandled and is propagated back to the client, this hook is called. The default implementation is to exit the process with error code 1 after logging the event. If this function raises any exception (including BaseException classes such as SystemExit from sys.exit), this fault is considered unhandled. Any normal return value will cause the fault to be dropped. Logs will be written containing the failure message in either case. To customize this behavior, overwrite this function in your client code like so: ``` import monarch.actor def my_unhandled_fault_hook(failure: MeshFailure) -\u003e None: # log it, add metrics, etc. print(f\"Mesh failure was not handled: {failure}\") # To ignore this error, return any value (including None) without an exception. monarch.actor.unhandled_fault_hook = my_unhandled_fault_hook ``` If the fault is unhandled, it exits the main thread by delivering a KeyboardInterrupt. This is done because the Python Interpreter can only be finalized to run destructors and atexit hooks from the main thread. So if you see a \"KeyboardInterrupt\" happening that you didn\u0027t send, it\u0027s because there was an unhandled fault. \"\"\" sys.exit(1)",
+       "articleBody": "Source code for monarch._src.actor.supervision # Copyright (c) Meta Platforms, Inc. and affiliates. # All rights reserved. # # This source code is licensed under the BSD-style license found in the # LICENSE file in the root directory of this source tree. # pyre-strict import sys from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure class UnhandledFaultHookException(Exception): \"\"\"Wraps an exception, such as `SystemExit`, that `unhandled_fault_hook` or a `ClientHooks` hook raises in the root client, so that the client reports it instead of its event loop ending silently.\"\"\" [docs] def unhandled_fault_hook(failure: MeshFailure) -\u003e None: \"\"\"When a supervision event is unhandled and is propagated back to the client, this hook is called. .. deprecated:: Replacing this hook will stop working in a future release. Override ``__supervise__`` in a :class:`ClientHooks` subclass and pass an instance to :func:`set_client_hooks` instead:: class Hooks(ClientHooks): def __supervise__(self, failure: MeshFailure) -\u003e bool: my_unhandled_fault_hook(failure) return True set_client_hooks(Hooks()) Return True where your hook returns normally. Unlike this hook, ``__supervise__`` treats a result of None or False as unhandled, and the default, which exits the process, takes over. The default implementation is to exit the process with error code 1 after logging the event. If you override :meth:`ClientHooks.__supervise__`, this hook runs only when your override returns False. If this function raises any exception (including BaseException classes such as SystemExit from sys.exit), this fault is considered unhandled. Any normal return value will cause the fault to be dropped. Logs will be written containing the failure message in either case. To customize this behavior, overwrite this function in your client code like so: ``` import monarch.actor def my_unhandled_fault_hook(failure: MeshFailure) -\u003e None: # log it, add metrics, etc. print(f\"Mesh failure was not handled: {failure}\") # To ignore this error, return any value (including None) without an exception. monarch.actor.unhandled_fault_hook = my_unhandled_fault_hook ``` If the fault is unhandled, it exits the main thread by delivering a KeyboardInterrupt. This is done because the Python Interpreter can only be finalized to run destructors and atexit hooks from the main thread. So if you see a \"KeyboardInterrupt\" happening that you didn\u0027t send, it\u0027s because there was an unhandled fault. \"\"\" sys.exit(1)",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

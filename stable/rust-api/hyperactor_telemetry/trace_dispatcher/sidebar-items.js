@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["DispatcherControl","FieldValue","TraceEvent"],"struct":["TraceEventDispatcher"],"trait":["TraceEventSink"]};
+window.SIDEBAR_ITEMS = {"enum":["DispatcherControl","FieldValue","TraceEvent"],"struct":["ActorScope","TraceEventDispatcher"],"trait":["TraceEventSink"]};

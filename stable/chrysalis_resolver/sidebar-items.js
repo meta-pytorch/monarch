@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["IdentityProvider","ParseResolverError","ResolveError","ResolverSpec"],"struct":["Resolution"]};
