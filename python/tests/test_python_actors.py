@@ -13,6 +13,7 @@ import io
 import logging
 import operator
 import os
+import pickle
 import re
 import socket
 import subprocess
@@ -72,6 +73,7 @@ from monarch.actor import (
     Accumulator,
     Actor,
     attach_to_workers,
+    AttachError,
     concurrent_endpoint,
     current_actor_name,
     current_rank,
@@ -2224,6 +2226,35 @@ def test_attach_fails_closed_on_unreachable_host():
                 f"unreachable host path must appear in error, got: {msg}"
             )
 
+            # The error is typed: one failure for that host, in the
+            # configuration step, which timed out. The text callers read keeps
+            # its header and per-host line.
+            error = excinfo.value
+            assert isinstance(error, AttachError)
+            assert isinstance(error, RuntimeError)
+            (failure,) = error.failures
+            assert failure.phase == "configuration"
+            assert failure.timed_out
+            assert failure.reason == "reply timed out after MESH_ATTACH_CONFIG_TIMEOUT"
+            # The host keeps the channel address's existing spelling, which
+            # dexman's recovery parses from the message.
+            assert failure.host == f"unix:{expected_path}"
+            assert expected_path in failure.address
+            assert "config push failed during attach on 1 host(s):" in msg
+            assert (
+                f"\n  - unix:{expected_path}: "
+                "reply timed out after MESH_ATTACH_CONFIG_TIMEOUT"
+            ) in msg
+
+            # It survives pickling, as an endpoint's error does when it reaches
+            # the caller, keeping an attribute set before it crossed.
+            vars(error)["diagnostic"] = "seen by the test"
+            restored = pickle.loads(pickle.dumps(error))
+            assert type(restored) is AttachError
+            assert str(restored) == msg
+            assert restored.failures == error.failures
+            assert vars(restored)["diagnostic"] == "seen by the test"
+
 
 @pytest.mark.timeout(60)
 @isolate_in_subprocess
@@ -2239,13 +2270,17 @@ def test_attach_failure_replays_to_fresh_readiness_observers() -> None:
 
             errors = []
             for _ in range(2):
-                with pytest.raises(RuntimeError) as excinfo:
+                with pytest.raises(AttachError) as excinfo:
                     hosts.initialized.get(timeout=10)
                 errors.append(excinfo.value)
 
-            assert type(errors[0]) is RuntimeError
-            assert type(errors[1]) is RuntimeError
+            assert type(errors[0]) is AttachError
+            assert type(errors[1]) is AttachError
             assert str(errors[0]) == str(errors[1])
+            assert [f.address for f in errors[0].failures] == [
+                f.address for f in errors[1].failures
+            ]
+            assert errors[0].failures[0].phase == "configuration"
             message = str(errors[0])
             assert "attach failed: config push failed during attach" in message
             assert f"{directory}/never_bound" in message

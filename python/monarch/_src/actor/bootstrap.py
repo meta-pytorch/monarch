@@ -239,6 +239,13 @@ def attach_to_workers(
     ca is a certificate authority key file. This client will only trust workers with private_keys signed
     by the ca file.
 
+    If the configuration push fails on any host, ``initialized`` raises
+    :class:`AttachError`, a ``RuntimeError`` whose ``failures`` name each
+    failed host, the step that failed and whether it timed out. Failures
+    before the configuration push, such as an address future that raises, an
+    address that doesn't parse, or a failed discovery, raise what they raise
+    today.
+
     """
 
     if private_key is not None or ca != "trust_all_connections":
