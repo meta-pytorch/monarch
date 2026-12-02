@@ -355,9 +355,9 @@ def test_serve_and_connect_require_a_typed_address() -> None:
 
 
 @pytest.mark.timeout(120)
-@pytest.mark.parametrize("timeout", [0.0, -1.0, math.nan, math.inf, 1e300, 601.0])
+@pytest.mark.parametrize("timeout", [0.0, -1.0, math.nan, math.inf, 1e300, 1e19])
 def test_an_invalid_timeout_is_rejected_before_connecting(timeout: float) -> None:
-    """Reject invalid or over-maximum deadlines without reaching the server.
+    """Reject invalid timeouts without reaching the server.
 
     A subsequent valid connection takes the server's offer, which shows the
     rejected call spent nothing.

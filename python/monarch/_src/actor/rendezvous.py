@@ -228,9 +228,11 @@ def connect(
 
     Return at once, before the pairing completes. Calls on the returned mesh
     queue until it does. `timeout` bounds the pairing, not later endpoint
-    calls. It is how long the rendezvous holds the request waiting for an
-    offer. This side waits for the rendezvous's answer for `timeout` plus a
-    margin, five seconds by default (`HYPERACTOR_REMOTE_RENDEZVOUS_REPLY_MARGIN`).
+    calls: it is how long this side waits, counted from the call once its
+    arguments are checked. Just before sending, the rendezvous is asked to
+    hold the request for the time left, less a margin (five seconds by
+    default, `HYPERACTOR_REMOTE_RENDEZVOUS_REPLY_MARGIN`) or half the time
+    left, whichever is smaller, and at most `rendezvous_max_wait`.
     Cancelling a wait on `initialized` leaves the request running, so a later
     wait on the same mesh still sees the pairing.
 
@@ -248,7 +250,7 @@ def connect(
     a connection when either side's region or class doesn't match, keeping
     the offer for another connector, and when it stops while the request
     waits. A request that expires at the rendezvous, or gets no answer
-    within `timeout` plus the margin, raises `TimeoutError` there. A served
+    within `timeout`, raises `TimeoutError` there. A served
     reference that fails the region or class check when it arrives raises
     `RuntimeError` there, after the offer was taken, as does any other
     failure of the request. Fire-and-forget calls report no failure.

@@ -22,10 +22,8 @@ use hyperactor::ActorAddr;
 use hyperactor::ActorRef;
 use hyperactor::Instance;
 use hyperactor::id::Label;
-use hyperactor_config::global;
 use hyperactor_mesh::actor_mesh::ActorMeshRef;
 use hyperactor_mesh::mesh_id::ActorMeshId;
-use hyperactor_remote::config::RENDEZVOUS_MAX_WAIT;
 use hyperactor_remote::rendezvous;
 use hyperactor_remote::rendezvous::ConnectError;
 use hyperactor_remote::rendezvous::PairingRejection;
@@ -42,6 +40,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use serde::Deserialize;
 use serde::Serialize;
+use tokio::time::Instant;
 use typeuri::Named;
 
 use crate::actor::PythonActor;
@@ -482,8 +481,8 @@ impl ServeArgs {
 pub(super) struct ConnectArgs {
     /// The rendezvous to connect to.
     address: RendezvousAddr,
-    /// How long to wait for a pairing.
-    wait: Duration,
+    /// When the caller stops waiting for a pairing.
+    deadline: Instant,
     /// The value sent with the request.
     side: ExchangeSide,
 }
@@ -499,28 +498,22 @@ impl ConnectArgs {
         expects_class: &Bound<'_, PyType>,
         timeout_secs: f64,
     ) -> PyResult<Self> {
-        let wait = Self::parse_wait(timeout_secs)?;
+        let deadline = Self::parse_deadline(timeout_secs)?;
         let side = ExchangeSide::from_python(instance, offered, expects, expects_class)?;
         Ok(Self {
             address: address.clone(),
-            wait,
+            deadline,
             side,
         })
     }
 
-    /// Check a connection timeout against the local maximum (TJ-1).
-    ///
-    /// The rendezvous's own configured maximum still decides.
-    fn parse_wait(timeout_secs: f64) -> PyResult<Duration> {
-        let wait = Duration::try_from_secs_f64(timeout_secs)
-            .map_err(|e| PyValueError::new_err(format!("invalid timeout {timeout_secs}: {e}")))?;
-        let max = global::get(RENDEZVOUS_MAX_WAIT);
-        if wait.is_zero() || wait > max {
-            return Err(PyValueError::new_err(format!(
-                "invalid timeout {timeout_secs}: must be positive and at most {max:?}"
-            )));
-        }
-        Ok(wait)
+    /// The deadline `timeout_secs` from now (TJ-1).
+    fn parse_deadline(timeout_secs: f64) -> PyResult<Instant> {
+        Duration::try_from_secs_f64(timeout_secs)
+            .ok()
+            .filter(|timeout| !timeout.is_zero())
+            .and_then(|timeout| Instant::now().checked_add(timeout))
+            .ok_or_else(|| PyValueError::new_err(format!("invalid timeout {timeout_secs}")))
     }
 
     /// Send the request and return the offered mesh, pending. A rejection,
@@ -529,7 +522,7 @@ impl ConnectArgs {
     pub(super) fn start(self, instance: &PyInstance) -> PyResult<PythonActorMesh> {
         let Self {
             address,
-            wait,
+            deadline,
             side,
         } = self;
         let (expects, expects_class) = (side.expects.clone(), side.expects_class.clone());
@@ -539,7 +532,7 @@ impl ConnectArgs {
         // calls until the pairing supplies the reference. No observation starts
         // another request. Cancelling a Python wait leaves the request running.
         let paired = async move {
-            let served = rendezvous::connect::<PythonMeshExchange>(&cx, &address, side, wait)
+            let served = rendezvous::connect::<PythonMeshExchange>(&cx, &address, side, deadline)
                 .await
                 // Report a native connection failure to Python. Each one fails
                 // only the pending mesh (TJ-3).
@@ -547,7 +540,7 @@ impl ConnectArgs {
                     ConnectError::Rejected { reason } => PyValueError::new_err(format!(
                         "the rendezvous rejected the connection: {reason}"
                     )),
-                    ConnectError::Expired | ConnectError::TimedOut { .. } => {
+                    ConnectError::Expired | ConnectError::TimedOut => {
                         PyTimeoutError::new_err(error.to_string())
                     }
                     other => PyRuntimeError::new_err(other.to_string()),
@@ -781,16 +774,14 @@ mod tests {
         );
     }
 
-    // TJ-1: an invalid or over-maximum timeout fails before sending.
+    // TJ-1: an invalid timeout fails before sending. `1e19` converts but its
+    // deadline overflows the clock. Over the wait limit is valid (RDV-11).
     #[test]
     fn invalid_timeouts_are_refused() {
-        for timeout in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e300, 601.0] {
-            assert!(ConnectArgs::parse_wait(timeout).is_err(), "{timeout}");
+        for timeout in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e300, 1e19] {
+            assert!(ConnectArgs::parse_deadline(timeout).is_err(), "{timeout}");
         }
-        assert_eq!(
-            ConnectArgs::parse_wait(10.0).unwrap(),
-            Duration::from_secs(10)
-        );
+        assert!(ConnectArgs::parse_deadline(601.0).is_ok());
     }
 
     /// Hands a clone of its instance to the test, the way the root client's
