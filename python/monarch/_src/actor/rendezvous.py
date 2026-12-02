@@ -12,10 +12,16 @@ returns. Each `serve` offers a mesh reference at that address, and each
 `connect` asks for that reference while offering one of its own. Every call
 names the actor class it expects the other side's mesh to offer, which
 Python also uses to expose that mesh's endpoints, and the region it expects
-of that mesh. When each side's mesh has the region the other expects, and
+of that mesh. When each side's mesh has a region the other accepts, and
 offers the class it expects or a subclass of it, each side gets the other's
 mesh reference. Classes are compared by qualified name, so both sides must
 import them under the same name.
+
+A concrete region means exactly that region, the scalar region included.
+`ONE_RANK` accepts any one-rank region: a root client, an actor offering
+itself from a labeled proc mesh, or a one-rank slice of a larger mesh. A
+side that expects `ONE_RANK` receives one actor with the scalar shape; the
+region the actor has in its own mesh doesn't come with it.
 
 Both calls return the other side's mesh at once. Calls on it queue until the
 pairing supplies the reference, and `initialized` reports the pairing.
@@ -101,9 +107,10 @@ from typing import cast, TypeVar
 
 from monarch._rust_bindings.monarch_hyperactor import rendezvous as _rendezvous
 from monarch._rust_bindings.monarch_hyperactor.rendezvous import (
+    OneRank as OneRank,
     RendezvousAddr as RendezvousAddr,
 )
-from monarch._rust_bindings.monarch_hyperactor.shape import Region
+from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Region, Shape
 from monarch._src.actor.actor_mesh import (
     _MeshInterface,
     Actor,
@@ -116,6 +123,19 @@ T = TypeVar("T", bound=Actor)
 
 # How long `connect` waits for an offer by default, in seconds.
 DEFAULT_TIMEOUT: float = 10.0
+
+# Pass as `region=` to expect one actor over any one-rank region. It arrives
+# as one actor, with the scalar shape. A concrete region, the scalar region
+# included, means exactly that region.
+ONE_RANK: OneRank = OneRank()
+
+
+def _received_shape(region: Region | OneRank) -> Shape:
+    """The shape of the mesh a call returns: the region's own, or the scalar
+    shape for `ONE_RANK`, whatever one-rank region the peer offers."""
+    if isinstance(region, OneRank):
+        return Extent([], []).region.as_shape()
+    return region.as_shape()
 
 
 def open_rendezvous() -> RendezvousAddr:
@@ -131,7 +151,11 @@ def open_rendezvous() -> RendezvousAddr:
 
 
 def serve(
-    address: RendezvousAddr, Peer: type[T], *, actor: Actor | Instance, region: Region
+    address: RendezvousAddr,
+    Peer: type[T],
+    *,
+    actor: Actor | Instance,
+    region: Region | OneRank,
 ) -> T:
     """Offer `actor` at `address` and return the connector's mesh, pending.
 
@@ -140,16 +164,18 @@ def serve(
     to expose the connector's mesh's endpoints, and the connector's mesh must
     offer `Peer` or a subclass of it; a server that only wants to know who
     connected names `Actor`. `region` is the region expected of the
-    connector's mesh: the scalar region for a root client's instance.
+    connector's mesh: the scalar region for a root client's instance, or
+    `ONE_RANK` for one actor over any one-rank region, which arrives as one
+    actor with the scalar shape.
 
     Return at once. Calls on the returned mesh queue until a connector pairs,
-    and `initialized` reports the pairing. A connector whose mesh has a
-    different region, or doesn't offer `Peer` or a subclass of it, is
-    refused, and this offer stays for a matching one. If the rendezvous stops in order with this offer in
-    its queue, `initialized` and reply-bearing calls raise `RuntimeError`.
-    They also raise it if the connector's reference arrives with a region or
-    class other than the expected one, after that connector has taken the
-    offer.
+    and `initialized` reports the pairing. A connector whose mesh's region
+    doesn't satisfy `region`, or doesn't offer `Peer` or a subclass of it, is
+    refused, and this offer stays for a matching one. If the rendezvous stops
+    in order with this offer in its queue, `initialized` and reply-bearing
+    calls raise `RuntimeError`. They also raise it if the connector's
+    reference fails the region or class check when it arrives, after that
+    connector has taken the offer.
 
     These raise here, before anything is posted. Passing address text or a
     `Peer` that isn't a class raises `TypeError`. A class that isn't an actor
@@ -168,7 +194,7 @@ def serve(
     # TJ-1: the class and the region's shape are prepared before anything
     # is posted.
     interface = _MeshInterface.of(Peer)
-    shape = region.as_shape()
+    shape = _received_shape(region)
     if isinstance(actor, ActorMesh):
         offered = (actor._python_actor_mesh(), actor.actor_class)
     elif isinstance(actor, Instance):
@@ -189,15 +215,16 @@ def connect(
     Served: type[T],
     *,
     actor: Actor | Instance,
-    region: Region,
+    region: Region | OneRank,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> T:
     """Ask for the mesh offered at `address`, offering `actor` in return.
 
     `Served` is the class Python uses to expose the offered mesh's
     endpoints, and the offered mesh must offer `Served` or a subclass of it.
-    `region` is the complete region expected of the offered mesh. No actors
-    are created or added.
+    `region` is the complete region expected of the offered mesh, or
+    `ONE_RANK` for one actor over any one-rank region, which arrives as one
+    actor with the scalar shape. No actors are created or added.
 
     Return at once, before the pairing completes. Calls on the returned mesh
     queue until it does. `timeout` bounds the pairing, not later endpoint
@@ -222,14 +249,14 @@ def connect(
     the offer for another connector, and when it stops while the request
     waits. A request that expires at the rendezvous, or gets no answer
     within `timeout` plus the margin, raises `TimeoutError` there. A served
-    reference that arrives with a region or class other than the expected
-    one raises `RuntimeError` there, after the offer was taken, as does any
-    other failure of the request. Fire-and-forget calls report no failure.
+    reference that fails the region or class check when it arrives raises
+    `RuntimeError` there, after the offer was taken, as does any other
+    failure of the request. Fire-and-forget calls report no failure.
     """
     # TJ-1: the class and the region's shape are prepared before anything
     # is sent.
     interface = _MeshInterface.of(Served)
-    shape = region.as_shape()
+    shape = _received_shape(region)
     if isinstance(actor, ActorMesh):
         offered = (actor._python_actor_mesh(), actor.actor_class)
     elif isinstance(actor, Instance):

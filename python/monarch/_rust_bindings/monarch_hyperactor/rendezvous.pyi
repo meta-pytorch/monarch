@@ -24,6 +24,14 @@ class RendezvousAddr:
 
     def __str__(self) -> str: ...
 
+@final
+class OneRank:
+    """Expect one actor over any one-rank region. Python's `ONE_RANK` is the
+    one instance a program needs."""
+
+    def __init__(self) -> None: ...
+    def __repr__(self) -> str: ...
+
 def open_rendezvous(instance: Instance) -> RendezvousAddr:
     """Open a rendezvous owned by the actor represented by `instance`.
 
@@ -38,7 +46,7 @@ def serve(
     instance: Instance,
     address: RendezvousAddr,
     offered: Instance | tuple[PythonActorMesh, type],
-    expects: Region,
+    expects: Region | OneRank,
     expects_class: type,
 ) -> PythonActorMesh:
     """Post one offer at `address` and return the connector's mesh, pending.
@@ -48,10 +56,11 @@ def serve(
     `offered` is a mesh with its Python class, or `instance` itself, offered
     over its one-rank region; any other instance raises `ValueError`. A mesh
     received from a rendezvous offers the class it was received as. The
-    returned mesh has region `expects`. A connector whose mesh has another
-    region, or whose class's ancestry lacks `expects_class`, is refused, and
-    the offer stays. A rendezvous that stopping has closed to new messages
-    refuses the offer, which raises `RuntimeError`.
+    returned mesh has region `expects`, or the scalar region for `OneRank`.
+    A connector whose mesh's region doesn't satisfy `expects`, or whose
+    class's ancestry lacks `expects_class`, is refused, and the offer stays.
+    A rendezvous that stopping has closed to new messages refuses the offer,
+    which raises `RuntimeError`.
     """
     ...
 
@@ -59,7 +68,7 @@ def connect(
     instance: Instance,
     address: RendezvousAddr,
     offered: Instance | tuple[PythonActorMesh, type],
-    expects: Region,
+    expects: Region | OneRank,
     expects_class: type,
     timeout_secs: float,
 ) -> PythonActorMesh:

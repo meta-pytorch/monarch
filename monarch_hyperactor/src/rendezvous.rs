@@ -13,12 +13,13 @@
 //! `RendezvousAddr` for calls and its text form when passing it to another
 //! process. Each `serve` offers a mesh reference through the rendezvous, and
 //! each `connect` asks for that reference while offering one of its own.
-//! Every call names the class and region it expects of the other side's
-//! mesh. The rendezvous checks both expectations, then swaps the two
-//! references.
+//! Every call names the class it expects of the other side's mesh, and
+//! either the exact region it expects or `ONE_RANK`, any one-rank region.
+//! The rendezvous checks both expectations, then swaps the two references.
 //!
 //! Both calls return a pending mesh at once, built from the region the call
-//! expects. Calls on it queue until the pairing supplies the reference.
+//! expects, or with the scalar shape for `ONE_RANK`. Calls on it queue until
+//! the pairing supplies the reference.
 //!
 //! A side offers a reference it holds, or itself, and what it offers always
 //! crosses as a mesh reference. A mesh offers its own reference. The
@@ -51,9 +52,13 @@
 //!   parts, and a request whose region fails to decode is rejected before
 //!   `check`, keeping the offer.
 //!   `Shape.region` on a `Shape` decoded from crafted bytes is not checked.
-//! - **TJ-2 (region checked twice).** Each side's expected region is checked
-//!   at the rendezvous before commit, and again by the receiver against the
-//!   reference it receives, before queued calls are released.
+//! - **TJ-2 (region checked twice).** Each side's region expectation is a
+//!   predicate over the other side's offered region: a concrete region means
+//!   exactly that region, and `ONE_RANK` means any region with one rank. It
+//!   is checked at the rendezvous before commit, and again by the receiver
+//!   against the reference it receives, before queued calls are released. A
+//!   `ONE_RANK` expectation receives one actor: the offered member, as a
+//!   one-rank data mesh over the scalar region.
 //! - **TJ-3 (failures stay local).** A failed or abandoned pairing fails the
 //!   pending mesh's `initialized` and reply-bearing calls, never the calling
 //!   actor. A failed check reaches only the connector; the server's offer
@@ -89,6 +94,7 @@ use pyo3::types::PyType;
 use self::exchange::ConnectArgs;
 use self::exchange::Offered;
 use self::exchange::Opened;
+use self::exchange::RegionPredicate;
 use self::exchange::ServeArgs;
 pub(crate) use self::exchange::with_owner_accepting_children;
 use crate::actor_mesh::PythonActorMesh;
@@ -128,6 +134,54 @@ impl PyRendezvousAddr {
     }
 }
 
+/// Expect one actor over any one-rank region. Python's `ONE_RANK` is the one
+/// instance a program needs.
+#[pyclass(
+    name = "OneRank",
+    module = "monarch._rust_bindings.monarch_hyperactor.rendezvous",
+    frozen
+)]
+struct PyOneRank;
+
+#[pymethods]
+impl PyOneRank {
+    #[new]
+    fn new() -> Self {
+        Self
+    }
+
+    fn __repr__(&self) -> &'static str {
+        "ONE_RANK"
+    }
+
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, ())> {
+        Ok((py.get_type::<Self>().into_any(), ()))
+    }
+}
+
+/// What a call expects of the other side's region: a concrete region, or
+/// `ONE_RANK`.
+#[derive(FromPyObject)]
+enum Expects<'py> {
+    Region(PyRegion),
+    OneRank(
+        #[expect(
+            dead_code,
+            reason = "only the argument's type matters; ONE_RANK carries no data"
+        )]
+        PyRef<'py, PyOneRank>,
+    ),
+}
+
+impl From<Expects<'_>> for RegionPredicate {
+    fn from(expects: Expects<'_>) -> Self {
+        match expects {
+            Expects::Region(region) => Self::Equals(region.inner),
+            Expects::OneRank(_) => Self::OneRank,
+        }
+    }
+}
+
 /// Open a rendezvous owned by the calling actor and return its address.
 ///
 /// Called by Python's `open_rendezvous()`. `instance` is the calling actor,
@@ -141,22 +195,29 @@ fn open_rendezvous(instance: &PyInstance) -> PyResult<PyRendezvousAddr> {
 
 /// Post one offer at `address` and return the connector's mesh, pending.
 ///
-/// Called by Python's `serve()`. The returned mesh has region `expects`, and
-/// its calls queue until a connector pairs. A connector whose mesh has
-/// another region, or whose class's ancestry lacks `expects_class`, is
-/// refused, and the offer stays (TJ-2, TJ-3, TJ-6). A rendezvous that
-/// refuses the offer raises `RuntimeError` here (TJ-7).
+/// Called by Python's `serve()`. The returned mesh has region `expects`, or
+/// the scalar region for `ONE_RANK`, and its calls queue until a connector
+/// pairs. A connector whose mesh's region doesn't satisfy `expects`, or
+/// whose class's ancestry lacks `expects_class`, is refused, and the offer
+/// stays (TJ-2, TJ-3, TJ-6). A rendezvous that refuses the offer raises
+/// `RuntimeError` here (TJ-7).
 #[pyfunction]
 fn serve(
     instance: &PyInstance,
     address: &PyRendezvousAddr,
     offered: Offered<'_>,
-    expects: PyRegion,
+    expects: Expects<'_>,
     expects_class: &Bound<'_, PyType>,
 ) -> PyResult<PythonActorMesh> {
     // TJ-1/TJ-5: every check precedes posting the offer.
-    ServeArgs::from_python(instance, &address.inner, offered, expects, expects_class)?
-        .post(instance)
+    ServeArgs::from_python(
+        instance,
+        &address.inner,
+        offered,
+        expects.into(),
+        expects_class,
+    )?
+    .post(instance)
 }
 
 /// Ask for the mesh offered at `address`, offering `offered` in return, and
@@ -164,15 +225,15 @@ fn serve(
 ///
 /// Called by Python's `connect()`. Raise `ValueError` for an invalid timeout
 /// or offer before sending (TJ-1). The returned mesh has region
-/// `expects`; a rejection, an expiry, or a region or class mismatch fails
-/// it, not the caller (TJ-2, TJ-3, TJ-6). The timeout bounds the pairing,
-/// not endpoint calls.
+/// `expects`, or the scalar region for `ONE_RANK`; a rejection, an expiry,
+/// or a region or class mismatch fails it, not the caller (TJ-2, TJ-3,
+/// TJ-6). The timeout bounds the pairing, not endpoint calls.
 #[pyfunction]
 fn connect(
     instance: &PyInstance,
     address: &PyRendezvousAddr,
     offered: Offered<'_>,
-    expects: PyRegion,
+    expects: Expects<'_>,
     expects_class: &Bound<'_, PyType>,
     timeout_secs: f64,
 ) -> PyResult<PythonActorMesh> {
@@ -181,7 +242,7 @@ fn connect(
         instance,
         &address.inner,
         offered,
-        expects,
+        expects.into(),
         expects_class,
         timeout_secs,
     )?
@@ -190,6 +251,7 @@ fn connect(
 
 pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRendezvousAddr>()?;
+    module.add_class::<PyOneRank>()?;
     for function in [
         wrap_pyfunction!(open_rendezvous, module)?,
         wrap_pyfunction!(serve, module)?,
