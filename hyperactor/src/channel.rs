@@ -2374,6 +2374,48 @@ mod tests {
         assert!(!transport.supports_duplex());
     }
 
+    /// An abstract Unix name reads back as itself through its text and its
+    /// serialized form, whatever `@`s it starts with, and every spelling the
+    /// parser accepts keeps its meaning.
+    #[cfg(target_os = "linux")] // uses abstract names
+    #[test]
+    fn test_abstract_unix_names_round_trip() {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::SocketAddr as StdSocketAddr;
+
+        let named = |name: &str| {
+            ChannelAddr::Unix(unix::SocketAddr::new(
+                StdSocketAddr::from_abstract_name(name).unwrap(),
+            ))
+        };
+        let config = bincode::config::legacy();
+        for (name, text) in [
+            ("worker", "ipc://@worker"),
+            ("@worker", "ipc://@@@worker"),
+            ("@@worker", "ipc://@@@@worker"),
+            ("@", "ipc://@@@"),
+        ] {
+            let addr = named(name);
+            assert_eq!(addr.to_zmq_url(), text);
+            assert_eq!(ChannelAddr::from_zmq_url(text).unwrap(), addr, "{text}");
+
+            let json = serde_json::to_string(&addr).unwrap();
+            assert_eq!(serde_json::from_str::<ChannelAddr>(&json).unwrap(), addr);
+            let encoded = bincode::serde::encode_to_vec(&addr, config).unwrap();
+            let (decoded, _): (ChannelAddr, usize) =
+                bincode::serde::decode_from_slice(&encoded, config).unwrap();
+            assert_eq!(decoded, addr, "{name} survives serialization");
+        }
+
+        // Spellings accepted today keep their meaning.
+        assert_eq!(ChannelAddr::from_zmq_url("ipc://@x").unwrap(), named("x"));
+        assert_eq!(ChannelAddr::from_zmq_url("ipc://@@x").unwrap(), named("x"));
+        assert_eq!(
+            ChannelAddr::from_zmq_url("ipc://@@@x").unwrap(),
+            named("@x")
+        );
+    }
+
     #[test]
     fn test_vsock_addr_serde() {
         let config = bincode::config::legacy();
