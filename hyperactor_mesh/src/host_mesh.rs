@@ -41,7 +41,9 @@
 //!   to per-host *identity*; the failure-mode taxonomy carried
 //!   alongside it (the `ConfigPushFailure` variant set) is
 //!   implementation detail and may evolve without changing the
-//!   contract.
+//!   contract, except for whether a failure timed out
+//!   (`ConfigPushFailure::is_timeout`), which Python's `AttachError`
+//!   reports and callers retry on.
 
 #![allow(clippy::result_large_err)]
 
@@ -188,7 +190,8 @@ fn named_proc_on_host(agent: &ActorRef<HostAgent>, id: &ResourceId) -> ProcAddr 
 /// menu of failure subtypes. The variant set may grow, shrink, or be
 /// reshaped without changing the contract; tests should not pin to a
 /// specific variant unless the fixture deterministically guarantees
-/// it.
+/// it. Whether a failure timed out, [`ConfigPushFailure::is_timeout`],
+/// is contract: Python's `AttachError` reports it.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigPushFailure {
     /// Synchronous send failure (e.g. the request port refused the
@@ -216,17 +219,51 @@ pub enum ConfigPushFailure {
     ReplyChannelClosed,
 }
 
+impl ConfigPushFailure {
+    /// Whether the host never acknowledged before
+    /// `MESH_ATTACH_CONFIG_TIMEOUT` ran out. A reply channel that closes
+    /// first is reported the same way. This is contract (HM-4); the variant
+    /// set is not.
+    pub fn is_timeout(&self) -> bool {
+        matches!(self, Self::ReplyTimedOut)
+    }
+}
+
+/// The hosts that didn't acknowledge the configuration, in rank order, each
+/// with the timeout cause. `missing` says, per rank, whether that rank's
+/// acknowledgement never arrived.
+fn unacknowledged_hosts(
+    hosts: &[(ChannelAddr, ProcAddr)],
+    missing: impl IntoIterator<Item = bool>,
+) -> Vec<(ChannelAddr, ProcAddr, ConfigPushFailure)> {
+    hosts
+        .iter()
+        .zip(missing)
+        .filter(|(_, missing)| *missing)
+        .map(|((host_addr, proc_addr), _)| {
+            (
+                host_addr.clone(),
+                proc_addr.clone(),
+                ConfigPushFailure::ReplyTimedOut,
+            )
+        })
+        .collect()
+}
+
 /// Aggregated `attach()` config-push failure surface — one entry per
 /// host that didn't acknowledge installation.
 ///
 /// HM-4: per-host identity is preserved so callers can act per-host.
-/// The host-identity key is the host channel address; the per-host
+/// Each entry names the host by its channel address, which the message
+/// prints, and by its service proc's full address, which keeps any `Via`
+/// route so two hosts behind one gateway stay distinct. The per-host
 /// cause is a `ConfigPushFailure`
 /// (taxonomy is implementation-detail; see the type's doc).
 #[derive(Debug)]
 pub struct ConfigPushError {
-    /// One entry per host whose config push didn't succeed.
-    pub failures: Vec<(ChannelAddr, ConfigPushFailure)>,
+    /// One entry per host whose config push didn't succeed: its channel
+    /// address, its service proc's full address, and the cause.
+    pub failures: Vec<(ChannelAddr, ProcAddr, ConfigPushFailure)>,
 }
 
 impl std::fmt::Display for ConfigPushError {
@@ -236,7 +273,7 @@ impl std::fmt::Display for ConfigPushError {
             "config push failed during attach on {} host(s):",
             self.failures.len()
         )?;
-        for (host, failure) in &self.failures {
+        for (host, _, failure) in &self.failures {
             write!(f, "\n  - {}: {}", host, failure)?;
         }
         Ok(())
@@ -1142,23 +1179,34 @@ impl HostMeshRef {
         attrs: hyperactor_config::attrs::Attrs,
     ) -> Result<(), ConfigPushError> {
         let timeout = hyperactor_config::global::get(crate::config::MESH_ATTACH_CONFIG_TIMEOUT);
-        let host_addrs = self.host_addrs();
-        let num_hosts = host_addrs.len();
+        // Each host's channel address, which the message prints, and its
+        // service proc's full address, which keeps any `Via` route (HM-4).
+        let hosts: Vec<(ChannelAddr, ProcAddr)> = self
+            .host_agent_mesh
+            .values()
+            .map(|agent| {
+                (
+                    agent.actor_addr().addr().clone(),
+                    agent.actor_addr().proc_addr(),
+                )
+            })
+            .collect();
+        let num_hosts = hosts.len();
 
         if num_hosts == 0 {
             tracing::info!(success = 0, "push_config complete");
             return Ok(());
         }
 
-        fn failures_for_host_addrs(
-            host_addrs: &[ChannelAddr],
+        fn failures_for_hosts(
+            hosts: &[(ChannelAddr, ProcAddr)],
             mut make_failure: impl FnMut() -> ConfigPushFailure,
         ) -> ConfigPushError {
             ConfigPushError {
-                failures: host_addrs
+                failures: hosts
                     .iter()
                     .cloned()
-                    .map(|host_addr| (host_addr, make_failure()))
+                    .map(|(host_addr, proc_addr)| (host_addr, proc_addr, make_failure()))
                     .collect(),
             }
         }
@@ -1200,7 +1248,7 @@ impl HostMeshRef {
             // The collective cast could not be initiated at all (a synchronous
             // send failure, before any host was contacted) — genuinely
             // mesh-wide, so report every host.
-            return Err(failures_for_host_addrs(&host_addrs, || {
+            return Err(failures_for_hosts(&hosts, || {
                 ConfigPushFailure::CastFailed(error.clone())
             }));
         }
@@ -1214,12 +1262,10 @@ impl HostMeshRef {
                 // Ranks still at `NotExist` never acknowledged within the
                 // timeout (or the reply channel closed). Report exactly those
                 // hosts, preserving per-host identity (HM-4).
-                let failures: Vec<(ChannelAddr, ConfigPushFailure)> = partial
-                    .values()
-                    .enumerate()
-                    .filter(|(_, status)| status.is_not_exist())
-                    .map(|(rank, _)| (host_addrs[rank].clone(), ConfigPushFailure::ReplyTimedOut))
-                    .collect();
+                let failures = unacknowledged_hosts(
+                    &hosts,
+                    partial.values().map(|status| status.is_not_exist()),
+                );
 
                 tracing::info!(
                     success = num_hosts - failures.len(),
@@ -2412,6 +2458,79 @@ mod tests {
     // observation: no `Undeliverable<MessageEnvelope>` reached the
     // root client (had the bounce escaped, the test would panic).
 
+    /// HM-4: two hosts behind one gateway share a channel address, and their
+    /// config push failures still name each host by its full address.
+    #[tokio::test]
+    async fn test_config_push_failures_name_hosts_behind_one_gateway() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(
+            crate::config::MESH_ATTACH_CONFIG_TIMEOUT,
+            Duration::from_millis(500),
+        );
+
+        let instance = testing::instance();
+        let gateway = free_localhost_addr();
+        let hosts: Vec<ProcAddr> = ["first", "second"]
+            .into_iter()
+            .map(|route| {
+                let via = ProcId::instance(Label::strip(route)).uid().clone();
+                ProcAddr::new(
+                    ProcId::instance(Label::strip(SERVICE_PROC_NAME)),
+                    hyperactor::Location::from(gateway.clone()).with_via(via),
+                )
+            })
+            .collect();
+
+        let id = HostMeshId::instance(Label::new("hm_gateway").unwrap());
+        let push_err = match HostMesh::attach(instance, id, hosts.clone()).await {
+            Err(crate::Error::ConfigPushFailed(e)) => e,
+            Err(other) => panic!("expected ConfigPushFailed, got: {other:?}"),
+            Ok(_) => panic!("HM-2: attach must fail when no host acknowledges"),
+        };
+
+        // Both share the gateway's channel address, so only the full
+        // address tells them apart.
+        let mut failed: Vec<ProcAddr> = push_err
+            .failures
+            .iter()
+            .map(|(host_addr, proc_addr, _failure)| {
+                assert_eq!(host_addr, &gateway);
+                proc_addr.clone()
+            })
+            .collect();
+        failed.sort_by_key(ToString::to_string);
+        let mut expected = hosts;
+        expected.sort_by_key(ToString::to_string);
+        assert_eq!(failed, expected, "HM-4: each failure names its own host");
+    }
+
+    /// HM-4: of two hosts behind one gateway, only the one whose
+    /// acknowledgement never arrived is reported, by its full address, with
+    /// the timeout cause.
+    #[test]
+    fn test_unacknowledged_hosts_names_only_the_silent_host() {
+        let gateway = ChannelAddr::from_zmq_url("tcp://127.0.0.1:26600").unwrap();
+        let routed = |route: &str| {
+            let via = ProcId::instance(Label::strip(route)).uid().clone();
+            ProcAddr::new(
+                ProcId::instance(Label::strip(SERVICE_PROC_NAME)),
+                hyperactor::Location::from(gateway.clone()).with_via(via),
+            )
+        };
+        let hosts = vec![
+            (gateway.clone(), routed("first")),
+            (gateway.clone(), routed("second")),
+        ];
+
+        let failures = unacknowledged_hosts(&hosts, [false, true]);
+
+        assert_eq!(failures.len(), 1, "the acknowledging host is not reported");
+        let (host_addr, proc_addr, failure) = &failures[0];
+        assert_eq!(host_addr, &gateway);
+        assert_eq!(proc_addr, &hosts[1].1, "the silent host, not the other");
+        assert!(failure.is_timeout());
+    }
+
     /// HM-2 / HM-3 / HM-4: `attach()` against an unreachable host
     /// returns a structured `Err` that names the failing host, and
     /// the calling actor stays alive (no supervision crash from a
@@ -2454,14 +2573,15 @@ mod tests {
             other => panic!("expected ConfigPushFailed, got: {other:?}"),
         };
         assert_eq!(push_err.failures.len(), 1);
-        let (failed_host, _failure) = &push_err.failures[0];
+        let (failed_host, _proc_addr, failure) = &push_err.failures[0];
         assert_eq!(
             failed_host, &unreachable,
             "HM-4: failure entry must identify the unreachable host"
         );
-        // Intentionally do NOT pin the `_failure` variant — the
-        // contract commits to per-host identity, not to a specific
-        // failure-mode subtype (see ConfigPushFailure's doc).
+        // Intentionally do NOT pin the variant — the contract commits
+        // to per-host identity and to whether the host timed out, not to
+        // a specific failure-mode subtype (see ConfigPushFailure's doc).
+        assert!(failure.is_timeout(), "HM-4: an unreachable host times out");
 
         // HM-3: the test process getting here without panicking is
         // itself the assertion. `TestRootClient::handle::<MeshFailure>`

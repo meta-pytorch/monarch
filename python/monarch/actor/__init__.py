@@ -9,6 +9,10 @@
 Monarch Actor API - Public interface for actor functionality.
 """
 
+from monarch._rust_bindings.monarch_hyperactor.bootstrap import (
+    AttachError,
+    AttachFailure,
+)
 from monarch._rust_bindings.monarch_hyperactor.channel import ChannelTransport
 from monarch._rust_bindings.monarch_hyperactor.mailbox import (
     DeliveryFailure,
@@ -106,6 +110,8 @@ __all__ = [
     "run_worker_loop_until_shutdown",
     "start_worker_loop_forever",
     "attach_to_workers",
+    "AttachError",
+    "AttachFailure",
     "attach",
     "enable_transport",
     "Context",

@@ -19,6 +19,46 @@ def bootstrap_main() -> int:
     with sys.exit()."""
     ...
 
+class AttachFailure:
+    """One host that `attach_to_workers` failed to attach."""
+
+    def __init__(
+        self, host: str, address: str, phase: str, timed_out: bool, reason: str, /
+    ) -> None: ...
+    @property
+    def host(self) -> str:
+        """The host's channel address, as the error message prints it."""
+        ...
+    @property
+    def address(self) -> str:
+        """The host's service proc address, which keeps any `Via` route."""
+        ...
+    @property
+    def phase(self) -> str:
+        """The step that failed: `"configuration"`."""
+        ...
+    @property
+    def timed_out(self) -> bool:
+        """Whether the host failed by not answering in time."""
+        ...
+    @property
+    def reason(self) -> str:
+        """Why the host failed."""
+        ...
+
+class AttachError(RuntimeError):
+    """Raised by `attach_to_workers` when the configuration push fails on any
+    host. Its message is the one attach has always raised, and `failures` names
+    each failed host. Failures before the configuration push, such as an
+    address future that raises, an address that doesn't parse, or a failed
+    discovery, raise what they raise today."""
+
+    def __init__(self, message: str, failures: List[AttachFailure], /) -> None: ...
+    @property
+    def failures(self) -> List[AttachFailure]:
+        """One entry per failed host."""
+        ...
+
 def start_worker_loop_forever(address: str) -> Handle[None]: ...
 def start_worker_loop_until_shutdown(address: str) -> Handle[None]: ...
 def attach_to_workers(

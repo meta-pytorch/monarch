@@ -32,14 +32,18 @@ use pyo3::Bound;
 use pyo3::FromPyObject;
 use pyo3::Py;
 use pyo3::PyAny;
+use pyo3::PyErr;
 use pyo3::PyResult;
 use pyo3::Python;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::exceptions::PyValueError;
+use pyo3::pyclass;
 use pyo3::pyfunction;
+use pyo3::pymethods;
 use pyo3::types::PyAnyMethods;
 use pyo3::types::PyModule;
 use pyo3::types::PyModuleMethods;
+use pyo3::types::PyType;
 use pyo3::wrap_pyfunction;
 
 use crate::handle::PyHandle;
@@ -324,14 +328,160 @@ pub fn attach_to_workers(
         // and wait for every agent to acknowledge it.
         let host_mesh = HostMesh::attach(&*instance, name, service_procs)
             .await
-            .map_err(|e| anyhow::anyhow!("attach failed: {}", e))?;
+            .map_err(attach_error)?;
 
         // Return the native host mesh in its Python-facing wrapper.
         Ok(PyHostMesh::new_owned(host_mesh))
     })
 }
 
+/// One host that `attach_to_workers` failed to attach.
+#[pyclass(
+    name = "AttachFailure",
+    module = "monarch._rust_bindings.monarch_hyperactor.bootstrap",
+    frozen,
+    eq,
+    hash
+)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AttachFailure {
+    /// The host's channel address, as the error message prints it.
+    #[pyo3(get)]
+    host: String,
+    /// The host's service proc address, which keeps any `Via` route, so two
+    /// hosts behind one gateway stay distinct.
+    #[pyo3(get)]
+    address: String,
+    /// The step that failed: `"configuration"`.
+    #[pyo3(get)]
+    phase: String,
+    /// Whether the host failed by not answering in time.
+    #[pyo3(get)]
+    timed_out: bool,
+    /// Why the host failed.
+    #[pyo3(get)]
+    reason: String,
+}
+
+#[pymethods]
+impl AttachFailure {
+    #[new]
+    fn new(host: String, address: String, phase: String, timed_out: bool, reason: String) -> Self {
+        Self {
+            host,
+            address,
+            phase,
+            timed_out,
+            reason,
+        }
+    }
+
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> (Bound<'py, PyType>, (String, String, String, bool, String)) {
+        let this = slf.get();
+        (
+            slf.get_type(),
+            (
+                this.host.clone(),
+                this.address.clone(),
+                this.phase.clone(),
+                this.timed_out,
+                this.reason.clone(),
+            ),
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "AttachFailure(host={:?}, address={:?}, phase={:?}, timed_out={}, reason={:?})",
+            self.host, self.address, self.phase, self.timed_out, self.reason
+        )
+    }
+}
+
+/// Raised by `attach_to_workers` when the configuration push fails on any
+/// host. It is a `RuntimeError` whose message is the one attach has always
+/// raised, and its `failures` name each failed host. Failures before the
+/// configuration push, such as an address future that raises, an address
+/// that doesn't parse, or a failed discovery, raise what they raise today.
+#[pyclass(
+    name = "AttachError",
+    module = "monarch._rust_bindings.monarch_hyperactor.bootstrap",
+    extends = PyRuntimeError
+)]
+#[derive(Clone, Debug)]
+pub struct AttachError {
+    message: String,
+    /// One entry per failed host.
+    #[pyo3(get)]
+    failures: Vec<AttachFailure>,
+}
+
+#[pymethods]
+impl AttachError {
+    #[new]
+    fn new(message: String, failures: Vec<AttachFailure>) -> Self {
+        Self { message, failures }
+    }
+
+    fn __str__(&self) -> String {
+        self.message.clone()
+    }
+
+    /// Pickle like a `RuntimeError`, keeping the instance's own attributes,
+    /// such as notes added before it crosses an endpoint.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(
+        Bound<'py, PyType>,
+        (String, Vec<AttachFailure>),
+        Option<Bound<'py, PyAny>>,
+    )> {
+        let state = slf.getattr("__dict__").ok();
+        let this = slf.borrow();
+        Ok((
+            slf.get_type(),
+            (this.message.clone(), this.failures.clone()),
+            state,
+        ))
+    }
+
+    fn __repr__(&self) -> String {
+        format!("AttachError({:?})", self.message)
+    }
+}
+
+/// Raise an attach failure in Python. A failure that names failed hosts is an
+/// [`AttachError`] with today's message; any other stays a `RuntimeError`.
+fn attach_error(error: hyperactor_mesh::Error) -> PyErr {
+    let failures = match &error {
+        hyperactor_mesh::Error::ConfigPushFailed(push) => Some(
+            push.failures
+                .iter()
+                .map(|(host, address, failure)| AttachFailure {
+                    host: host.to_string(),
+                    address: address.to_string(),
+                    phase: "configuration".to_string(),
+                    timed_out: failure.is_timeout(),
+                    reason: failure.to_string(),
+                })
+                .collect::<Vec<_>>(),
+        ),
+        _ => None,
+    };
+    let error = anyhow::anyhow!("attach failed: {}", error);
+    match failures {
+        // The message `PyErr::from` would give the `RuntimeError`.
+        Some(failures) => PyErr::new::<AttachError, _>((format!("{error:?}"), failures)),
+        None => PyErr::from(error),
+    }
+}
+
 pub fn register_python_bindings(hyperactor_mod: &Bound<'_, PyModule>) -> PyResult<()> {
+    hyperactor_mod.add_class::<AttachFailure>()?;
+    hyperactor_mod.add_class::<AttachError>()?;
+
     let f = wrap_pyfunction!(bootstrap_main, hyperactor_mod)?;
     f.setattr(
         "__module__",
