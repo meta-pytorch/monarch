@@ -189,12 +189,15 @@
 //!   the connector; it fails at its own deadline. Replies and serve results
 //!   are posted the same way, so a departed connector or a closed result port
 //!   never faults the rendezvous.
-//! - **RDV-9 (addresses are dialable).** A [`RendezvousAddr`] names an actor
-//!   at a dialable TCP, MetaTLS, QUIC, local or Unix location, possibly
-//!   behind `Via` hops. Bind-only forms, other transports, and reserved `?` suffixes
-//!   are refused. TCP aliases and listener-adopting `fd` ports are refused
-//!   before location parsing. A Chrysalis `?join=` suffix produces
+//! - **RDV-9 (addresses are dialable text).** A [`RendezvousAddr`] names an
+//!   actor at any location Hyperactor's dial parser accepts, possibly behind
+//!   `Via` hops, and prints as text that parses back to it. Bind-only forms,
+//!   unknown transports, and reserved `?` suffixes are refused. TCP aliases
+//!   and listener-adopting `fd` ports are refused without adopting a
+//!   listener. A Chrysalis `?join=` suffix produces
 //!   [`AddressError::JoinUnsupported`].
+//!   The first `?` starts the suffix, so a location whose text contains `?`,
+//!   such as a Unix path with `?` in it, has no rendezvous address.
 //! - **RDV-10 (serve reports an offer it can't post).** [`Server::serve`]
 //!   returns an error and posts nothing when the offered value can't be
 //!   encoded or the rendezvous actor can't accept the offer, as when it has
@@ -229,7 +232,6 @@ use hyperactor::Location;
 use hyperactor::OncePortRef;
 use hyperactor::PortRef;
 use hyperactor::actor::ActorError;
-use hyperactor::channel::ChannelAddr;
 use hyperactor::channel::DialAddrParseError;
 use hyperactor::context;
 use hyperactor::mailbox::MailboxSenderError;
@@ -411,8 +413,7 @@ pub enum AddressError {
         /// Why it can't be dialed.
         reason: String,
     },
-    /// A transport scheme outside the rendezvous address allowlist, such as
-    /// `vsock://`.
+    /// A transport scheme Hyperactor's dial parser doesn't know.
     #[error("rendezvous address {address} uses unsupported transport {transport}")]
     Unsupported {
         /// The address as given.
@@ -439,7 +440,7 @@ impl AddressError {
         }
     }
 
-    /// Report a transport scheme outside the rendezvous allowlist.
+    /// Report a transport scheme the dial parser doesn't know.
     fn unsupported(address: &str, transport: impl Into<String>) -> Self {
         Self::Unsupported {
             address: address.to_string(),
@@ -461,8 +462,10 @@ impl AddressError {
 
 /// A rendezvous's address: its actor address, `id@location`.
 ///
-/// It names an actor at a dialable location (RDV-9). `?` is reserved for a
-/// suffix: `?join=<locator>` will carry a Chrysalis join locator.
+/// It names an actor at a dialable location and prints as text that parses
+/// back to it (RDV-9). `?` is reserved for a suffix: `?join=<locator>` will
+/// carry a Chrysalis join locator. A location whose text contains `?` has no
+/// rendezvous address.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RendezvousAddr(ActorAddr);
 
@@ -515,21 +518,10 @@ impl FromStr for RendezvousAddr {
             return Err(AddressError::malformed(address, "unknown suffix after '?'"));
         }
 
-        // RDV-9: parse as a dial address before applying the rendezvous allowlist.
-        let actor_addr = ActorAddr::from_dial_str(address)
-            .map_err(|error| AddressError::from_dial_error(address, error))?;
-        match actor_addr.location().addr() {
-            ChannelAddr::Tcp(_)
-            | ChannelAddr::MetaTls(_)
-            | ChannelAddr::Quic(_)
-            | ChannelAddr::Local(_)
-            | ChannelAddr::Unix(_) => Ok(Self(actor_addr)),
-            other => {
-                let url = other.to_zmq_url();
-                let (scheme, _) = url.split_once("://").expect("channel URLs have a scheme");
-                Err(AddressError::unsupported(address, scheme))
-            }
-        }
+        // RDV-9: parse as a dial address.
+        ActorAddr::from_dial_str(address)
+            .map(Self)
+            .map_err(|error| AddressError::from_dial_error(address, error))
     }
 }
 
@@ -1217,6 +1209,7 @@ mod tests {
     use hyperactor::Client;
     use hyperactor::PortHandle;
     use hyperactor::Proc;
+    use hyperactor::channel::ChannelAddr;
     use hyperactor::channel::ChannelTransport;
     use hyperactor::channel::TcpMode;
     use hyperactor::mailbox::OncePortReceiver;
@@ -2234,16 +2227,26 @@ mod tests {
     /// including the examples' transports.
     #[tokio::test]
     async fn test_addresses_round_trip() {
-        for location in [
+        let mut locations = vec![
             "tcp://127.0.0.1:2345",
             "tcp://[::1]:2345",
             "metatls://devhost.example.com:2345",
             "quic://devhost.example.com:2345",
             "inproc://7",
             "ipc:///tmp/rendezvous.sock",
+            "tls://devhost.example.com:2345",
+            "metaquic://devhost.example.com:2345",
+            "vsock://3:2345",
+            "vsock:///tmp/vmm.sock:2345",
             "gateway.tcp://127.0.0.1:2345",
             "gateway.metatls://devhost.example.com:2345",
-        ] {
+        ];
+        // Elsewhere an abstract name maps to a generated filesystem path,
+        // which prints as that path.
+        if cfg!(target_os = "linux") {
+            locations.extend(["ipc://@rendezvous", "ipc://@@@rendezvous"]);
+        }
+        for location in locations {
             let address = RendezvousAddr::try_from(actor_at(location)).unwrap();
             let text = address.to_string();
             let parsed: RendezvousAddr = text.parse().unwrap();
@@ -2255,7 +2258,7 @@ mod tests {
     /// Upholds RDV-9.
     ///
     /// Bind-only, listener-adopting, unsupported and suffixed forms are
-    /// refused.
+    /// refused, and so is a location whose text contains `?`.
     #[tokio::test]
     async fn test_unusable_addresses_are_refused() {
         let good = RendezvousAddr::try_from(actor_at("tcp://127.0.0.1:2345")).unwrap();
@@ -2269,6 +2272,10 @@ mod tests {
         assert!(matches!(
             format!("{good}?other").parse::<RendezvousAddr>(),
             Err(AddressError::Malformed { .. })
+        ));
+        assert!(matches!(
+            RendezvousAddr::try_from(actor_at("ipc:///tmp/worker?1.sock")),
+            Err(AddressError::Malformed { reason, .. }) if reason == "unknown suffix after '?'"
         ));
         for location in [
             "tcp://*:2345",
@@ -2287,6 +2294,13 @@ mod tests {
             "quic://0.0.0.0:2345",
             "quic://devhost.example.com:0",
             "quic://devhost.example.com:fd",
+            "tls://0.0.0.0:2345",
+            "tls://*:2345",
+            "tls://devhost.example.com:0",
+            "metaquic://[::]:2345",
+            "vsock://4294967295:2345",
+            "vsock://3:4294967295",
+            "vsock:///tmp/vmm.sock:4294967295",
         ] {
             assert!(
                 matches!(
@@ -2297,7 +2311,7 @@ mod tests {
             );
         }
         assert!(matches!(
-            with("vsock://3:2345").parse::<RendezvousAddr>(),
+            with("unknown://devhost.example.com:2345").parse::<RendezvousAddr>(),
             Err(AddressError::Unsupported { .. })
         ));
         for address in [

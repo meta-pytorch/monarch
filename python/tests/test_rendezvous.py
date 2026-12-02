@@ -26,6 +26,7 @@ The invariants named here are in `monarch_hyperactor/src/rendezvous.rs`.
 import asyncio
 import math
 import os
+import pickle
 import signal
 import subprocess
 import sys
@@ -320,6 +321,20 @@ def test_connections_share_the_served_actor_and_the_server_sees_each_connector()
         assert _peers(owner) == [_root_id(), _root_id()]
 
 
+def test_any_dialable_transport_parses() -> None:
+    """Address text at any transport the dial parser accepts parses and
+    prints the same."""
+    # RDV-9 in `hyperactor_remote`'s rendezvous.
+    actor_id = str(open_rendezvous()).split("@", 1)[0]
+    for location in [
+        "tls://devhost.example.com:2345",
+        "metaquic://devhost.example.com:2345",
+        "vsock://3:2345",
+    ]:
+        text = f"{actor_id}@{location}"
+        assert str(RendezvousAddr.from_str(text)) == text
+
+
 def test_a_malformed_address_is_rejected_when_parsed() -> None:
     """Malformed or bind-only address text raises `ValueError`."""
     # TJ-1: see this module's docstring.
@@ -330,11 +345,13 @@ def test_a_malformed_address_is_rejected_when_parsed() -> None:
 
 @pytest.mark.timeout(120)
 def test_an_opened_address_round_trips_through_text() -> None:
-    """An opener can serve through the address it parsed from its own text."""
+    """An opener can serve through the address it parsed from its own text,
+    and the address survives pickling."""
     # TJ-1 and TJ-5: see this module's docstring.
     address = open_rendezvous()
     parsed = RendezvousAddr.from_str(str(address))
     assert str(parsed) == str(address)
+    assert str(pickle.loads(pickle.dumps(address))) == str(address)
 
     root = context().actor_instance
     served = serve(parsed, Actor, actor=root, region=ROOT_CLIENT)
