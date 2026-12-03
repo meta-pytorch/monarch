@@ -42,7 +42,7 @@ from monarch._rust_bindings.monarch_hyperactor.host_mesh import (
     BootstrapCommand,
     HostMesh as HyHostMesh,
 )
-from monarch._rust_bindings.monarch_hyperactor.shape import Point, Shape, Slice
+from monarch._rust_bindings.monarch_hyperactor.shape import Extent, Point, Shape, Slice
 from monarch._rust_bindings.monarch_hyperactor.testing import _handle_observer_count
 from monarch._src.actor.actor_mesh import (
     _client_context,
@@ -65,9 +65,11 @@ from monarch._src.actor.host_mesh import (
 )
 from monarch._src.actor.pickle import flatten, unflatten
 from monarch._src.actor.proc_mesh import _get_bootstrap_args, get_or_spawn_controller
+from monarch._src.actor.rendezvous import connect, RendezvousAddr
 from monarch._src.job import host_metrics_actor
 from monarch._src.job.job import ProcessState
 from monarch._src.job.process import ProcessJob
+from monarch._src.job.service_identity import new_service_proc_id, service_proc_addr
 from monarch._src.job.telemetry_actor import TelemetryActor
 from monarch.actor import MeshFailure
 from monarch.config import configured, parametrize_config
@@ -1000,6 +1002,36 @@ def test_attach_to_workers_discovers_bare_address_identity() -> None:
     finally:
         _stop_bare_address_worker(worker, actor_pids)
         monarch.actor.unhandled_fault_hook = original_hook
+
+
+@pytest.mark.timeout(120)
+@isolate_in_subprocess
+def test_an_ordinary_connection_cannot_obtain_a_host_agent() -> None:
+    """A worker's agent pairs only through attach's own protocol, so an
+    ordinary `connect` to its address is refused and gets no host-management
+    authority."""
+    with tempfile.TemporaryDirectory() as directory:
+        worker_addr = service_proc_addr(
+            f"ipc://{directory}/worker", new_service_proc_id()
+        )
+        worker = _start_bare_address_worker(worker_addr)
+        try:
+            # The worker answers attach, so its agent is offered.
+            hosts = attach_to_workers(ca="trust_all_connections", workers=[worker_addr])
+            hosts.initialized.get(timeout=60)
+
+            agent = RendezvousAddr.from_str(f"host_agent.{worker_addr}")
+            connected = connect(
+                agent,
+                Actor,
+                actor=context().actor_instance,
+                region=Extent([], []).region,
+            )
+            with pytest.raises(ValueError, match="protocol mismatch"):
+                connected.initialized.get(timeout=60)
+            hosts.shutdown().get(timeout=60)
+        finally:
+            _stop_bare_address_worker(worker, [])
 
 
 def _deny_new_connects_for_relay_client() -> None:

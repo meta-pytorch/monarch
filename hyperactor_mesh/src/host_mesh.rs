@@ -8,7 +8,38 @@
 
 //! Host-mesh attach and lifecycle.
 //!
-//! ## Host-mesh invariants (HM-*)
+//! ## Worker attachment
+//!
+//! A worker runs a [`HostAgent`] to manage its processes. Monarch's Rust
+//! worker loop (`prepare_worker_loop` in `monarch_hyperactor/src/bootstrap.rs`)
+//! calls [`host_for_attach`](crate::bootstrap::host_for_attach) to start
+//! the host and spawn its agent.
+//!
+//! The agent owns the rendezvous state and matches attach requests with
+//! offers. The worker loop uses an [`AttachOffers`](host_agent::AttachOffers)
+//! handle to put an offer in the agent's mailbox. The offer carries the
+//! agent's own actor reference, which goes to the attaching actor on a
+//! match. The worker loop calls `serve` once at startup and again after
+//! each pairing.
+//!
+//! Before spawning the agent, `host_for_attach` gives it a one-shot sender
+//! for `AttachOffers`. In `HostAgent`'s `Actor::init`, the agent uses its
+//! own `ActorHandle` to open the rendezvous and sends the resulting
+//! `AttachOffers` through the channel. `host_for_attach` receives it and
+//! returns it in `OfferedHost` to the Rust worker loop. An agent started
+//! without the sender, as for a mesh-allocated host, opens the rendezvous
+//! and closes it at once.
+//!
+//! On the attaching side, [`HostMesh::attach`] sends the calling actor's
+//! address in a connection request to every worker's agent. Once every
+//! worker has paired, `attach` sends the configuration and waits for each
+//! agent to acknowledge it.
+//!
+//! The agent accepts the address in the connection request without verifying
+//! the calling actor's identity. Anyone who can reach the agent can still
+//! send it messages directly.
+//!
+//! ## Worker attachment invariants (HM-*)
 //!
 //! These are the load-bearing semantic contracts of `HostMesh::attach()`
 //! and `HostMeshRef::push_config()`. They describe what callers may
@@ -16,34 +47,44 @@
 //! implementation chooses a particular send path, error taxonomy, and
 //! timeout shape — those are not invariants and may evolve).
 //!
-//! - **HM-1 (attach-config-complete).** If `HostMesh::attach()` returns
-//!   `Ok`, every attached host has installed the client's propagatable
-//!   config snapshot.
+//! - **HM-1 (attach-complete).** If `HostMesh::attach()` returns `Ok`,
+//!   every host paired and installed the client's propagatable config
+//!   snapshot.
 //!
-//! - **HM-2 (attach-config-fails-closed).** If config push fails on
-//!   any attached host, `HostMesh::attach()` returns `Err`. It must
-//!   not return a partially-configured mesh as success.
+//! - **HM-2 (attach-fails-closed).** If pairing or the config push fails
+//!   on any host, `HostMesh::attach()` returns `Err`. It must not return a
+//!   partially-configured mesh as success. A pairing failure pushes no
+//!   configuration.
 //!
-//! - **HM-3 (in-band-request-failure-surface).** Attach-time
-//!   config-push *request* failure must surface through `attach()` /
-//!   `push_config()` as a structured error. It must not bypass that
-//!   result path by returning the outbound request on the caller's
-//!   `Undeliverable<MessageEnvelope>` channel. The invariant names a
-//!   specific prohibited bypass; what a caller chooses to do with the
-//!   returned `Err` (escalate, retry, abort) is outside scope.
-//!   Cross-cutting: depends on hyperactor undeliverable semantics in
-//!   `hyperactor::reference` and `hyperactor::actor`; the invariant
-//!   still belongs here because the attach contract is owned here.
+//! - **HM-3 (request delivery failures).** If a pairing or configuration
+//!   request cannot reach a worker, the caller gets a structured error
+//!   from `attach()` or `push_config()`. The failed request must stay
+//!   off the calling actor's `Undeliverable<MessageEnvelope>` channel.
+//!   `connect` turns off undeliverable returns for its `Connect` and
+//!   `CancelConnect` messages (RDV-8). The caller decides how to handle
+//!   the error.
 //!
-//! - **HM-4 (host-scoped-error-reporting).** Config-push failure
-//!   reported from `push_config()` identifies the failing host(s)
-//!   individually, so callers can act per-host. The contract commits
-//!   to per-host *identity*; the failure-mode taxonomy carried
-//!   alongside it (the `ConfigPushFailure` variant set) is
-//!   implementation detail and may evolve without changing the
-//!   contract, except for whether a failure timed out
-//!   (`ConfigPushFailure::is_timeout`), which Python's `AttachError`
-//!   reports and callers retry on.
+//! - **HM-4 (one error entry per failed host).** Each entry gives the
+//!   host's full service proc address and says which step failed
+//!   (pairing or configuration) and whether it timed out. The full
+//!   address includes any gateway route, so hosts behind the same gateway
+//!   stay distinct. In the error message, each host gets one line that
+//!   starts with its core channel address. Python's `AttachError` exposes
+//!   the timeout flag so callers can decide whether to retry. The Rust
+//!   error variants can change as long as these details remain available.
+//!
+//! - **HM-5 (when a worker accepts an attach).** A worker can pair only
+//!   if it was started for attach and shutdown hasn't begun. Each pairing
+//!   takes one offer served through the host's `AttachOffers`, as the
+//!   worker loop serves them. In either case where pairing
+//!   is unavailable, the agent refuses each attach request it handles.
+//!   While the agent finishes shutting down, it stops its children and
+//!   flushes its gateway before handling any more messages. If the caller
+//!   gets no reply by its deadline, attach reports a pairing timeout.
+//!
+//! - **HM-6 (use the location the caller dialed).** After attachment, the
+//!   mesh sends messages to each agent at the same location the caller
+//!   used to reach it during pairing.
 
 #![allow(clippy::result_large_err)]
 
@@ -61,6 +102,10 @@ use hyperactor_config::CONFIG;
 use hyperactor_config::ConfigAttr;
 use hyperactor_config::NonZeroUsize;
 use hyperactor_config::attrs::declare_attrs;
+use hyperactor_remote::rendezvous;
+use hyperactor_remote::rendezvous::AddressError;
+use hyperactor_remote::rendezvous::ConnectError;
+use hyperactor_remote::rendezvous::RendezvousAddr;
 use ndslice::view::CollectMeshExt;
 
 use crate::mesh_admin::MeshAdminAgent;
@@ -108,6 +153,7 @@ use crate::host::LocalProcManager;
 use crate::host::SERVICE_PROC_NAME;
 use crate::host::service_proc_id;
 pub use crate::host_mesh::host_agent::HostAgent;
+use crate::host_mesh::host_agent::HostAttachProtocol;
 use crate::host_mesh::host_agent::ProcManagerSpawnFn;
 use crate::host_mesh::host_agent::ProcState;
 use crate::mesh_controller::ProcMeshController;
@@ -287,6 +333,128 @@ impl std::error::Error for ConfigPushError {
         // cause and obscure the others.
         None
     }
+}
+
+/// Per-host failure modes for the attach-time pairing.
+///
+/// [`PairingError`] identifies the failed host and says that pairing was
+/// the step that failed. [`PairingFailure::is_timeout`] tells callers
+/// whether the host timed out. HM-4 guarantees those details. The enum
+/// variants can change as the implementation evolves.
+#[derive(Debug, thiserror::Error)]
+pub enum PairingFailure {
+    /// The agent's address isn't a usable rendezvous address, so no request
+    /// was posted.
+    #[error("{0}")]
+    Address(AddressError),
+
+    /// No reply came, or the agent refused or expired the request.
+    #[error("{0}")]
+    Connect(ConnectError),
+}
+
+impl PairingFailure {
+    /// Whether the pairing ran out of time: the attach deadline passed, even
+    /// before anything was sent, or the agent's rendezvous ended the wait. A
+    /// refusal and an address error never count, whatever their text says.
+    /// This is contract (HM-4); the variant set is not.
+    pub fn is_timeout(&self) -> bool {
+        matches!(
+            self,
+            Self::Connect(ConnectError::TimedOut | ConnectError::Expired)
+        )
+    }
+}
+
+/// Lists the hosts that failed to pair during [`HostMesh::attach`] (HM-4).
+///
+/// Like a configuration error, the message prints one line per failed
+/// host, starting with the host's core channel address.
+#[derive(Debug)]
+pub struct PairingError {
+    /// The full service proc address and cause for each failed host.
+    /// The address includes any gateway route, so hosts behind the same
+    /// gateway stay distinct.
+    pub failures: Vec<(ProcAddr, PairingFailure)>,
+}
+
+impl std::fmt::Display for PairingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "pairing failed during attach on {} host(s) before MESH_ATTACH_CONFIG_TIMEOUT:",
+            self.failures.len()
+        )?;
+        for (host, failure) in &self.failures {
+            write!(f, "\n  - {}: {}: {}", host.addr(), host, failure)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for PairingError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // As for `ConfigPushError`: per-host causes are in `Display`.
+        None
+    }
+}
+
+/// The first phase of [`HostMesh::attach`]. Every worker must pair before
+/// `attach` sends configuration to any of them (HM-2, HM-5).
+///
+/// Use each service proc address to find its host agent and connect to it
+/// with the calling actor's address. Start the attempts concurrently under
+/// one deadline set by `MESH_ATTACH_CONFIG_TIMEOUT`. Each request asks its
+/// agent to hold it for the time left when the request is sent.
+///
+/// If any pairings fail, return a `PairingError` naming each failed host.
+async fn pair_with_hosts(
+    cx: &impl context::Actor,
+    service_procs: &[ProcAddr],
+) -> crate::Result<()> {
+    if service_procs.is_empty() {
+        return Ok(());
+    }
+    let timeout = hyperactor_config::global::get(crate::config::MESH_ATTACH_CONFIG_TIMEOUT);
+    let deadline = tokio::time::Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| {
+            crate::Error::ConfigurationError(anyhow::anyhow!(
+                "MESH_ATTACH_CONFIG_TIMEOUT {timeout:?} is too long to schedule"
+            ))
+        })?;
+    let client = cx.instance().self_addr();
+    let pairings = service_procs.iter().map(|service_proc| async move {
+        let agent = host_agent_ref(service_proc.clone());
+        let host = agent.actor_addr().proc_addr();
+        // A bare worker URL has already been resolved to a service proc ID
+        // at the location the caller dialed. The host agent has a fixed name
+        // in that proc, so the caller can derive its rendezvous address here.
+        // The worker publishes no separate rendezvous address.
+        let address = match RendezvousAddr::try_from(agent.actor_addr().clone()) {
+            Ok(address) => address,
+            Err(error) => return Some((host, PairingFailure::Address(error))),
+        };
+        // Connect to the worker's agent, offering the calling actor's
+        // address in exchange for the agent's reference. `HostMesh::attach`
+        // builds the mesh with the locations we dialed (HM-6), so keep only
+        // the failures here.
+        rendezvous::connect::<HostAttachProtocol>(cx, &address, client.clone(), deadline)
+            .await
+            .err()
+            .map(|error| (host, PairingFailure::Connect(error)))
+    });
+    // Run every attempt concurrently and wait for all of them so an error
+    // can name every worker that failed to pair.
+    let failures: Vec<_> = futures::future::join_all(pairings)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(PairingError { failures }.into())
 }
 
 /// An owned mesh of hosts.
@@ -555,24 +723,27 @@ impl HostMesh {
         result
     }
 
-    /// Attach to pre-existing workers and push client config.
+    /// Attach to workers that are already running using the "simple bootstrap"
+    /// protocol.
     ///
-    /// This is the "simple bootstrap" attach protocol:
-    /// 1. Wraps the provided addresses into a `HostMeshRef`.
-    /// 2. Snapshots `propagatable_attrs()` from the client's global config.
-    /// 3. Pushes the config to each host agent as `Source::ClientOverride`,
-    ///    awaiting per-host installation acknowledgement.
-    /// 4. Returns the owned `HostMesh`.
+    /// First pair with each worker's host agent. The calling actor offers its
+    /// own address in exchange for a reference to the agent. Each pairing
+    /// takes one offer served through the host's `AttachOffers`, as the
+    /// worker loop serves them.
     ///
-    /// HM-1 / HM-2 / HM-3 / HM-4 (see module docs): if config push
-    /// fails on any host, this returns `Err`. A successful return
-    /// means every attached host installed the propagatable config
-    /// snapshot.
+    /// Once all workers have paired, build the mesh using the locations the
+    /// caller dialed. Take a snapshot of the configuration marked for
+    /// propagation and send it to each agent as `Source::ClientOverride`.
+    ///
+    /// Return the owned `HostMesh` once every agent confirms it installed
+    /// the configuration. A failure in either phase returns an error.
+    /// If pairing fails, `attach` sends no configuration (HM-1 through HM-6).
     pub async fn attach(
         cx: &impl context::Actor,
         id: HostMeshId,
         addresses: Vec<ProcAddr>,
     ) -> crate::Result<Self> {
+        pair_with_hosts(cx, &addresses).await?;
         let mesh_ref = HostMeshRef::from_hosts(id, addresses);
         let config = hyperactor_config::global::propagatable_attrs();
         mesh_ref.push_config(cx, config).await?;
@@ -2077,6 +2248,7 @@ mod tests {
     #[cfg(fbcode_build)]
     use std::assert_matches;
 
+    use hyperactor::ActorAddr;
     use hyperactor::Proc;
     use hyperactor::ProcId;
     use hyperactor::testing::proc_supervison::ProcSupervisionCoordinator;
@@ -2447,21 +2619,26 @@ mod tests {
 
     // ---- HM-* invariant tests ----
     //
-    // HM-1 (attach-config-complete) is covered by
-    // `test_client_config_override` above: a successful end-to-end
-    // attach + per-host config-override observation.
+    // HM-1 (attach-complete) is covered by
+    // `test_attach_to_an_offered_host_pairs_and_configures` below, and across
+    // processes by Python's `test_config_propagates_to_host_agent`
+    // (`test_python_actors.py`), which observes the pushed config in a worker.
     //
-    // The tests below cover HM-2, HM-3, and HM-4 in a single fixture
+    // `test_pairing_failures_name_hosts_behind_one_gateway` and
+    // `test_attach_fails_closed_on_unreachable_host` below cover HM-2,
+    // HM-3, and HM-4 with one fixture
     // — `attach()` against a host address with no listener. Because
     // `testing::TestRootClient::handle::<MeshFailure>` panics on any
     // supervision event, a passing test is itself the HM-3
     // observation: no `Undeliverable<MessageEnvelope>` reached the
     // root client (had the bounce escaped, the test would panic).
+    // The tests after them cover pairing (HM-2, HM-4, HM-5) against
+    // hosts in this process, and against hosts the test answers itself.
 
     /// HM-4: two hosts behind one gateway share a channel address, and their
-    /// config push failures still name each host by its full address.
+    /// pairing failures still name each host by its full address.
     #[tokio::test]
-    async fn test_config_push_failures_name_hosts_behind_one_gateway() {
+    async fn test_pairing_failures_name_hosts_behind_one_gateway() {
         let config = hyperactor_config::global::lock();
         let _guard = config.override_key(
             crate::config::MESH_ATTACH_CONFIG_TIMEOUT,
@@ -2482,19 +2659,20 @@ mod tests {
             .collect();
 
         let id = HostMeshId::instance(Label::new("hm_gateway").unwrap());
-        let push_err = match HostMesh::attach(instance, id, hosts.clone()).await {
-            Err(crate::Error::ConfigPushFailed(e)) => e,
-            Err(other) => panic!("expected ConfigPushFailed, got: {other:?}"),
-            Ok(_) => panic!("HM-2: attach must fail when no host acknowledges"),
+        let pairing_err = match HostMesh::attach(instance, id, hosts.clone()).await {
+            Err(crate::Error::PairingFailed(e)) => e,
+            Err(other) => panic!("expected PairingFailed, got: {other:?}"),
+            Ok(_) => panic!("HM-2: attach must fail when no host answers"),
         };
 
         // Both share the gateway's channel address, so only the full
         // address tells them apart.
-        let mut failed: Vec<ProcAddr> = push_err
+        let mut failed: Vec<ProcAddr> = pairing_err
             .failures
             .iter()
-            .map(|(host_addr, proc_addr, _failure)| {
-                assert_eq!(host_addr, &gateway);
+            .map(|(proc_addr, failure)| {
+                assert_eq!(proc_addr.addr(), &gateway);
+                assert!(failure.is_timeout(), "a host that never answers times out");
                 proc_addr.clone()
             })
             .collect();
@@ -2538,8 +2716,8 @@ mod tests {
     #[tokio::test]
     async fn test_attach_fails_closed_on_unreachable_host() {
         let config = hyperactor_config::global::lock();
-        // Tighten the per-host timeout so the test doesn't sit on
-        // the 10 s default.
+        // Shorten the shared pairing deadline so the test doesn't wait out
+        // the 60 s default.
         let _guard = config.override_key(
             crate::config::MESH_ATTACH_CONFIG_TIMEOUT,
             Duration::from_millis(500),
@@ -2561,26 +2739,27 @@ mod tests {
         )
         .await;
 
-        // HM-2: attach returns Err on any failed config push.
+        // HM-2: attach returns Err when a host doesn't pair.
         let err = match result {
             Ok(_) => panic!("HM-2: attach must fail when a host is unreachable"),
             Err(e) => e,
         };
 
-        // HM-4: the structured error names the failing host.
-        let push_err = match err {
-            crate::Error::ConfigPushFailed(e) => e,
-            other => panic!("expected ConfigPushFailed, got: {other:?}"),
+        // HM-4: the structured error names the failing host, at pairing.
+        let pairing_err = match err {
+            crate::Error::PairingFailed(e) => e,
+            other => panic!("expected PairingFailed, got: {other:?}"),
         };
-        assert_eq!(push_err.failures.len(), 1);
-        let (failed_host, _proc_addr, failure) = &push_err.failures[0];
+        assert_eq!(pairing_err.failures.len(), 1);
+        let (failed_host, failure) = &pairing_err.failures[0];
         assert_eq!(
-            failed_host, &unreachable,
+            failed_host.addr(),
+            &unreachable,
             "HM-4: failure entry must identify the unreachable host"
         );
         // Intentionally do NOT pin the variant — the contract commits
         // to per-host identity and to whether the host timed out, not to
-        // a specific failure-mode subtype (see ConfigPushFailure's doc).
+        // a specific failure-mode subtype (see PairingFailure's doc).
         assert!(failure.is_timeout(), "HM-4: an unreachable host times out");
 
         // HM-3: the test process getting here without panicking is
@@ -2590,6 +2769,862 @@ mod tests {
         // root-client's default delivery-failure handling would
         // surface an `UndeliverableMessageError::DeliveryFailure`,
         // supervision would fire, and we wouldn't be here.
+    }
+
+    // ---- Pairing (HM-2, HM-4, HM-5, HM-6) ----
+
+    /// How long a pairing test waits for something that must happen.
+    const PAIRING_WAIT: Duration = Duration::from_secs(10);
+    /// How long a pairing test watches for a message that must not arrive.
+    const PAIRING_QUIET: Duration = Duration::from_millis(500);
+
+    /// Start a worker's host in this process, offered for attach as the
+    /// worker loop offers it, at `location`.
+    async fn offered_host(location: ChannelAddr) -> crate::bootstrap::OfferedHost {
+        crate::bootstrap::host_for_attach(crate::bootstrap::HostSpec::new(
+            ProcAddr::new(service_proc_id(), location.into()),
+            Gateway::new(),
+        ))
+        .await
+        .unwrap()
+    }
+
+    /// Serve one offer of the host's agent, reporting its outcome to
+    /// `served`, as the worker loop does.
+    fn serve(
+        host: &crate::bootstrap::OfferedHost,
+        served: &hyperactor::PortHandle<rendezvous::Served<ActorAddr>>,
+    ) -> Result<(), rendezvous::ServeError> {
+        host.offers
+            .serve(&host.client, host.agent.bind::<HostAgent>(), served.bind())
+    }
+
+    /// The single pairing failure in `error`.
+    fn only_pairing_failure(error: crate::Error) -> (ProcAddr, PairingFailure) {
+        let crate::Error::PairingFailed(mut pairing) = error else {
+            panic!("expected PairingFailed, got: {error:?}");
+        };
+        assert_eq!(pairing.failures.len(), 1, "{pairing}");
+        pairing.failures.pop().unwrap()
+    }
+
+    /// Assert that `failure` is a refusal containing `reason`, which never
+    /// counts as a timeout (HM-4).
+    fn assert_refused(failure: &PairingFailure, reason: &str) {
+        match failure {
+            PairingFailure::Connect(ConnectError::Rejected { reason: actual }) => {
+                assert!(actual.contains(reason), "unexpected reason: {actual}")
+            }
+            other => panic!("expected a refusal containing {reason:?}, got {other:?}"),
+        }
+        assert!(!failure.is_timeout(), "a refusal is not a timeout");
+    }
+
+    /// Post a pairing request to `host`'s agent from `raw`, with a chosen
+    /// request number and protocol, bypassing `connect`. Use a connector of
+    /// its own, so its numbers don't collide with `connect`'s process-wide
+    /// counter.
+    fn post_request(
+        raw: &hyperactor::Client,
+        host: &ProcAddr,
+        number: u64,
+        protocol: &str,
+    ) -> hyperactor::mailbox::OncePortReceiver<rendezvous::ConnectReply> {
+        let mut requests = ActorRef::<rendezvous::RendezvousLike>::attest(
+            host_agent_ref(host.clone()).actor_addr().clone(),
+        )
+        .port::<rendezvous::RendezvousRequest>();
+        requests.return_undeliverable(false);
+        let (reply, reply_rx) = raw.open_once_port::<rendezvous::ConnectReply>();
+        requests.post(
+            raw,
+            rendezvous::RendezvousRequest::Connect(Box::new(rendezvous::ConnectRequest {
+                id: rendezvous::ConnectRequestId {
+                    connector: raw.self_addr().clone(),
+                    number,
+                },
+                protocol: protocol.to_string(),
+                value: wirevalue::Any::serialize(raw.self_addr()).unwrap(),
+                wait: PAIRING_WAIT * 3,
+                reply: reply.bind(),
+            })),
+        );
+        reply_rx
+    }
+
+    /// Assert that `reply` is a protocol mismatch, which the agent answers at
+    /// once.
+    fn assert_mismatch(reply: &rendezvous::ConnectReply) {
+        assert!(
+            matches!(reply, rendezvous::ConnectReply::Rejected { reason } if reason.contains("protocol mismatch")),
+            "got {reply:?}"
+        );
+    }
+
+    /// Hosts this test answers itself: every message to any proc at their
+    /// one channel address arrives on `rx`.
+    struct FakeHosts {
+        hosts: Vec<ProcAddr>,
+        rx: hyperactor::channel::ChannelRx<hyperactor::mailbox::MessageEnvelope>,
+    }
+
+    impl FakeHosts {
+        fn new(count: usize) -> Self {
+            Self::at(count, |addr, _| addr.into())
+        }
+
+        /// Hosts behind one gateway, each on its own route below it, so all
+        /// share the gateway's channel address.
+        fn behind_one_gateway(count: usize) -> Self {
+            Self::at(count, |addr, index| {
+                let route = ProcId::instance(Label::strip(&format!("route{index}")));
+                hyperactor::Location::from(addr).with_via(route.uid().clone())
+            })
+        }
+
+        fn at(count: usize, location: impl Fn(ChannelAddr, usize) -> hyperactor::Location) -> Self {
+            let (addr, rx) = hyperactor::channel::serve::<hyperactor::mailbox::MessageEnvelope>(
+                ChannelAddr::any(ChannelTransport::Unix),
+            )
+            .unwrap();
+            let hosts = (0..count)
+                .map(|index| ProcAddr::new(service_proc_id(), location(addr.clone(), index)))
+                .collect();
+            Self { hosts, rx }
+        }
+
+        /// The next message at these hosts, or `None` if none arrives in
+        /// `wait`.
+        async fn next(&mut self, wait: Duration) -> Option<hyperactor::mailbox::MessageEnvelope> {
+            use hyperactor::channel::Rx;
+            tokio::time::timeout(wait, self.rx.recv())
+                .await
+                .ok()
+                .map(|envelope| envelope.unwrap())
+        }
+
+        /// The next pairing request, with the host it was sent to. Panics if
+        /// another message arrives first, or none in `PAIRING_WAIT`.
+        async fn next_request(&mut self) -> (ProcAddr, rendezvous::ConnectRequest) {
+            let envelope = self.next(PAIRING_WAIT).await.expect("a pairing request");
+            match envelope.deserialized::<rendezvous::RendezvousRequest>() {
+                Ok(rendezvous::RendezvousRequest::Connect(request)) => {
+                    (envelope.dest().actor_addr().proc_addr(), *request)
+                }
+                other => panic!("expected a pairing request, got {other:?}"),
+            }
+        }
+    }
+
+    /// Answer a pairing request from `cx`, the client that posted it.
+    fn answer(
+        cx: &impl context::Actor,
+        request: rendezvous::ConnectRequest,
+        reply: rendezvous::ConnectReply,
+    ) {
+        request.reply.post(cx, reply);
+    }
+
+    /// The reply of a host that pairs, offering its agent.
+    fn paired(host: &ProcAddr) -> rendezvous::ConnectReply {
+        rendezvous::ConnectReply::Paired {
+            value: wirevalue::Any::serialize(&host_agent_ref(host.clone())).unwrap(),
+        }
+    }
+
+    /// HM-4, HM-5: a host not started for attach, as for a mesh-allocated
+    /// host, refuses at once, and attach fails at pairing, naming it, without
+    /// timing out.
+    #[tokio::test]
+    async fn test_attach_to_an_unoffered_host_fails_at_pairing() {
+        // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let (agent, _shutdown) = crate::bootstrap::host(crate::bootstrap::HostSpec::new(
+            ProcAddr::new(
+                service_proc_id(),
+                ChannelAddr::any(ChannelTransport::Unix).into(),
+            ),
+            Gateway::new(),
+        ))
+        .await
+        .unwrap();
+        let host = agent.actor_addr().proc_addr();
+
+        let id = HostMeshId::instance(Label::new("hm_unoffered").unwrap());
+        let error = HostMesh::attach(instance, id, vec![host.clone()])
+            .await
+            .err()
+            .expect("HM-5: an unoffered host can't be attached");
+        let (failed, failure) = only_pairing_failure(error);
+        assert_eq!(failed, host, "HM-4: the failure names the host");
+        assert_refused(&failure, "host is not offered for attach");
+    }
+
+    /// HM-5: an offer to a host not started for attach fails with the
+    /// reason its agent refuses requests, so whoever served it gets an
+    /// answer.
+    #[tokio::test]
+    async fn test_an_offer_to_an_unoffered_host_fails() {
+        let instance = testing::instance();
+        let (agent, _shutdown) = crate::bootstrap::host(crate::bootstrap::HostSpec::new(
+            ProcAddr::new(
+                service_proc_id(),
+                ChannelAddr::any(ChannelTransport::Unix).into(),
+            ),
+            Gateway::new(),
+        ))
+        .await
+        .unwrap();
+        // Production code keeps no offer handle for an unoffered agent. The
+        // test opens one on the agent's handle and drops its state.
+        let (_, offers) = rendezvous::RendezvousState::<HostAttachProtocol>::open(agent.clone(), 1);
+        let (served, mut results) = instance.open_port::<rendezvous::Served<ActorAddr>>();
+
+        // The handle's own state is open, so `serve` posts the offer.
+        offers
+            .serve(instance, agent.bind::<HostAgent>(), served.bind())
+            .unwrap();
+        let result = tokio::time::timeout(PAIRING_WAIT, results.recv())
+            .await
+            .expect("the agent answers the offer")
+            .unwrap();
+        assert_eq!(
+            result,
+            rendezvous::Served::Failed {
+                reason: "host is not offered for attach".to_string()
+            }
+        );
+    }
+
+    /// HM-5: a host not started for attach still refuses with that reason
+    /// once it has handled `ShutdownHost`. Its rendezvous closed in `init`,
+    /// and closing it again does nothing.
+    #[tokio::test]
+    async fn test_an_unoffered_host_keeps_its_reason_after_shutdown() {
+        // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let (agent, _shutdown) = crate::bootstrap::host(crate::bootstrap::HostSpec::new(
+            ProcAddr::new(
+                service_proc_id(),
+                ChannelAddr::any(ChannelTransport::Unix).into(),
+            ),
+            Gateway::new(),
+        ))
+        .await
+        .unwrap();
+        let address = agent.actor_addr().proc_addr();
+        let raw = instance.proc().client("raw");
+
+        let (ack, mut acks) = raw.open_port::<usize>();
+        agent
+            .try_post(
+                &raw,
+                host_agent::ShutdownHost {
+                    timeout: Duration::from_secs(5),
+                    max_in_flight: 1,
+                    rank: crate::resource::Rank::new(0),
+                    ack: ack.bind(),
+                },
+            )
+            .unwrap();
+        tokio::time::timeout(PAIRING_WAIT, acks.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // The transport is still up, so attach reaches the agent.
+        let error = pair_with_hosts(instance, std::slice::from_ref(&address))
+            .await
+            .expect_err("HM-5: an unoffered host can't be paired");
+        let (failed, failure) = only_pairing_failure(error);
+        assert_eq!(failed, address);
+        assert_refused(&failure, "host is not offered for attach");
+    }
+
+    /// RDV-7, HM-5: an agent that has handled `ShutdownHost` rejects the
+    /// request waiting in its queue at once, and refuses later ones, while
+    /// its transport is still up.
+    #[tokio::test]
+    async fn test_a_host_shutting_down_refuses_waiting_and_new_requests() {
+        // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
+        let address = host.agent.actor_addr().proc_addr();
+        let raw = instance.proc().client("raw");
+
+        // With no offer, the first request waits in the queue. The second,
+        // posted after it on the same port, is rejected at once; its reply
+        // shows the agent handled the first, which must not have been
+        // answered.
+        let waiting = post_request(&raw, &address, 1, HostAttachProtocol::typename()).recv();
+        tokio::pin!(waiting);
+        let mismatch = post_request(&raw, &address, 2, "another protocol");
+        let reply = tokio::time::timeout(PAIRING_WAIT, mismatch.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_mismatch(&reply);
+        assert!(
+            futures::poll!(&mut waiting).is_pending(),
+            "the first request is still waiting"
+        );
+
+        let (ack, mut acks) = raw.open_port::<usize>();
+        host.agent
+            .try_post(
+                &raw,
+                host_agent::ShutdownHost {
+                    timeout: Duration::from_secs(5),
+                    max_in_flight: 1,
+                    rank: crate::resource::Rank::new(0),
+                    ack: ack.bind(),
+                },
+            )
+            .unwrap();
+        let reply = tokio::time::timeout(PAIRING_WAIT, waiting)
+            .await
+            .expect("RDV-7: the waiting request is rejected at once")
+            .unwrap();
+        assert!(
+            matches!(&reply, rendezvous::ConnectReply::Rejected { reason } if reason == "host is shutting down"),
+            "got {reply:?}"
+        );
+        tokio::time::timeout(PAIRING_WAIT, acks.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // The transport is still up, so a new attach is refused rather than
+        // left to time out.
+        let error = pair_with_hosts(instance, std::slice::from_ref(&address))
+            .await
+            .expect_err("HM-5: a host shutting down can't be paired");
+        let (failed, failure) = only_pairing_failure(error);
+        assert_eq!(failed, address);
+        assert_refused(&failure, "host is shutting down");
+    }
+
+    /// HM-5, RDV-7, RDV-10: once shutdown begins, an offer posted before it
+    /// fails, and the worker loop's next `serve`, after a pairing that
+    /// committed just before, posts nothing.
+    #[tokio::test]
+    async fn test_serving_stops_when_host_shutdown_begins() {
+        // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
+        let address = host.agent.actor_addr().proc_addr();
+        let (served, mut results) = host.client.open_port::<rendezvous::Served<ActorAddr>>();
+
+        serve(&host, &served).unwrap();
+        pair_with_hosts(instance, std::slice::from_ref(&address))
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(PAIRING_WAIT, results.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result,
+            rendezvous::Served::Paired {
+                peer: instance.self_addr().clone()
+            },
+            "the worker learns the client's address"
+        );
+
+        // Served before shutdown begins: the offer fails.
+        serve(&host, &served).unwrap();
+        let (ack, mut acks) = host.client.open_port::<usize>();
+        host.agent
+            .try_post(
+                &host.client,
+                host_agent::ShutdownHost {
+                    timeout: Duration::from_secs(5),
+                    max_in_flight: 1,
+                    rank: crate::resource::Rank::new(0),
+                    ack: ack.bind(),
+                },
+            )
+            .unwrap();
+        let result = tokio::time::timeout(PAIRING_WAIT, results.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result,
+            rendezvous::Served::Failed {
+                reason: "host is shutting down".to_string()
+            }
+        );
+        tokio::time::timeout(PAIRING_WAIT, acks.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Served after: nothing is posted, so nothing is left to take.
+        assert!(matches!(
+            serve(&host, &served),
+            Err(rendezvous::ServeError::Delivery(_))
+        ));
+        let error = pair_with_hosts(instance, std::slice::from_ref(&address))
+            .await
+            .expect_err("no offer is left");
+        assert_refused(&only_pairing_failure(error).1, "host is shutting down");
+    }
+
+    /// HM-2: a host that pairs but never acknowledges the configuration
+    /// fails the attach with `ConfigPushFailed`, and no mesh is owned.
+    #[tokio::test]
+    async fn test_a_host_that_pairs_but_never_configures_fails_attach() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(
+            crate::config::MESH_ATTACH_CONFIG_TIMEOUT,
+            Duration::from_secs(1),
+        );
+        let instance = testing::instance();
+        let mut fake = FakeHosts::new(1);
+        let hosts = fake.hosts.clone();
+
+        let id = HostMeshId::instance(Label::new("hm_unconfigured").unwrap());
+        let (result, ()) = tokio::join!(HostMesh::attach(instance, id, hosts.clone()), async {
+            let (host, request) = fake.next_request().await;
+            answer(instance, request, paired(&host));
+        });
+        let push = match result {
+            Err(crate::Error::ConfigPushFailed(push)) => push,
+            Err(other) => panic!("expected ConfigPushFailed, got: {other:?}"),
+            Ok(_) => panic!("HM-2: attach must fail when a host never configures"),
+        };
+        assert_eq!(push.failures.len(), 1);
+        let (_, failed, failure) = &push.failures[0];
+        assert_eq!(failed, &hosts[0]);
+        assert!(failure.is_timeout());
+    }
+
+    /// HM-2: of two hosts, one pairs and the other refuses. Attach fails at
+    /// pairing, naming only the refusing host, and the paired host receives
+    /// no configuration.
+    #[tokio::test]
+    async fn test_a_refused_pairing_configures_no_host() {
+        // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let mut fake = FakeHosts::new(2);
+        let hosts = fake.hosts.clone();
+
+        let id = HostMeshId::instance(Label::new("hm_one_refuses").unwrap());
+        let (result, ()) = tokio::join!(HostMesh::attach(instance, id, hosts.clone()), async {
+            for _ in 0..2 {
+                let (host, request) = fake.next_request().await;
+                let reply = if host == hosts[0] {
+                    paired(&host)
+                } else {
+                    rendezvous::ConnectReply::Rejected {
+                        reason: "host is not offered for attach".to_string(),
+                    }
+                };
+                answer(instance, request, reply);
+            }
+        });
+        let (failed, failure) = only_pairing_failure(result.err().expect("HM-2"));
+        assert_eq!(failed, hosts[1]);
+        assert_refused(&failure, "host is not offered for attach");
+        assert!(
+            fake.next(PAIRING_QUIET).await.is_none(),
+            "HM-2: a pairing failure pushes no configuration"
+        );
+    }
+
+    /// HM-4: workers whose own location has no token still
+    /// start. Attaching through such a location fails at pairing with an
+    /// address error naming the host. HM-6: a wildcard worker attached at a
+    /// dialable address attaches, and the mesh addresses its agent there,
+    /// not at the wildcard location the agent offers.
+    #[tokio::test]
+    async fn test_workers_at_locations_without_tokens_start() {
+        // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let directory = tempfile::tempdir().unwrap();
+        let question =
+            ChannelAddr::from_zmq_url(&format!("ipc://{}/worker?1", directory.path().display()))
+                .unwrap();
+        let question = offered_host(question).await;
+        let question = question.agent.actor_addr().proc_addr();
+        let error = pair_with_hosts(instance, std::slice::from_ref(&question))
+            .await
+            .expect_err("a location containing '?' has no token");
+        let (failed, failure) = only_pairing_failure(error);
+        assert_eq!(failed, question);
+        assert!(matches!(failure, PairingFailure::Address(_)), "{failure:?}");
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let wildcard = ChannelAddr::from_zmq_url(&format!("tcp://0.0.0.0:{port}")).unwrap();
+        let wildcard = offered_host(wildcard).await;
+        let id = wildcard.agent.actor_addr().proc_id().clone();
+        let at = |location: &str| {
+            ProcAddr::new(
+                id.clone(),
+                ChannelAddr::from_zmq_url(location).unwrap().into(),
+            )
+        };
+
+        let unspecified = at(&format!("tcp://0.0.0.0:{port}"));
+        let error = pair_with_hosts(instance, std::slice::from_ref(&unspecified))
+            .await
+            .expect_err("a wildcard location has no token");
+        let (failed, failure) = only_pairing_failure(error);
+        assert_eq!(failed, unspecified);
+        assert!(matches!(failure, PairingFailure::Address(_)), "{failure:?}");
+
+        let (served, _results) = wildcard.client.open_port::<rendezvous::Served<ActorAddr>>();
+        serve(&wildcard, &served).unwrap();
+        let reachable = at(&format!("tcp://127.0.0.1:{port}"));
+        let dialed = host_agent_ref(reachable.clone());
+        assert_ne!(
+            wildcard.agent.bind::<HostAgent>().actor_addr(),
+            dialed.actor_addr(),
+            "the offered and dialed agent addresses must differ"
+        );
+        let mesh_id = HostMeshId::instance(Label::new("hm_wildcard").unwrap());
+        let attached = HostMesh::attach(instance, mesh_id, vec![reachable]).await;
+        // The host is in this process, so its configuration push installed a
+        // client override here. Remove it before anything else can fail.
+        hyperactor_config::global::clear(hyperactor_config::global::Source::ClientOverride);
+        let mut mesh = attached.expect("a wildcard worker attaches at a dialable address");
+        let agents: Vec<_> = mesh.host_agent_mesh.values().collect();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(
+            agents[0].actor_addr(),
+            dialed.actor_addr(),
+            "HM-6: the mesh addresses the agent where the client reached it"
+        );
+        let _ = mesh.shutdown(instance).await;
+    }
+
+    /// Neither side's rendezvous settings limit attach. The agent's
+    /// rendezvous keeps two requests waiting at once, with a queue limit of
+    /// one and a maximum wait of zero configured, and pairs both. The
+    /// caller asks the agent to hold the request for the full time left,
+    /// with a maximum wait of zero and a reply margin as large as the
+    /// budget configured.
+    #[tokio::test]
+    async fn test_rendezvous_settings_add_no_attach_limit() {
+        let budget = Duration::from_secs(4);
+        let config = hyperactor_config::global::lock();
+        let _timeout = config.override_key(crate::config::MESH_ATTACH_CONFIG_TIMEOUT, budget);
+        let _max_wait = config.override_key(
+            hyperactor_remote::config::RENDEZVOUS_MAX_WAIT,
+            Duration::ZERO,
+        );
+        let _max_queued = config.override_key(hyperactor_remote::config::RENDEZVOUS_MAX_QUEUED, 1);
+        let _margin =
+            config.override_key(hyperactor_remote::config::RENDEZVOUS_REPLY_MARGIN, budget);
+        let instance = testing::instance();
+        let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
+        let address = host.agent.actor_addr().proc_addr();
+        let (served, _results) = host.client.open_port::<rendezvous::Served<ActorAddr>>();
+        let raw = instance.proc().client("raw");
+
+        // The agent: the mismatch, posted after both requests on the same
+        // port, is answered only after the agent handled both. Neither is
+        // refused, for a full queue or a wait above the maximum, before the
+        // offers arrive.
+        let first = post_request(&raw, &address, 1, HostAttachProtocol::typename()).recv();
+        let second = post_request(&raw, &address, 2, HostAttachProtocol::typename()).recv();
+        tokio::pin!(first, second);
+        let mismatch = post_request(&raw, &address, 3, "another protocol");
+        let reply = tokio::time::timeout(PAIRING_WAIT, mismatch.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_mismatch(&reply);
+        tokio::time::sleep(PAIRING_QUIET).await;
+        assert!(futures::poll!(&mut first).is_pending(), "the first waits");
+        assert!(futures::poll!(&mut second).is_pending(), "the second waits");
+        serve(&host, &served).unwrap();
+        serve(&host, &served).unwrap();
+        for waiting in [first, second] {
+            let reply = tokio::time::timeout(PAIRING_WAIT, waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(reply, rendezvous::ConnectReply::Paired { .. }),
+                "got {reply:?}"
+            );
+        }
+
+        // The caller's deadline is at least one budget after `started`.
+        // The request went out before it arrived here, so it must carry at
+        // least the time left now. Using the configured reply margin would
+        // give the agent at most half the budget.
+        let mut fake = FakeHosts::new(1);
+        let hosts = fake.hosts.clone();
+        let started = tokio::time::Instant::now();
+        let (result, ()) = tokio::join!(pair_with_hosts(instance, &hosts), async {
+            let (host, request) = fake.next_request().await;
+            assert!(
+                request.wait >= budget.saturating_sub(started.elapsed()),
+                "request asks for {:?}, less than the time left",
+                request.wait
+            );
+            assert!(
+                request.wait > budget / 2,
+                "request asks for {:?}",
+                request.wait
+            );
+            answer(instance, request, paired(&host));
+        });
+        result.unwrap();
+    }
+
+    /// A `MESH_ATTACH_CONFIG_TIMEOUT` the clock can't add fails a
+    /// non-empty attach before any pairing request is posted. An empty
+    /// attach still returns its zero-rank mesh.
+    #[tokio::test]
+    async fn test_an_unschedulable_attach_timeout_posts_nothing() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(crate::config::MESH_ATTACH_CONFIG_TIMEOUT, Duration::MAX);
+        let instance = testing::instance();
+        let mut fake = FakeHosts::new(1);
+
+        let id = HostMeshId::instance(Label::new("hm_overflow").unwrap());
+        let error = HostMesh::attach(instance, id, fake.hosts.clone())
+            .await
+            .err()
+            .expect("the deadline can't be represented");
+        assert!(
+            matches!(error, crate::Error::ConfigurationError(_))
+                && error.to_string().contains("MESH_ATTACH_CONFIG_TIMEOUT"),
+            "got {error:?}"
+        );
+        assert!(
+            fake.next(PAIRING_QUIET).await.is_none(),
+            "no pairing request is posted"
+        );
+
+        let id = HostMeshId::instance(Label::new("hm_empty").unwrap());
+        let mesh = HostMesh::attach(instance, id, Vec::new()).await.unwrap();
+        assert_eq!(mesh.region().num_ranks(), 0);
+    }
+
+    /// HM-4: every host's pairing request is posted before any reply is
+    /// released. The hosts withhold all replies until each has a request,
+    /// which a driver capped at 128 or ordered by host never reaches. Then
+    /// one silent host is reported, as timed out, and every other pairs.
+    #[tokio::test]
+    async fn test_every_pairing_request_is_posted_before_any_reply() {
+        const HOSTS: usize = 130;
+        const SILENT: usize = 7;
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(
+            crate::config::MESH_ATTACH_CONFIG_TIMEOUT,
+            Duration::from_secs(5),
+        );
+        let instance = testing::instance();
+        let mut fake = FakeHosts::new(HOSTS);
+        let hosts = fake.hosts.clone();
+
+        let (result, ()) = tokio::join!(pair_with_hosts(instance, &hosts), async {
+            let mut requests = Vec::new();
+            while requests.len() < HOSTS {
+                let request = tokio::time::timeout(Duration::from_secs(3), fake.next_request())
+                    .await
+                    .expect("every request is posted before any reply");
+                requests.push(request);
+            }
+            for (host, request) in requests {
+                if host != hosts[SILENT] {
+                    answer(instance, request, paired(&host));
+                }
+            }
+        });
+        let (failed, failure) = only_pairing_failure(result.expect_err("one host is silent"));
+        assert_eq!(failed, hosts[SILENT], "HM-4: only the silent host");
+        assert!(failure.is_timeout(), "a silent host times out");
+    }
+
+    /// HM-1: attach to a host its worker loop serves pairs and installs the
+    /// client's configuration. The worker learns the client's address.
+    #[tokio::test]
+    async fn test_attach_to_an_offered_host_pairs_and_configures() {
+        let _config = hyperactor_config::global::lock();
+        let instance = testing::instance();
+        let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
+        let address = host.agent.actor_addr().proc_addr();
+        let (served, mut results) = host.client.open_port::<rendezvous::Served<ActorAddr>>();
+        serve(&host, &served).unwrap();
+
+        let id = HostMeshId::instance(Label::new("hm_offered").unwrap());
+        let attached = HostMesh::attach(instance, id, vec![address.clone()]).await;
+        // The host is in this process, so its configuration push installed a
+        // client override here. Remove it before anything else can fail.
+        hyperactor_config::global::clear(hyperactor_config::global::Source::ClientOverride);
+        let mut mesh = attached.expect("HM-1: an offered host attaches");
+
+        let agents: Vec<_> = mesh.host_agent_mesh.values().collect();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(
+            agents[0].actor_addr(),
+            host_agent_ref(address).actor_addr(),
+            "the mesh addresses the agent at the host's address"
+        );
+        let result = tokio::time::timeout(PAIRING_WAIT, results.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result,
+            rendezvous::Served::Paired {
+                peer: instance.self_addr().clone()
+            }
+        );
+        let _ = mesh.shutdown(instance).await;
+    }
+
+    /// HM-4: two hosts behind one gateway share a channel address. Both pair
+    /// and neither acknowledges the configuration, and the config push
+    /// failures still name each host by its full address.
+    #[tokio::test]
+    async fn test_config_push_failures_name_hosts_behind_one_gateway() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(
+            crate::config::MESH_ATTACH_CONFIG_TIMEOUT,
+            Duration::from_secs(1),
+        );
+        let instance = testing::instance();
+        let mut fake = FakeHosts::behind_one_gateway(2);
+        let hosts = fake.hosts.clone();
+        let gateway = hosts[0].addr().clone();
+
+        let id = HostMeshId::instance(Label::new("hm_gateway_config").unwrap());
+        let (result, ()) = tokio::join!(HostMesh::attach(instance, id, hosts.clone()), async {
+            for _ in 0..2 {
+                let (host, request) = fake.next_request().await;
+                answer(instance, request, paired(&host));
+            }
+        });
+        let push = match result {
+            Err(crate::Error::ConfigPushFailed(push)) => push,
+            Err(other) => panic!("expected ConfigPushFailed, got: {other:?}"),
+            Ok(_) => panic!("HM-2: attach must fail when no host acknowledges"),
+        };
+
+        // Both share the gateway's channel address, so only the full address
+        // tells them apart.
+        let mut failed: Vec<ProcAddr> = push
+            .failures
+            .iter()
+            .map(|(host_addr, proc_addr, failure)| {
+                assert_eq!(host_addr, &gateway);
+                assert!(failure.is_timeout());
+                proc_addr.clone()
+            })
+            .collect();
+        failed.sort_by_key(ToString::to_string);
+        let mut expected = hosts;
+        expected.sort_by_key(ToString::to_string);
+        assert_eq!(failed, expected, "HM-4: each failure names its own host");
+    }
+
+    /// The token attach forms for each agent names the same actor the
+    /// attached mesh addresses, for each of these location forms.
+    #[test]
+    fn test_each_agents_token_names_the_agent_the_mesh_addresses() {
+        let mut locations: Vec<hyperactor::Location> = [
+            "tcp://127.0.0.1:26600",
+            "tcp://127.0.0.1:4444@tcp://0.0.0.0:4444",
+            "metatls://worker-fqdn:443",
+            "vsock://3:2345",
+            "ipc:///tmp/worker.sock",
+        ]
+        .into_iter()
+        .map(|location| ChannelAddr::from_zmq_url(location).unwrap().into())
+        .collect();
+        if cfg!(target_os = "linux") {
+            locations.extend(
+                ["ipc://@worker", "ipc://@@@worker"]
+                    .into_iter()
+                    .map(|location| ChannelAddr::from_zmq_url(location).unwrap().into()),
+            );
+        }
+        locations.extend(
+            [
+                "tls://worker-fqdn:443",
+                "quic://worker-fqdn:443",
+                "metaquic://worker-fqdn:443",
+                "vsock:///tmp/vmm.sock:2345",
+            ]
+            .into_iter()
+            .map(|location| location.parse::<hyperactor::Location>().unwrap()),
+        );
+        let route = ProcId::instance(Label::strip("leaf")).uid().clone();
+        locations.push(
+            hyperactor::Location::from(ChannelAddr::from_zmq_url("tcp://127.0.0.1:26600").unwrap())
+                .with_via(route),
+        );
+
+        for location in locations {
+            let agent = host_agent_ref(ProcAddr::new(service_proc_id(), location.clone()));
+            let token = RendezvousAddr::try_from(agent.actor_addr().clone())
+                .unwrap_or_else(|error| panic!("{location}: {error}"));
+            assert_eq!(token.actor_addr(), agent.actor_addr(), "{location}");
+        }
+    }
+
+    /// HM-4: a pairing failure's message line starts with the host's core
+    /// address, as a configuration failure's does for the same host, and its
+    /// header keeps "during attach on N host(s)".
+    #[test]
+    fn test_pairing_and_configuration_lines_start_with_the_same_address() {
+        let gateway = ChannelAddr::from_zmq_url("tcp://127.0.0.1:26600").unwrap();
+        let via = ProcId::instance(Label::strip("leaf")).uid().clone();
+        let host = ProcAddr::new(
+            ProcId::instance(Label::strip(SERVICE_PROC_NAME)),
+            hyperactor::Location::from(gateway.clone()).with_via(via),
+        );
+        let agent = host_agent_ref(host.clone());
+
+        let pairing = PairingError {
+            failures: vec![(
+                agent.actor_addr().proc_addr(),
+                PairingFailure::Connect(ConnectError::TimedOut),
+            )],
+        }
+        .to_string();
+        let configuration = ConfigPushError {
+            failures: vec![(
+                agent.actor_addr().addr().clone(),
+                agent.actor_addr().proc_addr(),
+                ConfigPushFailure::ReplyTimedOut,
+            )],
+        }
+        .to_string();
+
+        assert!(
+            pairing.starts_with("pairing failed during attach on 1 host(s)"),
+            "{pairing}"
+        );
+        let prefix = format!("  - {gateway}: ");
+        for message in [&pairing, &configuration] {
+            let line = message.lines().nth(1).unwrap();
+            assert!(line.starts_with(&prefix), "{line}");
+        }
+        assert_eq!(
+            pairing.lines().nth(1).unwrap(),
+            format!(
+                "  - {gateway}: {}: no reply from the rendezvous by the deadline",
+                agent.actor_addr().proc_addr()
+            )
+        );
     }
 
     #[test]

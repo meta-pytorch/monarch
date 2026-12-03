@@ -88,11 +88,15 @@
 //!
 //! The server calls `open::<P>` and the connector calls `connect::<P>`.
 //! They use the same protocol type `P`. Its [`RendezvousProtocol`]
-//! implementation says what type of value each side sends and how to check
-//! a pair.
+//! implementation says what type of value each side sends, how to check a
+//! pair, and how `connect` decides how long to ask the rendezvous to hold
+//! an unmatched request. A rendezvous state for `P` takes that policy's
+//! maximum wait, read when the state is created, as the longest it lets a
+//! request wait (RDV-5).
 //!
 //! ```rust
 //! # use hyperactor_remote::rendezvous::PairingRejection;
+//! # use hyperactor_remote::rendezvous::WaitPolicy;
 //! # use serde::Serialize;
 //! # use serde::de::DeserializeOwned;
 //! # use std::fmt;
@@ -111,6 +115,10 @@
 //!         _connector_value: &Self::InExchangeFor,
 //!     ) -> Result<(), PairingRejection> {
 //!         Ok(())
+//!     }
+//!
+//!     fn wait_policy() -> WaitPolicy {
+//!         WaitPolicy::configured()
 //!     }
 //! }
 //! ```
@@ -134,10 +142,19 @@
 //! [`RendezvousRequest`], answer connection attempts with [`ConnectReply`],
 //! and follow RDV-2 through RDV-4.
 //!
-//! The built-in actor also handles two private messages. `serve` sends an
-//! `Offer` to make a value available. The actor schedules an `Expire`
-//! message to itself when it queues a request. A custom rendezvous chooses
-//! how it supplies offers and expires waiting requests.
+//! The caller of `serve` and the rendezvous actor run in the same OS
+//! process, so `serve` can queue an [`Offer`] in the actor's mailbox through
+//! a local [`ActorHandle`]. The actor schedules an [`Expire`] message to
+//! itself when it queues a request.
+//! A custom rendezvous chooses how it supplies offers and expires waiting
+//! requests.
+//!
+//! An existing actor can also be its own rendezvous, with the built-in
+//! rendezvous's matching and commit rules, by hosting a [`RendezvousState`].
+//! It handles [`RendezvousRequest`], [`Offer`] and [`Expire`] by passing
+//! each to the state, and the [`Offers`] handle from
+//! [`RendezvousState::open`] posts its offers. A hosted state closes when
+//! its host calls [`RendezvousState::close`], not when the host stops.
 //!
 //! ## Request IDs
 //!
@@ -153,7 +170,8 @@
 //! finished by matching, rejecting, expiring, or cancelling a request. It
 //! ignores another copy of a queued request. Otherwise, it rejects a number
 //! at or below the highest finished number as stale. `CancelConnect` carries
-//! the same ID to identify the request to withdraw.
+//! the same ID to identify the request to withdraw. A closed rendezvous
+//! refuses every request and records neither requests nor cancellations.
 //!
 //! ## Rendezvous invariants (RDV-*)
 //!
@@ -171,11 +189,14 @@
 //! - **RDV-4 (expired or cancelled requests never commit).** The wait starts
 //!   when the rendezvous begins handling the request. A request whose wait
 //!   ends in the queue or during matching gets [`ConnectReply::Expired`].
-//!   A cancel removes a queued request, and a cancel for a number not yet
-//!   seen marks it finished. A cancel after the commit undoes nothing.
-//! - **RDV-5 (bounded).** Whoever opens a rendezvous's state sets its wait
-//!   and queue limits; [`open`] reads them from [`RENDEZVOUS_MAX_WAIT`] and
-//!   [`RENDEZVOUS_MAX_QUEUED`]. The rendezvous rejects requests that exceed
+//!   A cancel removes a queued request, and while the rendezvous is open, a
+//!   cancel for a number not yet seen marks it finished. A cancel after the
+//!   commit undoes nothing.
+//! - **RDV-5 (bounded).** A rendezvous's wait limit is the maximum wait of
+//!   its protocol's [`WaitPolicy`] when its state is created, and whoever
+//!   opens the state sets its queue limit. [`open`] reads the queue limit
+//!   from [`RENDEZVOUS_MAX_QUEUED`], and the default policy reads
+//!   [`RENDEZVOUS_MAX_WAIT`]. The rendezvous rejects requests that exceed
 //!   either limit or whose deadline can't be represented by the runtime clock.
 //! - **RDV-6 (numbers follow posting order).** A connector takes its request's
 //!   number and posts the request in one step, under one lock, so its requests
@@ -183,7 +204,9 @@
 //! - **RDV-7 (stopping fails queued offers and requests).** During orderly
 //!   shutdown, the rendezvous posts [`Served::Failed`] to the result port of
 //!   each offer in its offer queue, and [`ConnectReply::Rejected`] to the
-//!   reply port of each request in its waiting queue.
+//!   reply port of each request in its waiting queue. A hosted rendezvous
+//!   does this when its host closes it, and then refuses later requests and
+//!   fails later offers the same way.
 //! - **RDV-8 (failures stay local).** Requests and cancels are posted without
 //!   returning undeliverable messages, so a stopped rendezvous never faults
 //!   the connector; it fails at its own deadline. Replies and serve results
@@ -202,13 +225,17 @@
 //!   returns an error and posts nothing when the offered value can't be
 //!   encoded or the rendezvous actor can't accept the offer, as when it has
 //!   stopped. It never reports success for an offer the rendezvous's mailbox
-//!   refused.
+//!   refused. [`Offers::serve`] does the same, and also refuses once its
+//!   rendezvous state has closed.
 //! - **RDV-11 (the deadline bounds `connect`).** If no time is left when
-//!   `connect` checks the deadline before sending, it posts nothing. A posted
-//!   wait is the time left less the margin, or less half the time left when
-//!   that is smaller, and at most [`RENDEZVOUS_MAX_WAIT`]. So it grows with
-//!   the time left and always leaves time for the reply. `connect` stops
-//!   waiting at the deadline, and a ready reply wins.
+//!   `connect` checks the deadline before sending, it posts nothing. The
+//!   protocol's [`WaitPolicy`] determines how long the request asks the
+//!   rendezvous to hold it. Starting with the time left, the policy sets
+//!   aside the reply margin or half that time, whichever is smaller, and
+//!   caps the result at its maximum wait. The default,
+//!   [`WaitPolicy::configured`], reads [`RENDEZVOUS_REPLY_MARGIN`] and
+//!   [`RENDEZVOUS_MAX_WAIT`]. `connect` stops waiting at the deadline, and a
+//!   ready reply wins.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -216,6 +243,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -236,6 +264,7 @@ use hyperactor::actor::ActorError;
 use hyperactor::channel::DialAddrParseError;
 use hyperactor::context;
 use hyperactor::mailbox::MailboxSenderError;
+use hyperactor::mailbox::MailboxSenderErrorKind;
 use hyperactor_config::global;
 use serde::Deserialize;
 use serde::Serialize;
@@ -276,6 +305,14 @@ pub trait RendezvousProtocol: Named + Send + Sync + 'static {
         _connector_value: &Self::InExchangeFor,
     ) -> Result<(), PairingRejection> {
         Ok(())
+    }
+
+    /// The policy [`connect`] uses to decide how long to ask the rendezvous
+    /// to hold an unmatched request (RDV-11). Its maximum wait, read when a
+    /// rendezvous state is created, is also the most that rendezvous allows,
+    /// and it rejects requests that ask for more (RDV-5).
+    fn wait_policy() -> WaitPolicy {
+        WaitPolicy::configured()
     }
 }
 
@@ -333,9 +370,9 @@ pub enum RendezvousRequest {
     /// Submit the connector's value and ask for an offer in return. The
     /// rendezvous sends its answer to the reply port in the request.
     Connect(Box<ConnectRequest>),
-    /// Withdraw a connection request by ID. If the cancellation arrives
-    /// first, the rendezvous rejects a later request with that ID as stale.
-    /// A completed match stands.
+    /// Withdraw a connection request by ID. If the cancellation reaches an
+    /// open rendezvous first, the rendezvous rejects a later request with
+    /// that ID as stale. A completed match stands.
     CancelConnect {
         /// The original request's ID, including the connector address and
         /// request number.
@@ -546,9 +583,11 @@ pub fn open<P: RendezvousProtocol>(this: &impl context::Actor) -> Result<Server<
     // the rendezvous child is created.
     check_location(instance.self_addr(), instance.proc().default_location())?;
 
-    // `Rendezvous::new` reads the maximum wait per request and the maximum
-    // number of queued requests from config. The child stores both limits.
-    let handle = instance.spawn(Rendezvous::<P>::new());
+    let state = RendezvousState::<P>::new(global::get(RENDEZVOUS_MAX_QUEUED));
+    // Keep a clone of the flag for `Offers`, which needs the handle
+    // returned by spawn.
+    let open = Arc::clone(&state.open);
+    let handle = instance.spawn(Rendezvous { state });
 
     // Open the rendezvous child's mailbox port so it can receive
     // `RendezvousRequest` messages.
@@ -565,10 +604,7 @@ pub fn open<P: RendezvousProtocol>(this: &impl context::Actor) -> Result<Server<
     };
 
     Ok(Server {
-        offers: Offers {
-            handle,
-            protocol: PhantomData,
-        },
+        offers: Offers::new(handle, open),
         address,
     })
 }
@@ -619,25 +655,59 @@ impl<P: RendezvousProtocol> Server<P> {
     }
 }
 
-/// Posts offers to the rendezvous state that actor `A` hosts. It has no
-/// address; [`Server`] pairs it with the address [`open`] checked.
-struct Offers<P: RendezvousProtocol, A: Handler<Offer<P>>> {
+/// Posts offers to actor `A`'s mailbox. That actor holds the rendezvous
+/// state.
+///
+/// [`RendezvousState::open`] returns this handle for an actor that hosts its
+/// own rendezvous. For the built-in actor, [`Server`] pairs the handle with
+/// the address checked by [`open`].
+pub struct Offers<P: RendezvousProtocol, A: Handler<Offer<P>>> {
     /// Local handle `serve` uses to post offers to the hosting actor.
     handle: ActorHandle<A>,
+    /// The open flag shared with the receiving actor's [`RendezvousState`].
+    open: Arc<Mutex<bool>>,
     /// The protocol of the offers it posts. A function pointer keeps `Offers`,
     /// and so `Server`, `Send`, `Sync` and `Unpin` whatever `P` is.
     protocol: PhantomData<fn() -> P>,
 }
 
 impl<P: RendezvousProtocol, A: Handler<Offer<P>>> Offers<P, A> {
-    /// Post one offer, as [`Server::serve`] describes.
-    fn serve(
+    /// Create an offer handle that shares the receiving state's open flag.
+    fn new(handle: ActorHandle<A>, open: Arc<Mutex<bool>>) -> Self {
+        Self {
+            handle,
+            open,
+            protocol: PhantomData,
+        }
+    }
+
+    /// Post one offer to the actor's mailbox. On a match, the rendezvous
+    /// sends the connector's value to `result`.
+    ///
+    /// Return [`ServeError::Encode`] if the offered value cannot be encoded,
+    /// or [`ServeError::Delivery`] if the rendezvous is closed or the mailbox
+    /// refuses the offer (RDV-10).
+    ///
+    /// If an offer is still waiting when the rendezvous closes, or the
+    /// actor handles it after close, `result` receives [`Served::Failed`]
+    /// with the reason passed to `close` (RDV-7).
+    pub fn serve(
         &self,
         cx: &impl context::Actor,
         offered: P::Provides,
         result: PortRef<Served<P::InExchangeFor>>,
     ) -> Result<(), ServeError> {
+        if !*self.open.lock().unwrap_or_else(PoisonError::into_inner) {
+            return Err(self.closed());
+        }
+        // Encode without the lock `close` takes, so a slow serializer can't
+        // hold up `close`. `close` may run meanwhile, so check again, and
+        // keep the lock through the post so no offer is posted after it.
         let value = wirevalue::Any::serialize(&offered)?;
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*open {
+            return Err(self.closed());
+        }
         self.handle.try_post(
             cx,
             Offer {
@@ -647,6 +717,14 @@ impl<P: RendezvousProtocol, A: Handler<Offer<P>>> Offers<P, A> {
             },
         )?;
         Ok(())
+    }
+
+    /// The error `serve` returns once the rendezvous state has closed.
+    fn closed(&self) -> ServeError {
+        ServeError::Delivery(MailboxSenderError::new_unbound::<Offer<P>>(
+            self.handle.actor_addr().clone(),
+            MailboxSenderErrorKind::Closed,
+        ))
     }
 }
 
@@ -662,7 +740,8 @@ pub enum ServeError {
     /// in its stop is accepted. An owner that stops normally waits for its
     /// children to stop before its own cleanup runs, a wait bounded by
     /// `CLEANUP_TIMEOUT`, so `serve` called from that cleanup usually gets
-    /// this error.
+    /// this error. A rendezvous state refuses every offer once it has
+    /// closed.
     #[error("the rendezvous refused the offer: {0}")]
     Delivery(#[from] MailboxSenderError),
 }
@@ -673,11 +752,12 @@ pub enum ServeError {
 ///
 /// `connect` waits for the outcome until `deadline`. Immediately before
 /// posting, it asks the rendezvous to hold the request for the time left,
-/// less [`RENDEZVOUS_REPLY_MARGIN`] or half the time left, whichever is
-/// smaller, and at most [`RENDEZVOUS_MAX_WAIT`] (RDV-11). The rendezvous rejects waits
-/// above its own maximum (RDV-5), and replies [`ConnectReply::Expired`] if
-/// the request is still pending when its wait ends. When `connect` receives
-/// an expiry reply, it returns [`ConnectError::Expired`].
+/// less the reply margin of `P`'s wait policy or half the time left,
+/// whichever is smaller, and at most the policy's maximum wait (RDV-11).
+/// The rendezvous rejects waits above its own maximum (RDV-5), and replies
+/// [`ConnectReply::Expired`] if the request is still pending when its wait
+/// ends. When `connect` receives an expiry reply, it returns
+/// [`ConnectError::Expired`].
 ///
 /// If no time is left, `connect` posts nothing and returns
 /// [`ConnectError::TimedOut`]. If no reply comes by `deadline`, it posts
@@ -692,8 +772,7 @@ pub async fn connect<P: RendezvousProtocol>(
     connector_value: P::InExchangeFor,
     deadline: Instant,
 ) -> Result<P::Provides, ConnectError> {
-    let margin = global::get(RENDEZVOUS_REPLY_MARGIN);
-    let max_wait = global::get(RENDEZVOUS_MAX_WAIT);
+    let policy = P::wait_policy();
     let value = wirevalue::Any::serialize(&connector_value)?;
     // Open a one-shot reply port on the calling actor for this request.
     // The request carries the port's address, and `connect` waits on its receiver.
@@ -705,15 +784,15 @@ pub async fn connect<P: RendezvousProtocol>(
     // rendezvous has stopped, `connect` reaches its own deadline.
     request_port.return_undeliverable(false);
 
-    // RDV-6, RDV-11: Assign the request ID and post under the same lock,
-    // with the wait left at that moment. Past the deadline, post nothing.
+    // RDV-6, RDV-11: Assign the request ID and send under the same lock.
+    // Calculate the request's wait from the time left just before sending.
     let posted = post_numbered(cx, &request_port, |id| {
         let left = deadline.checked_duration_since(Instant::now())?;
         Some(RendezvousRequest::Connect(Box::new(ConnectRequest {
             id,
             protocol: P::typename().to_string(),
             value,
-            wait: posted_wait(left, margin, max_wait)?,
+            wait: policy.request_wait(left)?,
             reply: reply.bind(),
         })))
     });
@@ -832,11 +911,45 @@ fn post_numbered(
     Some(id)
 }
 
-/// RDV-11: the wait to post with `left` before the deadline, or `None` if
-/// nothing is left.
-fn posted_wait(left: Duration, margin: Duration, max_wait: Duration) -> Option<Duration> {
-    let wait = left - margin.min(left / 2);
-    (!wait.is_zero()).then(|| wait.min(max_wait))
+/// How [`connect`] uses the time left before its deadline to decide how long
+/// to ask the rendezvous to hold an unmatched request (RDV-11). The protocol
+/// chooses the policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitPolicy {
+    /// The longest time to ask the rendezvous to hold a request. A
+    /// rendezvous state for the protocol takes it as its wait limit when it
+    /// is created (RDV-5).
+    pub max_wait: Duration,
+    /// The time kept back for the reply, or half the time left when that is
+    /// smaller.
+    pub reply_margin: Duration,
+}
+
+impl WaitPolicy {
+    /// When sending a request, ask the rendezvous to hold it for the full
+    /// time remaining before the caller's deadline.
+    pub const WHOLE_DEADLINE: Self = Self {
+        max_wait: Duration::MAX,
+        reply_margin: Duration::ZERO,
+    };
+
+    /// Read the current settings. [`RENDEZVOUS_MAX_WAIT`] caps how long
+    /// `connect` asks the rendezvous to hold a request.
+    /// [`RENDEZVOUS_REPLY_MARGIN`] caps how much time `connect` reserves
+    /// for the reply.
+    pub fn configured() -> Self {
+        Self {
+            max_wait: global::get(RENDEZVOUS_MAX_WAIT),
+            reply_margin: global::get(RENDEZVOUS_REPLY_MARGIN),
+        }
+    }
+
+    /// How long to ask the rendezvous to hold the request given `left`.
+    /// Returns `None` when the caller has no time left (RDV-11).
+    fn request_wait(&self, left: Duration) -> Option<Duration> {
+        let wait = left - self.reply_margin.min(left / 2);
+        (!wait.is_zero()).then(|| wait.min(self.max_wait))
+    }
 }
 
 /// Why a connection failed.
@@ -862,17 +975,24 @@ pub enum ConnectError {
     Receive(anyhow::Error),
 }
 
-/// One offer posted by `serve` and kept by the rendezvous until a request
-/// takes it or the rendezvous stops.
-struct Offer<P: RendezvousProtocol> {
+/// The caller of `serve` and the rendezvous actor run in the same OS
+/// process. `serve` uses the actor's [`ActorHandle`] to queue the offer in
+/// its mailbox over an in-process channel (the
+/// [`Message`](hyperactor::mailbox::Message) bounds suffice).
+///
+/// The rendezvous keeps the offer until a matching request takes it or the
+/// rendezvous closes.
+pub struct Offer<P: RendezvousProtocol> {
     /// The server's value in typed form, for `P::check` to inspect.
     offered: P::Provides,
-    /// The same value, encoded when `serve` posts the offer. The rendezvous
-    /// sends it in the reply to the connector that takes the offer.
+    /// The offered value, encoded when `serve` builds the offer so it can
+    /// return an encoding error before queuing it. On a match, the
+    /// rendezvous sends this value to the connector.
     value: wirevalue::Any,
     /// The result port supplied to `serve`. The rendezvous sends
     /// `Served::Paired` with the connector's value on a match, or
-    /// `Served::Failed` during orderly shutdown if the offer is still queued.
+    /// `Served::Failed` if the rendezvous closes with the offer still queued
+    /// or handles the offer after closing (RDV-7).
     result: PortRef<Served<P::InExchangeFor>>,
 }
 
@@ -890,10 +1010,11 @@ struct Queued<P: RendezvousProtocol> {
     reply: OncePortRef<ConnectReply>,
 }
 
-/// When the rendezvous queues a request, it schedules this message to itself
-/// at the request's deadline with `post_at`. The handler removes the request
-/// if it is still queued and replies with [`ConnectReply::Expired`].
-struct Expire(
+/// When the rendezvous state queues a request, it uses `post_at` to
+/// schedule this message on the actor that holds the state at the request's
+/// deadline. If the request is still queued when the actor handles the
+/// message, it removes the request and replies with [`ConnectReply::Expired`].
+pub struct Expire(
     /// The ID of the request to expire if it is still queued.
     ConnectRequestId,
 );
@@ -907,13 +1028,25 @@ struct Connector {
     finished: u64,
 }
 
-/// The state of a rendezvous, which an actor hosts. It matches offers posted
-/// by [`Server::serve`] with requests from [`connect`] and delivers each
-/// side's value to the other when the pair passes `P::check`. The built-in
-/// [`Rendezvous`] actor started by [`open`] hosts one.
-struct RendezvousState<P: RendezvousProtocol> {
-    /// The largest wait a connection request can ask for, set by whoever
-    /// opens the state.
+/// Holds pending offers and connection requests. Before pairing an offer
+/// from [`Offers::serve`] with a request from [`connect`], it checks the
+/// exchange with `P::check`. On a match, each side receives the value the
+/// other side supplied.
+///
+/// [`open`] starts a dedicated rendezvous actor to hold this state.
+/// An existing actor can use [`RendezvousState::open`] to get the state
+/// and an [`Offers`] handle. The actor passes each [`RendezvousRequest`],
+/// [`Offer`] and [`Expire`] it receives to the state. RDV-1 to RDV-6 and
+/// RDV-8 hold whichever actor receives the messages.
+///
+/// RDV-7 happens at [`RendezvousState::close`]. A hosting actor's mailbox can
+/// still accept messages after the state closes. [`Offers::serve`] checks the
+/// shared `open` flag to refuse an offer before posting it (RDV-10).
+pub struct RendezvousState<P: RendezvousProtocol> {
+    /// The largest wait a connection request can ask for: the maximum wait
+    /// of `P`'s wait policy when the state was created. It is read once, not
+    /// per request, so a settings change after that leaves the limit of a
+    /// rendezvous already open unchanged, as for its queue limit.
     max_wait: Duration,
     /// The most requests that can wait for an offer, set by whoever opens the
     /// state.
@@ -930,19 +1063,42 @@ struct RendezvousState<P: RendezvousProtocol> {
     /// it arrives, so a connector's highest finished number must outlive its
     /// requests. Forgetting it after a retention period would let a delayed
     /// repeat look new and spend a second offer. The cost is one small
-    /// record per distinct connector address for the life of the rendezvous.
+    /// record per distinct connector address the rendezvous handles while
+    /// open. A closed rendezvous spends no offer, so it records nothing new.
     connectors: BTreeMap<ActorAddr, Connector>,
+    /// The state's `Offers` handle holds a clone of this `Arc`.
+    /// `Offers::serve` holds the lock while checking the flag and posting an
+    /// offer. `RendezvousState::close` clears the flag under the same lock.
+    open: Arc<Mutex<bool>>,
+    /// Why it closed, once it has. Later requests are refused, and later
+    /// offers failed, with this reason.
+    closed: Option<String>,
 }
 
 impl<P: RendezvousProtocol> RendezvousState<P> {
-    /// Create an empty rendezvous state with the given wait and queue limits.
-    fn new(max_wait: Duration, max_queued: usize) -> Self {
+    /// Create rendezvous state for the actor named by `host` and a handle
+    /// that posts offers to that actor. The state uses `P`'s maximum wait
+    /// and the given queue limit (RDV-5).
+    pub fn open<A: Handler<Offer<P>>>(
+        host: ActorHandle<A>,
+        max_queued: usize,
+    ) -> (Self, Offers<P, A>) {
+        let state = Self::new(max_queued);
+        let offers = Offers::new(host, Arc::clone(&state.open));
+        (state, offers)
+    }
+
+    /// Create empty rendezvous state with `P`'s maximum wait and the given
+    /// queue limit. Its open flag is shared with the offer handle.
+    fn new(max_queued: usize) -> Self {
         Self {
-            max_wait,
+            max_wait: P::wait_policy().max_wait,
             max_queued,
             offers: VecDeque::new(),
             queue: VecDeque::new(),
             connectors: BTreeMap::new(),
+            open: Arc::new(Mutex::new(true)),
+            closed: None,
         }
     }
 
@@ -1158,37 +1314,59 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
 
     /// Process the `CancelConnect` case of [`Self::handle_request`].
     ///
-    /// RDV-4: withdraw a queued request, or mark an unseen number finished so
-    /// its request is refused if it arrives. After the commit this does nothing.
+    /// RDV-4: withdraw a queued request, or, while the state is open, mark an
+    /// unseen number finished so its request is refused if it arrives. After
+    /// the commit this does nothing.
     fn handle_cancel(&mut self, id: ConnectRequestId) {
         if let Some(index) = self.queue.iter().position(|queued| queued.id == id) {
             self.queue.remove(index);
         }
-        self.finish(&id);
+        if self.closed.is_none() {
+            self.finish(&id);
+        }
     }
 
     /// Dispatch connection requests and cancellations received on the
-    /// rendezvous's request port.
-    fn handle_request<A: Handler<Expire>>(
+    /// rendezvous's request port. Once the state has closed, a connection
+    /// request is refused with the close's reason, and neither it nor a
+    /// cancellation is recorded.
+    pub fn handle_request<A: Handler<Expire>>(
         &mut self,
         cx: &Context<'_, A>,
         request: RendezvousRequest,
     ) {
         match request {
-            RendezvousRequest::Connect(connect) => self.handle_connect(cx, *connect),
+            RendezvousRequest::Connect(connect) => match &self.closed {
+                Some(reason) => {
+                    let ConnectRequest { reply, .. } = *connect;
+                    let reason = reason.clone();
+                    Self::reply(cx, reply, ConnectReply::Rejected { reason });
+                }
+                None => self.handle_connect(cx, *connect),
+            },
             RendezvousRequest::CancelConnect { id } => self.handle_cancel(id),
         }
     }
 
     /// Add the offer posted by `serve`, then try to match the oldest offer
-    /// with a waiting request.
-    fn handle_offer(&mut self, cx: &impl context::Actor, offer: Offer<P>) {
-        self.offers.push_back(offer);
-        self.pair(cx);
+    /// with a waiting request. An offer that arrives after the state has
+    /// closed fails with the close's reason (RDV-7).
+    pub fn handle_offer(
+        &mut self,
+        cx: &impl context::Actor,
+        offer: Offer<P>,
+    ) -> Result<(), wirevalue::Error> {
+        let Some(reason) = &self.closed else {
+            self.offers.push_back(offer);
+            self.pair(cx);
+            return Ok(());
+        };
+        Self::report(cx, offer.result, Self::failure(reason)?);
+        Ok(())
     }
 
     /// RDV-4: expire the request if it is still queued.
-    fn handle_expire(&mut self, cx: &impl context::Actor, expire: Expire) {
+    pub fn handle_expire(&mut self, cx: &impl context::Actor, expire: Expire) {
         let Expire(id) = expire;
         let Some(index) = self.queue.iter().position(|queued| queued.id == id) else {
             return;
@@ -1197,41 +1375,43 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
         self.expire(cx, &queued.id, queued.reply);
     }
 
+    /// Close the state. `serve` stops posting offers, and later requests are
+    /// refused and later offers failed with `reason`. Closing it again does
+    /// nothing.
+    ///
     /// RDV-7: Post failure to the result port of each queued offer, and
     /// reject each queued request so its connector doesn't wait out its
-    /// deadline.
-    fn close(&mut self, cx: &impl context::Actor) -> anyhow::Result<()> {
-        let failure = wirevalue::Any::serialize(&Served::<P::InExchangeFor>::Failed {
-            reason: "rendezvous stopped".to_string(),
-        })?;
+    /// deadline. Both carry `reason`.
+    pub fn close(&mut self, cx: &impl context::Actor, reason: &str) -> anyhow::Result<()> {
+        if self.closed.is_some() {
+            return Ok(());
+        }
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.closed = Some(reason.to_string());
+        let failure = Self::failure(reason)?;
         for offer in self.offers.drain(..) {
             Self::report(cx, offer.result, failure.clone());
         }
         for request in self.queue.drain(..) {
-            let reason = "rendezvous stopped".to_string();
+            let reason = reason.to_string();
             Self::reply(cx, request.reply, ConnectReply::Rejected { reason });
         }
         Ok(())
     }
+
+    /// An offer's encoded failure, with `reason`.
+    fn failure(reason: &str) -> Result<wirevalue::Any, wirevalue::Error> {
+        wirevalue::Any::serialize(&Served::<P::InExchangeFor>::Failed {
+            reason: reason.to_string(),
+        })
+    }
 }
 
 /// The rendezvous actor started by [`open`]. It hosts a [`RendezvousState`]
-/// with the configured wait and queue limits.
+/// with the configured queue limit and `P`'s wait limit.
 struct Rendezvous<P: RendezvousProtocol> {
     /// The offers, waiting requests and connector records it matches.
     state: RendezvousState<P>,
-}
-
-impl<P: RendezvousProtocol> Rendezvous<P> {
-    /// Create an empty rendezvous using the current wait and queue limits.
-    fn new() -> Self {
-        Self {
-            state: RendezvousState::new(
-                global::get(RENDEZVOUS_MAX_WAIT),
-                global::get(RENDEZVOUS_MAX_QUEUED),
-            ),
-        }
-    }
 }
 
 #[async_trait]
@@ -1244,7 +1424,7 @@ impl<P: RendezvousProtocol> Actor for Rendezvous<P> {
         this: &Instance<Self>,
         _err: Option<&ActorError>,
     ) -> anyhow::Result<()> {
-        self.state.close(this)
+        self.state.close(this, "rendezvous stopped")
     }
 }
 
@@ -1267,7 +1447,7 @@ impl<P: RendezvousProtocol> Handler<Offer<P>> for Rendezvous<P> {
     /// Add the offer posted by `serve`, then try to match the oldest offer
     /// with a waiting request.
     async fn handle(&mut self, cx: &Context<Self>, offer: Offer<P>) -> anyhow::Result<()> {
-        self.state.handle_offer(cx, offer);
+        self.state.handle_offer(cx, offer)?;
         Ok(())
     }
 }
@@ -1304,7 +1484,8 @@ mod tests {
     //   test_an_undecodable_value_is_rejected,
     //   test_a_value_that_cannot_be_encoded_for_the_server_keeps_the_offer.
     // - RDV-3: test_a_duplicate_request_spends_one_offer,
-    //   test_a_repeat_of_a_committed_request_is_stale.
+    //   test_a_repeat_of_a_committed_request_is_stale,
+    //   test_a_closed_hosted_rendezvous_records_no_connector.
     // - RDV-4: test_a_request_expires_without_an_offer,
     //   test_an_expired_request_leaves_a_ready_offer,
     //   test_connect_reports_the_rendezvous_expiry,
@@ -1312,7 +1493,8 @@ mod tests {
     //   test_a_dropped_connect_spends_nothing,
     //   test_a_connect_dropped_outside_its_runtime_still_withdraws,
     //   test_a_cancel_before_its_request_refuses_it,
-    //   test_a_cancel_after_the_commit_is_not_rolled_back.
+    //   test_a_cancel_after_the_commit_is_not_rolled_back,
+    //   test_a_closed_hosted_rendezvous_records_no_connector.
     // - RDV-5: test_a_full_queue_rejects_the_next_request,
     //   test_connect_refuses_an_invalid_wait,
     //   test_the_rendezvous_enforces_its_configured_wait,
@@ -1320,13 +1502,19 @@ mod tests {
     // - RDV-6: test_concurrent_requests_from_one_instance_both_pair,
     //   test_a_panic_under_the_number_lock_does_not_break_connect.
     // - RDV-7: test_an_owner_that_stops_fails_its_offers,
-    //   test_stopping_rejects_queued_requests.
+    //   test_stopping_rejects_queued_requests,
+    //   test_closing_a_hosted_rendezvous_fails_its_queued_offer,
+    //   test_an_offer_handled_after_a_hosted_close_fails.
     // - RDV-8: test_an_owner_that_stops_fails_its_offers (the connector side),
     //   test_a_departed_connector_does_not_fault_the_rendezvous.
     // - RDV-9: test_addresses_round_trip, test_unusable_addresses_are_refused,
     //   test_open_refuses_a_bind_only_location.
     // - RDV-10: test_serve_reports_a_stopped_rendezvous,
-    //   test_an_offer_that_cannot_be_encoded_is_not_posted.
+    //   test_an_offer_that_cannot_be_encoded_is_not_posted,
+    //   test_an_offer_handled_after_a_hosted_close_fails,
+    //   test_serve_reports_a_stopped_host_that_never_closed,
+    //   test_close_does_not_wait_for_an_offer_being_encoded,
+    //   test_serve_after_close_encodes_nothing.
     // - The protocol is open to caller-written rendezvous:
     //   test_a_caller_written_rendezvous_answers_connect.
 
@@ -1957,18 +2145,27 @@ mod tests {
 
     /// Upholds RDV-11.
     #[test]
-    fn test_the_posted_wait_fits_the_deadline() {
+    fn test_request_wait_fits_the_deadline() {
         let s = Duration::from_secs;
         let ms = Duration::from_millis;
-        assert_eq!(posted_wait(s(10), s(5), s(600)), Some(s(5)));
-        assert_eq!(posted_wait(s(4), s(5), s(600)), Some(s(2)));
-        assert_eq!(posted_wait(s(1000), s(5), s(600)), Some(s(600)));
-        assert_eq!(posted_wait(Duration::ZERO, s(5), s(600)), None);
-        // More time left never posts a shorter wait, across the margin too.
+        let policy = WaitPolicy {
+            max_wait: s(600),
+            reply_margin: s(5),
+        };
+        assert_eq!(policy.request_wait(s(10)), Some(s(5)));
+        assert_eq!(policy.request_wait(s(4)), Some(s(2)));
+        assert_eq!(policy.request_wait(s(1000)), Some(s(600)));
+        assert_eq!(policy.request_wait(Duration::ZERO), None);
+        // More time left never shortens the requested wait.
         let waits: Vec<_> = (1..=12_000)
-            .map(|left| posted_wait(ms(left), s(5), s(600)).unwrap())
+            .map(|left| policy.request_wait(ms(left)).unwrap())
             .collect();
         assert!(waits.windows(2).all(|pair| pair[0] <= pair[1]));
+        // With WHOLE_DEADLINE the request carries all the time left.
+        let whole = WaitPolicy::WHOLE_DEADLINE;
+        assert_eq!(whole.request_wait(s(10)), Some(s(10)));
+        assert_eq!(whole.request_wait(s(1_000_000)), Some(s(1_000_000)));
+        assert_eq!(whole.request_wait(Duration::ZERO), None);
     }
 
     /// Upholds RDV-5.
@@ -2222,6 +2419,399 @@ mod tests {
 
         f.server.offers.handle.stop("test").unwrap();
         assert_rejected(recv(queued).await, "rendezvous stopped");
+    }
+
+    /// Hosts a rendezvous in its own state, as an actor that is its own
+    /// rendezvous does, and closes it on [`Close`]. [`Hold`] keeps it busy
+    /// until notified, so a test can queue messages behind it.
+    struct Hosting {
+        offers: Option<tokio::sync::oneshot::Sender<Offers<TestProtocol, Hosting>>>,
+        rendezvous: Option<RendezvousState<TestProtocol>>,
+    }
+
+    /// Close the hosted rendezvous with the reason "closing".
+    #[derive(Debug)]
+    struct Close;
+
+    /// Handle nothing else until notified.
+    #[derive(Debug)]
+    struct Hold(Arc<tokio::sync::Notify>);
+
+    /// Send back the number of connectors the hosted state has records for.
+    #[derive(Debug)]
+    struct CountConnectors(tokio::sync::oneshot::Sender<usize>);
+
+    impl Hosting {
+        fn rendezvous(&mut self) -> &mut RendezvousState<TestProtocol> {
+            self.rendezvous.as_mut().expect("opened in init")
+        }
+    }
+
+    #[async_trait]
+    impl Actor for Hosting {
+        async fn init(&mut self, this: &Instance<Self>) -> anyhow::Result<()> {
+            let (rendezvous, offers) = RendezvousState::open(this.handle(), 8);
+            self.rendezvous = Some(rendezvous);
+            let _ = self.offers.take().expect("init runs once").send(offers);
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Handler<RendezvousRequest> for Hosting {
+        async fn handle(
+            &mut self,
+            cx: &Context<Self>,
+            request: RendezvousRequest,
+        ) -> anyhow::Result<()> {
+            self.rendezvous().handle_request(cx, request);
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Handler<Offer<TestProtocol>> for Hosting {
+        async fn handle(
+            &mut self,
+            cx: &Context<Self>,
+            offer: Offer<TestProtocol>,
+        ) -> anyhow::Result<()> {
+            self.rendezvous().handle_offer(cx, offer)?;
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Handler<Expire> for Hosting {
+        async fn handle(&mut self, cx: &Context<Self>, expire: Expire) -> anyhow::Result<()> {
+            self.rendezvous().handle_expire(cx, expire);
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Handler<Close> for Hosting {
+        async fn handle(&mut self, cx: &Context<Self>, _close: Close) -> anyhow::Result<()> {
+            self.rendezvous().close(cx, "closing")
+        }
+    }
+
+    #[async_trait]
+    impl Handler<Hold> for Hosting {
+        async fn handle(&mut self, _cx: &Context<Self>, Hold(release): Hold) -> anyhow::Result<()> {
+            release.notified().await;
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Handler<CountConnectors> for Hosting {
+        async fn handle(
+            &mut self,
+            _cx: &Context<Self>,
+            CountConnectors(count): CountConnectors,
+        ) -> anyhow::Result<()> {
+            let _ = count.send(self.rendezvous().connectors.len());
+            Ok(())
+        }
+    }
+
+    /// Spawn a [`Hosting`] actor, returning it, its offer handle and its
+    /// address.
+    async fn hosting(
+        proc: &Proc,
+    ) -> (
+        ActorHandle<Hosting>,
+        Offers<TestProtocol, Hosting>,
+        RendezvousAddr,
+    ) {
+        let (offers, offers_rx) = tokio::sync::oneshot::channel();
+        let host = proc.spawn(Hosting {
+            offers: Some(offers),
+            rendezvous: None,
+        });
+        let address =
+            RendezvousAddr::try_from(host.bind::<RendezvousLike>().actor_addr().clone()).unwrap();
+        let offers = tokio::time::timeout(WAIT, offers_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        (host, offers, address)
+    }
+
+    /// The number of connectors `host`'s state has records for, once `host`
+    /// has handled every message `cx` handed it before.
+    async fn connector_count(host: &ActorHandle<Hosting>, cx: &Client) -> usize {
+        let (count, count_rx) = tokio::sync::oneshot::channel();
+        host.try_post(cx, CountConnectors(count)).unwrap();
+        tokio::time::timeout(WAIT, count_rx).await.unwrap().unwrap()
+    }
+
+    async fn next_served(served_rx: &mut PortReceiver<Served<String>>) -> Served<String> {
+        tokio::time::timeout(WAIT, served_rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    fn closing() -> Served<String> {
+        Served::Failed {
+            reason: "closing".to_string(),
+        }
+    }
+
+    /// Upholds RDV-7 for a hosted rendezvous.
+    ///
+    /// Closing fails the offer queued in the state.
+    #[tokio::test]
+    async fn test_closing_a_hosted_rendezvous_fails_its_queued_offer() {
+        let proc = Proc::isolated();
+        let observer = proc.client("observer");
+        let connector = proc.client("connector");
+        let (host, offers, address) = hosting(&proc).await;
+        let (served, mut served_rx) = observer.open_port::<Served<String>>();
+
+        offers
+            .serve(&observer, "offer".to_string(), served.bind())
+            .unwrap();
+        // RDV-2: only a queued offer can fail the check, so this rejection
+        // proves the offer is queued, and leaves it there.
+        assert!(matches!(
+            connect::<TestProtocol>(
+                &connector,
+                &address,
+                "wrong".to_string(),
+                deadline(),
+            )
+            .await,
+            Err(ConnectError::Rejected { reason }) if reason == "wrong request"
+        ));
+
+        host.try_post(&observer, Close).unwrap();
+        assert_eq!(next_served(&mut served_rx).await, closing());
+    }
+
+    /// Upholds RDV-7 and RDV-10 for a hosted rendezvous.
+    ///
+    /// An offer posted while the rendezvous was open, but handled after it
+    /// closed, fails. Once the close is handled, `serve` posts nothing.
+    #[tokio::test]
+    async fn test_an_offer_handled_after_a_hosted_close_fails() {
+        let proc = Proc::isolated();
+        let observer = proc.client("observer");
+        let (host, offers, _address) = hosting(&proc).await;
+        let (served, mut served_rx) = observer.open_port::<Served<String>>();
+
+        // The host handles messages in the order they were posted, so while
+        // it holds, the close and then the offer wait behind the hold, and
+        // `serve` still finds the rendezvous open.
+        let release = Arc::new(tokio::sync::Notify::new());
+        host.try_post(&observer, Hold(Arc::clone(&release)))
+            .unwrap();
+        host.try_post(&observer, Close).unwrap();
+        offers
+            .serve(&observer, "offer".to_string(), served.bind())
+            .unwrap();
+        release.notify_one();
+        assert_eq!(next_served(&mut served_rx).await, closing());
+
+        assert!(matches!(
+            offers.serve(&observer, "late".to_string(), served.bind()),
+            Err(ServeError::Delivery(_))
+        ));
+        assert!(
+            tokio::time::timeout(QUIET, served_rx.recv()).await.is_err(),
+            "RDV-10: nothing was posted"
+        );
+    }
+
+    /// Upholds RDV-3 and RDV-4 for a closed rendezvous.
+    ///
+    /// A closed rendezvous spends no offer, so it keeps no record of a
+    /// request it refuses or a cancellation it receives.
+    #[tokio::test]
+    async fn test_a_closed_hosted_rendezvous_records_no_connector() {
+        let proc = Proc::isolated();
+        let observer = proc.client("observer");
+        let connector = proc.client("connector");
+        let (host, _offers, address) = hosting(&proc).await;
+
+        // The host handles messages handed to it in order, so the count
+        // follows the close.
+        host.try_post(&observer, Close).unwrap();
+        assert_eq!(connector_count(&host, &observer).await, 0);
+
+        // A cancellation for a number another connector hasn't sent, then a
+        // request, from one sender on one port. They arrive in order, so the
+        // refusal proves the cancellation was handled.
+        address.rendezvous().port::<RendezvousRequest>().post(
+            &connector,
+            RendezvousRequest::CancelConnect {
+                id: id(&observer, 1),
+            },
+        );
+        assert!(matches!(
+            connect::<TestProtocol>(&connector, &address, "peer".to_string(), deadline()).await,
+            Err(ConnectError::Rejected { reason }) if reason == "closing"
+        ));
+        assert_eq!(
+            connector_count(&host, &observer).await,
+            0,
+            "a closed rendezvous records neither the refused request nor the cancellation"
+        );
+    }
+
+    /// Upholds RDV-10 for a hosted rendezvous whose actor stopped without
+    /// closing it.
+    ///
+    /// The state never closed, so `serve` gets past its own check and
+    /// reports the mailbox's refusal.
+    #[tokio::test]
+    async fn test_serve_reports_a_stopped_host_that_never_closed() {
+        let proc = Proc::isolated();
+        let observer = proc.client("observer");
+        let (host, offers, _address) = hosting(&proc).await;
+        let (served, _served_rx) = observer.open_port::<Served<String>>();
+
+        host.stop("test").unwrap();
+        tokio::time::timeout(WAIT, host.clone()).await.unwrap();
+        assert!(
+            *offers.open.lock().unwrap_or_else(PoisonError::into_inner),
+            "the state never closed, so only the mailbox can refuse"
+        );
+
+        let result = offers.serve(&observer, "offer".to_string(), served.bind());
+        assert!(matches!(result, Err(ServeError::Delivery(_))), "{result:?}");
+    }
+
+    /// An offered value whose encoding, once started, waits until the test
+    /// releases it. It is never decoded.
+    #[derive(Debug, Named)]
+    struct HeldValue {
+        started: std::sync::mpsc::SyncSender<()>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Serialize for HeldValue {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let _ = self.started.send(());
+            let _ = self
+                .release
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+            serializer.serialize_unit()
+        }
+    }
+
+    impl<'de> Deserialize<'de> for HeldValue {
+        fn deserialize<D: serde::Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
+            Err(serde::de::Error::custom("a held value is never decoded"))
+        }
+    }
+
+    #[derive(Named)]
+    struct HeldProtocol;
+
+    impl RendezvousProtocol for HeldProtocol {
+        type Provides = HeldValue;
+        type InExchangeFor = String;
+    }
+
+    /// The actor the offer handle posts to; no offer reaches it in these
+    /// tests.
+    #[derive(Debug)]
+    struct OfferSink;
+
+    impl Actor for OfferSink {}
+
+    #[async_trait]
+    impl Handler<Offer<HeldProtocol>> for OfferSink {
+        async fn handle(
+            &mut self,
+            _cx: &Context<Self>,
+            _offer: Offer<HeldProtocol>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Upholds RDV-10 without delaying `close`.
+    ///
+    /// `serve` doesn't hold the lock `close` needs while it encodes an
+    /// offer, so `close` finishes while an encoding is held, and `serve` then
+    /// posts nothing.
+    #[tokio::test]
+    async fn test_close_does_not_wait_for_an_offer_being_encoded() {
+        let proc = Proc::isolated();
+        let owner = proc.client("owner");
+        let closer = proc.client("closer");
+        let (mut rendezvous, offers) =
+            RendezvousState::<HeldProtocol>::open(proc.spawn(OfferSink), 1);
+        let (result, _result_rx) = owner.open_port::<Served<String>>();
+        let result = result.bind();
+        let (started, started_rx) = std::sync::mpsc::sync_channel(1);
+        let (release, release_rx) = std::sync::mpsc::sync_channel(1);
+        let held = HeldValue {
+            started,
+            release: Mutex::new(release_rx),
+        };
+
+        let serving = std::thread::spawn(move || offers.serve(&owner, held, result));
+        tokio::task::spawn_blocking(move || started_rx.recv_timeout(WAIT))
+            .await
+            .unwrap()
+            .expect("serve started encoding the offer");
+
+        let (closed, closed_rx) = std::sync::mpsc::sync_channel(1);
+        let closing = std::thread::spawn(move || {
+            let _ = closed.send(rendezvous.close(&closer, "closing").is_ok());
+        });
+        let closed = tokio::task::spawn_blocking(move || closed_rx.recv_timeout(WAIT))
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        assert_eq!(
+            closed,
+            Ok(true),
+            "close finished while the encoding was held"
+        );
+
+        let served = serving.join().unwrap();
+        assert!(
+            matches!(served, Err(ServeError::Delivery(_))),
+            "an offer encoded across the close isn't posted: {served:?}"
+        );
+        closing.join().unwrap();
+    }
+
+    /// Upholds RDV-10 for a rendezvous state that closed before `serve`.
+    ///
+    /// `serve` refuses before it encodes, so the offered value's serializer
+    /// never runs.
+    #[tokio::test]
+    async fn test_serve_after_close_encodes_nothing() {
+        let proc = Proc::isolated();
+        let owner = proc.client("owner");
+        let (mut rendezvous, offers) =
+            RendezvousState::<HeldProtocol>::open(proc.spawn(OfferSink), 1);
+        rendezvous.close(&owner, "closing").unwrap();
+        let (result, _result_rx) = owner.open_port::<Served<String>>();
+        let (started, started_rx) = std::sync::mpsc::sync_channel(1);
+        let (release, release_rx) = std::sync::mpsc::sync_channel(1);
+        // Released in advance, so an encoding that did start couldn't block.
+        release.send(()).unwrap();
+        let held = HeldValue {
+            started,
+            release: Mutex::new(release_rx),
+        };
+
+        let served = offers.serve(&owner, held, result.bind());
+        assert!(matches!(served, Err(ServeError::Delivery(_))), "{served:?}");
+        assert!(
+            started_rx.try_recv().is_err(),
+            "serve encoded an offer it refused"
+        );
     }
 
     /// Upholds RDV-8.

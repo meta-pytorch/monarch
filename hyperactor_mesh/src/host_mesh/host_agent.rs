@@ -23,6 +23,8 @@
 // the suppression must be at module scope.
 #![allow(unused_assignments)]
 
+mod attach;
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
@@ -67,12 +69,16 @@ use hyperactor::mailbox::MailboxSender as _;
 use hyperactor::value_mesh::ValueOverlay;
 use hyperactor_config::Flattrs;
 use hyperactor_config::attrs::Attrs;
+use hyperactor_remote::rendezvous::RendezvousRequest;
 use ndslice::view::Region;
 use serde::Deserialize;
 use serde::Serialize;
 use tokio::time::Duration;
 use typeuri::Named;
 
+pub use self::attach::AttachOffers;
+use self::attach::AttachServingState;
+pub use self::attach::HostAttachProtocol;
 use crate::StatusOverlay;
 use crate::bootstrap;
 use crate::bootstrap::BootstrapCommand;
@@ -520,8 +526,6 @@ enum HostAgentState {
     Shutdown,
 }
 
-/// A mesh agent is responsible for managing a host in a [`HostMesh`],
-/// through the resource behaviors defined in [`crate::resource`].
 /// Self-notification sent by bridge tasks when a proc's status changes.
 /// Not exported or registered — only used internally via `PortHandle`.
 #[derive(Debug, Serialize, Deserialize, Named)]
@@ -610,8 +614,16 @@ impl fmt::Debug for DrainWorker {
         ConfigDump,
         GspawnSystemActor,
         crate::proc_agent::SelfCheck,
+        RendezvousRequest,
     ]
 )]
+/// A mesh agent is responsible for managing a host in a [`HostMesh`],
+/// through the resource behaviors defined in [`crate::resource`].
+///
+/// The agent also runs the rendezvous for [`HostAttachProtocol`], open
+/// only when its host was started for attach, as the worker loop does.
+/// See **Worker attachment** in [`crate::host_mesh`] for how the worker
+/// offers its agent and how callers attach.
 pub struct HostAgent {
     state: HostAgentState,
     pub(crate) created: HashMap<ResourceId, ProcCreationState>,
@@ -638,6 +650,8 @@ pub struct HostAgent {
     local_mesh_agent: OnceLock<anyhow::Result<ActorHandle<ProcAgent>>>,
     /// OS hostname of this host. Set in `init()`.
     hostname: String,
+    /// The agent's state for handling worker attachment requests (HM-5).
+    attach: AttachServingState,
 }
 
 impl HostAgent {
@@ -665,6 +679,7 @@ impl HostAgent {
             proc_status_port: None,
             local_mesh_agent: OnceLock::new(),
             hostname: String::new(),
+            attach: AttachServingState::Starting(None),
         }
     }
 
@@ -868,6 +883,9 @@ impl Actor for HostAgent {
 
     async fn init(&mut self, this: &Instance<Self>) -> Result<(), anyhow::Error> {
         this.bind::<Self>();
+        // Binding lets requests reach the mailbox. Hyperactor dispatches
+        // them after `init` returns, when the attach state is ready.
+        self.initialize_attach(this);
         if matches!(self.host().unwrap(), HostAgentMode::Process { .. }) {
             let (directory, file) = hyperactor_telemetry::log_file_path(
                 hyperactor_telemetry::env::Env::current(),
@@ -2021,6 +2039,14 @@ impl Handler<DrainComplete> for HostAgent {
 #[async_trait]
 impl Handler<ShutdownHost> for HostAgent {
     async fn handle(&mut self, cx: &Context<Self>, msg: ShutdownHost) -> anyhow::Result<()> {
+        // HM-5: once shutdown begins, the host can't be paired. The agent
+        // handles no message while `finish_shutdown` runs below, so a request
+        // that arrives meanwhile is refused only if handled after it returns,
+        // and a client that receives no reply by its deadline times out.
+        // Either way it doesn't pair.
+        if let Err(error) = self.attach_rendezvous().close(cx, "host is shutting down") {
+            tracing::warn!(%error, "closing the attach rendezvous failed");
+        }
         let rank = msg.rank.unwrap();
         if matches!(&self.state, HostAgentState::Shutdown) {
             msg.ack.post(cx, rank);

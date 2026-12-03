@@ -25,7 +25,7 @@ python rdma_pingpong.py \
   --num_iterations=3
 ```
 
-Pass `--region=""` to let MAST choose the region, and `--flex_pool=<id>` for an entitlement that schedules through a flex pool. If the hosts cannot connect back to the launching machine, attaching fails with `config push failed during attach ... reply timed out`; add `--launch_batch` to run the client inside the job instead. The ping-pong output then appears in the job's logs.
+Pass `--region=""` to let MAST choose the region, and `--flex_pool=<id>` for an entitlement that schedules through a flex pool. If the hosts cannot connect back to the launching machine, attaching fails with `pairing failed during attach ... no reply from the rendezvous by the deadline`; add `--launch_batch` to run the client inside the job instead. The ping-pong output then appears in the job's logs.
 
 ## Kubernetes
 

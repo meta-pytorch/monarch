@@ -211,6 +211,12 @@ pub enum Error {
     #[error(transparent)]
     ConfigPushFailed(#[from] crate::host_mesh::ConfigPushError),
 
+    /// HM-2 / HM-4 / HM-5: structured per-host failure from the pairing
+    /// phase of `HostMesh::attach()`. See the HM-* invariant block in
+    /// `host_mesh.rs`.
+    #[error(transparent)]
+    PairingFailed(#[from] crate::host_mesh::PairingError),
+
     #[error(
         "error creating proc (host rank {host_rank}) on host mesh agent {mesh_agent}, state: {state}"
     )]

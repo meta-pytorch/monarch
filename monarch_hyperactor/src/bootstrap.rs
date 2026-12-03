@@ -14,6 +14,9 @@ use futures::StreamExt;
 use futures::TryStreamExt;
 use futures::future::try_join_all;
 use futures::stream;
+use hyperactor::ActorAddr;
+use hyperactor::ActorRef;
+use hyperactor::Client;
 use hyperactor::Gateway;
 use hyperactor::Location;
 use hyperactor::ProcAddr;
@@ -22,11 +25,16 @@ use hyperactor::channel::ChannelAddr;
 use hyperactor::context;
 use hyperactor::id::Label;
 use hyperactor_mesh::bootstrap::BootstrapCommand;
+use hyperactor_mesh::bootstrap::HostSpec;
+use hyperactor_mesh::bootstrap::OfferedHost;
 use hyperactor_mesh::bootstrap::bootstrap;
-use hyperactor_mesh::bootstrap::host;
+use hyperactor_mesh::bootstrap::host_for_attach;
 use hyperactor_mesh::host::query_service_proc;
+use hyperactor_mesh::host_mesh::HostAgent;
 use hyperactor_mesh::host_mesh::HostMesh;
+use hyperactor_mesh::host_mesh::host_agent::AttachOffers;
 use hyperactor_mesh::mesh_id::HostMeshId;
+use hyperactor_remote::rendezvous::Served;
 use monarch_types::MapPyErr;
 use pyo3::Bound;
 use pyo3::FromPyObject;
@@ -201,24 +209,63 @@ fn prepare_worker_loop(
     });
 
     Ok(async move {
-        let (_agent_handle, shutdown) = host(
-            service_proc_addr,
+        let OfferedHost {
+            agent,
+            shutdown,
+            offers,
+            client,
+        } = host_for_attach(HostSpec {
             command,
-            None,
             exit_on_shutdown,
             listener,
-            Gateway::new(),
-            None,
-        )
+            ..HostSpec::new(service_proc_addr, Gateway::new())
+        })
         .await
         .map_pyerr()?;
-        // No halt() here: `host` was given the same `exit_on_shutdown`, so
-        // `DrainedHostShutdown::stop_and_join` already calls
-        // `std::process::exit(0)` when it is true. Anything after this line
+        // No halt() here: `host_for_attach` was given the same
+        // `exit_on_shutdown`, so `DrainedHostShutdown::stop_and_join` already
+        // calls `std::process::exit(0)` when it is true. Anything after it
         // only runs on the embedded (`exit_on_shutdown == false`) path.
-        shutdown.stop_and_join().await;
+        let stopped = shutdown.stop_and_join();
+        // Serve alongside shutdown, not as a detached task: when shutdown
+        // completes, the serving is dropped, so a serve waiting for its result
+        // never delays the return or the process exit.
+        tokio::pin!(stopped);
+        tokio::select! {
+            () = &mut stopped => return Ok(()),
+            () = serve_attach(agent.bind::<HostAgent>(), offers, client) => {}
+        }
+        stopped.await;
         Ok(())
     })
+}
+
+/// Serve the host agent for attach, one offer at a time, and serve again as
+/// each pairing commits, without waiting for that client's configuration
+/// (HM-5). So any number of clients can attach. Return once the
+/// agent's rendezvous has closed, when host shutdown begins.
+async fn serve_attach(agent: ActorRef<HostAgent>, offers: AttachOffers, client: Client) {
+    let (result, mut results) = client.open_port::<Served<ActorAddr>>();
+    let result = result.bind();
+    loop {
+        if let Err(error) = offers.serve(&client, agent.clone(), result.clone()) {
+            tracing::info!(%error, "worker stopped offering its host for attach");
+            return;
+        }
+        match results.recv().await {
+            Ok(Served::Paired { peer }) => {
+                tracing::info!(client = %peer, "a client paired with this worker's host");
+            }
+            Ok(Served::Failed { reason }) => {
+                tracing::info!(reason, "worker stopped offering its host for attach");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the attach result port failed");
+                return;
+            }
+        }
+    }
 }
 
 fn start_worker_loop(address: &str, exit_on_shutdown: bool) -> PyResult<PyHandle> {
@@ -255,9 +302,10 @@ pub enum WorkerAddress {
 /// addresses. Return a Handle that resolves to its `PyHostMesh` wrapper.
 ///
 /// Each worker server runs a `HostAgent` that can start and manage user
-/// processes. This call waits for any pending worker addresses, sends the
-/// caller's configuration to those agents, and waits for their acknowledgements.
-/// It does not start the servers or spawn user processes.
+/// processes. This call waits for any pending worker addresses, pairs with
+/// each agent through the agent's rendezvous, sends the caller's configuration
+/// to those agents, and waits for their acknowledgements. It does not start
+/// the servers or spawn user processes.
 ///
 /// A worker location resolves the current service identity through its core
 /// address and attachment path. A concrete `service<uid>@location` skips
@@ -324,8 +372,8 @@ pub fn attach_to_workers(
             .try_collect()
             .await?;
 
-        // Locate the HostAgent in each service proc, send the caller's configuration,
-        // and wait for every agent to acknowledge it.
+        // Locate the HostAgent in each service proc, pair with it, send the
+        // caller's configuration, and wait for every agent to acknowledge it.
         let host_mesh = HostMesh::attach(&*instance, name, service_procs)
             .await
             .map_err(attach_error)?;
@@ -352,7 +400,7 @@ pub struct AttachFailure {
     /// hosts behind one gateway stay distinct.
     #[pyo3(get)]
     address: String,
-    /// The step that failed: `"configuration"`.
+    /// The step that failed: `"pairing"` or `"configuration"`.
     #[pyo3(get)]
     phase: String,
     /// Whether the host failed by not answering in time.
@@ -400,11 +448,13 @@ impl AttachFailure {
     }
 }
 
-/// Raised by `attach_to_workers` when the configuration push fails on any
-/// host. It is a `RuntimeError` whose message is the one attach has always
-/// raised, and its `failures` name each failed host. Failures before the
-/// configuration push, such as an address future that raises, an address
-/// that doesn't parse, or a failed discovery, raise what they raise today.
+/// Raised by `attach_to_workers` when pairing or the configuration push fails
+/// on any host. It is a `RuntimeError` whose message has one line per failed
+/// host, starting with the host's channel address, and its `failures` name
+/// each failed host. A host that refuses to pair, because it isn't offered or
+/// is shutting down, didn't time out. Failures before pairing, such as an
+/// address future that raises, an address that doesn't parse, or a failed
+/// discovery, raise what they raise today.
 #[pyclass(
     name = "AttachError",
     module = "monarch._rust_bindings.monarch_hyperactor.bootstrap",
@@ -452,10 +502,24 @@ impl AttachError {
     }
 }
 
-/// Raise an attach failure in Python. A failure that names failed hosts is an
-/// [`AttachError`] with today's message; any other stays a `RuntimeError`.
+/// Raise an attach failure in Python. A failure that names failed hosts, at
+/// pairing or configuration, is an [`AttachError`]; any other stays a
+/// `RuntimeError`.
 fn attach_error(error: hyperactor_mesh::Error) -> PyErr {
     let failures = match &error {
+        hyperactor_mesh::Error::PairingFailed(pairing) => Some(
+            pairing
+                .failures
+                .iter()
+                .map(|(address, failure)| AttachFailure {
+                    host: address.addr().to_string(),
+                    address: address.to_string(),
+                    phase: "pairing".to_string(),
+                    timed_out: failure.is_timeout(),
+                    reason: failure.to_string(),
+                })
+                .collect::<Vec<_>>(),
+        ),
         hyperactor_mesh::Error::ConfigPushFailed(push) => Some(
             push.failures
                 .iter()
@@ -803,8 +867,8 @@ mod tests {
             );
 
             // Keep the future unpolled so the rebind below isolates the
-            // listener captured during preparation from anything `host()`
-            // would do.
+            // listener captured during preparation from anything
+            // `host_for_attach()` would do.
             drop(future);
 
             // Deliberately not probing `transferred` here: once released, that
@@ -842,7 +906,8 @@ mod tests {
         );
 
         // Keep the future unpolled: this test covers resources acquired during
-        // alias parsing, not anything `host()` does when the future runs.
+        // alias parsing, not anything `host_for_attach()` does when the future
+        // runs.
         drop(future);
     }
 

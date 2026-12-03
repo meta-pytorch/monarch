@@ -196,8 +196,10 @@ def configure(
             (humantime)
         mesh_admin_addr: Default socket address for the mesh admin
             HTTP server (e.g. "[::]:1729", "0.0.0.0:8080")
-        mesh_attach_config_timeout: Timeout for the config-push barrier
-            during attach_to_workers() (humantime, default "10s")
+        mesh_attach_config_timeout: Timeout for each phase of
+            attach_to_workers(): attach fails if pairing with the workers'
+            host agents doesn't finish within it, or if it passes with no new
+            confirmation of the config push (humantime, default "60s")
         pyspy_bin: Path to the py-spy binary used by the mesh admin
             py-spy endpoints. Tried ahead of "py-spy" on PATH; empty
             uses PATH alone. Resolved in the proc being dumped, so it

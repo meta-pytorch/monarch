@@ -2197,15 +2197,14 @@ def test_attach_fails_closed_on_unreachable_host():
     """`attach_to_workers(...)` against an unreachable host raises a
     Python exception whose message names the failing host. See HM-* in
     `host_mesh.rs` for the underlying contract."""
-    # Tighten the per-host config-push timeout so the test doesn't
-    # wait the 10 s default.
+    # Shorten the shared pairing deadline so the test doesn't wait out the
+    # 60 s default.
     with configured(mesh_attach_config_timeout="500ms"):
         with TemporaryDirectory() as d:
-            # An explicit identity skips discovery, so attach reaches the
-            # config push.
-            unreachable = service_proc_addr(
-                f"ipc://{d}/never_bound", new_service_proc_id()
-            )
+            # An explicit identity skips discovery, so attach reaches
+            # pairing.
+            service = new_service_proc_id()
+            unreachable = service_proc_addr(f"ipc://{d}/never_bound", service)
 
             hosts = attach_to_workers(ca="trust_all_connections", workers=[unreachable])
 
@@ -2214,8 +2213,8 @@ def test_attach_fails_closed_on_unreachable_host():
 
             msg = str(excinfo.value)
 
-            assert "attach failed: config push failed during attach" in msg, (
-                f"expected attach-time config-push failure shape, got: {msg}"
+            assert "attach failed: pairing failed during attach" in msg, (
+                f"expected attach-time pairing failure shape, got: {msg}"
             )
 
             # `ipc://...` normalizes to `unix:...` in
@@ -2226,24 +2225,26 @@ def test_attach_fails_closed_on_unreachable_host():
                 f"unreachable host path must appear in error, got: {msg}"
             )
 
-            # The error is typed: one failure for that host, in the
-            # configuration step, which timed out. The text callers read keeps
-            # its header and per-host line.
+            # The error is typed: one failure for that host, in the pairing
+            # step, which timed out. The text callers read keeps its header
+            # and a per-host line starting with the host's channel address, as
+            # a configuration failure's line does.
             error = excinfo.value
             assert isinstance(error, AttachError)
             assert isinstance(error, RuntimeError)
             (failure,) = error.failures
-            assert failure.phase == "configuration"
+            assert failure.phase == "pairing"
             assert failure.timed_out
-            assert failure.reason == "reply timed out after MESH_ATTACH_CONFIG_TIMEOUT"
+            assert failure.reason == "no reply from the rendezvous by the deadline"
             # The host keeps the channel address's existing spelling, which
-            # dexman's recovery parses from the message.
+            # dexman's recovery parses from the message. The address is the
+            # worker the test named: its service proc at the location dialed.
             assert failure.host == f"unix:{expected_path}"
-            assert expected_path in failure.address
-            assert "config push failed during attach on 1 host(s):" in msg
+            assert failure.address == unreachable
+            assert "pairing failed during attach on 1 host(s)" in msg
             assert (
-                f"\n  - unix:{expected_path}: "
-                "reply timed out after MESH_ATTACH_CONFIG_TIMEOUT"
+                f"\n  - unix:{expected_path}: {unreachable}: "
+                "no reply from the rendezvous by the deadline"
             ) in msg
 
             # It survives pickling, as an endpoint's error does when it reaches
@@ -2261,8 +2262,8 @@ def test_attach_fails_closed_on_unreachable_host():
 def test_attach_failure_replays_to_fresh_readiness_observers() -> None:
     with configured(mesh_attach_config_timeout="500ms"):
         with TemporaryDirectory() as directory:
-            # An explicit identity skips discovery, so attach reaches the
-            # config push.
+            # An explicit identity skips discovery, so attach reaches
+            # pairing.
             unreachable = service_proc_addr(
                 f"ipc://{directory}/never_bound", new_service_proc_id()
             )
@@ -2280,9 +2281,10 @@ def test_attach_failure_replays_to_fresh_readiness_observers() -> None:
             assert [f.address for f in errors[0].failures] == [
                 f.address for f in errors[1].failures
             ]
-            assert errors[0].failures[0].phase == "configuration"
+            assert errors[0].failures[0].phase == "pairing"
+            assert errors[0].failures == errors[1].failures
             message = str(errors[0])
-            assert "attach failed: config push failed during attach" in message
+            assert "attach failed: pairing failed during attach" in message
             assert f"{directory}/never_bound" in message
 
 
