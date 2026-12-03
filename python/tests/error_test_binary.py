@@ -4,8 +4,6 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-# pyre-unsafe
-
 import asyncio
 import ctypes
 
@@ -14,7 +12,7 @@ from monarch._rust_bindings.monarch_extension.blocking import blocking_function
 from monarch._rust_bindings.monarch_extension.panic import panicking_function
 from monarch._src.actor.host_mesh import this_host
 from monarch._src.actor.proc_mesh import ProcMesh
-from monarch.actor import Actor, endpoint, send
+from monarch.actor import Actor, ActorError, endpoint, send
 
 
 def spawn_procs_on_this_host(per_host: dict[str, int]) -> ProcMesh:
@@ -51,6 +49,13 @@ class ErrorActor(Actor):
         await asyncio.sleep(0.1)
         await asyncio.sleep(0.1)
         raise RuntimeError("oh noez")
+
+    @endpoint
+    async def raise_with_cause(self) -> None:
+        try:
+            raise ValueError("training data not found")
+        except ValueError as error:
+            raise RuntimeError("failed to initialize trainer") from error
 
     @endpoint
     async def get_pid(self) -> int:
@@ -170,6 +175,20 @@ def error_bootstrap():
         # pyrefly: ignore [unexpected-keyword]
         env={"MONARCH_ERROR_DURING_BOOTSTRAP_FOR_TESTING": "1"},
     ).initialized.get()
+
+
+@main.command("error-actor-chain")
+@click.option("--wrap-local-error", is_flag=True)
+def error_actor_chain(wrap_local_error: bool) -> None:
+    """Let a remote actor error escape the driver's main thread."""
+    proc = spawn_procs_on_this_host({"gpus": 1})
+    actor = proc.spawn("printout_actor", ErrorActor)
+    try:
+        actor.raise_with_cause.call_one().get()
+    except ActorError as error:
+        if wrap_local_error:
+            raise RuntimeError("local training request failed") from error
+        raise
 
 
 async def _error_unmonitored():

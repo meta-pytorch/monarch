@@ -8,13 +8,17 @@ import asyncio
 import ctypes
 import datetime
 import importlib.resources
+import io
 import multiprocessing
 import os
+import pickle
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
+import traceback
 import warnings
 from typing import Callable, cast, IO, Optional
 from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
@@ -24,10 +28,12 @@ import psutil
 import pytest
 from isolate_in_subprocess import isolate_in_subprocess
 from monarch._rust_bindings.monarch_extension.panic import panicking_function
+from monarch._rust_bindings.monarch_hyperactor.actor import DroppingPort
 from monarch._rust_bindings.monarch_hyperactor.actor_mesh import hold_gil_for_test
 from monarch._rust_bindings.monarch_hyperactor.mailbox import (
     UndeliverableMessageEnvelope,
 )
+from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
 from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
 from monarch._src.actor import actor_mesh as actor_mesh_mod, proc_mesh as proc_mesh_mod
 from monarch._src.actor.actor_mesh import (
@@ -38,6 +44,7 @@ from monarch._src.actor.actor_mesh import (
     current_rank,
 )
 from monarch._src.actor.host_mesh import HostMesh, this_host
+from monarch._src.actor.pickle import dump, torch_dump
 from monarch._src.actor.proc_launcher import ProcLauncher
 from monarch._src.actor.proc_mesh import ProcMesh
 from monarch.actor import (
@@ -49,6 +56,7 @@ from monarch.actor import (
     get_or_spawn_controller,
     MeshFailure,
     Port,
+    RemoteException,
     set_client_hooks,
 )
 from monarch.config import configured, get_global_config, parametrize_config
@@ -362,12 +370,23 @@ async def test_actor_exception(mesh, actor_class, num_procs) -> None:
     proc = mesh({"gpus": num_procs})
     exception_actor = proc.spawn("exception_actor", actor_class)
 
-    with pytest.raises(ActorError, match="This is a test exception"):
+    with pytest.raises(ActorError, match="This is a test exception") as raised:
         if num_procs == 1:
             await exception_actor.raise_exception.call_one()
         else:
             await exception_actor.raise_exception.call()
 
+    error = raised.value
+    assert error.exception is error.__cause__
+    assert str(error.exception) == "This is a test exception"
+    assert re.fullmatch(
+        r"Actor call exception_actor\S*\.raise_exception failed\.", error.message
+    )
+    assert error.exception_formatted.startswith(
+        "Traceback of where the remote call failed (most recent call last):\n"
+    )
+    assert error.exception_formatted.endswith("Exception: This is a test exception\n")
+    assert str(error) == f"{error.message}\n {error.exception_formatted}"
     await proc.stop()
 
 
@@ -710,26 +729,388 @@ async def test_actor_error_message(mesh) -> None:
     with pytest.raises(ActorError) as exc_info:
         await exception_actor.raise_exception_with_cause.call()
 
-    # Make sure both exception messages are present in the message.
     assert "Inner exception" in str(exc_info.value)
     assert "Outer exception" in str(exc_info.value)
+    # Make sure both exception messages are present in the message.
+    report = "".join(traceback.format_exception(exc_info.value))
+    assert "Inner exception" in report
+    assert "Outer exception" in report
     # Make sure the "cause" is set.
-    assert "The above exception was the direct cause of the following exception" in str(
-        exc_info.value
+    assert (
+        "The above exception was the direct cause of the following exception" in report
     )
+    exception = exc_info.value.__cause__
+    assert isinstance(exception, Exception)
+    assert str(exception.__cause__) == "Inner exception"
+    assert exception.__context__ is exception.__cause__
+    assert exception.__suppress_context__
 
     with pytest.raises(ActorError) as exc_info:
         await exception_actor.raise_exception_with_context.call()
 
     # Make sure both exception messages are present in the message.
-    assert "Inner exception" in str(exc_info.value)
-    assert "Outer exception" in str(exc_info.value)
+    report = "".join(traceback.format_exception(exc_info.value))
+    assert "Inner exception" in report
+    assert "Outer exception" in report
     # Make sure the "cause" is set.
-    assert "During handling of the above exception, another exception occurred" in str(
-        exc_info.value
+    assert (
+        "During handling of the above exception, another exception occurred" in report
     )
+    exception = exc_info.value.__cause__
+    assert isinstance(exception, Exception)
+    assert exception.__cause__ is None
+    assert str(exception.__context__) == "Inner exception"
+    assert not exception.__suppress_context__
 
     await proc.stop()
+
+
+class BrokenConstructorError(Exception):
+    def __init__(self, message: str, *, label: str) -> None:
+        super().__init__(message)
+        self.label = label
+        self.unpicklable: object | None = None
+
+
+class LabeledError(ValueError):
+    def __init__(self, message: str, label: str = "unknown") -> None:
+        super().__init__(message)
+        self.label = label
+
+
+class UnprintableAttribute:
+    def __repr__(self) -> str:
+        raise RuntimeError("broken repr")
+
+
+class UnprintableError(BrokenConstructorError):
+    def __str__(self) -> str:
+        raise RuntimeError("broken str")
+
+
+class BrokenExceptionActor(Actor):
+    @endpoint
+    async def fail(self, failure: str, broken_at: str) -> None:
+        broken = BrokenConstructorError("original failure", label="user")
+        if failure == "pickle":
+            broken.unpicklable = threading.Lock()
+        inner = broken if broken_at == "cause" else ValueError("inner failure")
+        outer = broken if broken_at == "outer" else RuntimeError("outer failure")
+        raise outer from inner
+
+
+@pytest.mark.parametrize("broken_at", ["cause", "outer"])
+@pytest.mark.parametrize("failure", ["pickle", "unpickle"])
+async def test_actor_error_remote_unserializable_exception(
+    broken_at: str, failure: str
+) -> None:
+    proc = spawn_procs_on_this_host({"gpus": 1})
+    actor = proc.spawn("broken_exception_actor", BrokenExceptionActor)
+
+    with pytest.raises(ActorError) as exc_info:
+        await actor.fail.call_one(failure, broken_at)
+
+    exception = exc_info.value.__cause__
+    assert isinstance(exception, Exception)
+    fallback = exception if broken_at == "outer" else exception.__cause__
+    assert isinstance(fallback, RemoteException)
+    assert fallback.type_name.endswith(".BrokenConstructorError")
+    assert fallback.message == "original failure"
+    assert "original failure" in "".join(traceback.format_exception(exc_info.value))
+    await proc.stop()
+
+
+@pytest.mark.parametrize("broken_at", ["cause", "outer"])
+@pytest.mark.parametrize("failure", ["pickle", "unpickle"])
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_unserializable_exception(
+    broken_at: str, failure: str, dump_fn
+) -> None:
+    broken = BrokenConstructorError("original failure", label="user")
+    if failure == "pickle":
+        broken.unpicklable = threading.Lock()
+    inner = broken if broken_at == "cause" else ValueError("inner failure")
+    outer = broken if broken_at == "outer" else RuntimeError("outer failure")
+    outer.__cause__ = inner
+    error = ActorError.from_exception(outer)
+
+    buffer = io.BytesIO()
+    dump_fn(error, buffer)
+    restored = pickle.loads(buffer.getvalue())
+
+    assert isinstance(restored, ActorError)
+    assert str(restored) == str(error)
+    exception = restored.__cause__
+    assert isinstance(exception, Exception)
+    fallback = exception if broken_at == "outer" else exception.__cause__
+    assert isinstance(fallback, RemoteException)
+    assert fallback.type_name.endswith(".BrokenConstructorError")
+    assert fallback.message == "original failure"
+    if broken_at == "outer":
+        assert isinstance(exception.__cause__, ValueError)
+    else:
+        assert isinstance(exception, RuntimeError)
+
+
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_pickle_preserves_exception_graph(dump_fn) -> None:
+    inner = LabeledError("inner", "user")
+    outer = RuntimeError("outer")
+    outer.__cause__ = inner
+    outer.__context__ = inner
+    inner.__context__ = outer
+    error = ActorError(exception=outer, message="endpoint failed")
+
+    buffer = io.BytesIO()
+    dump_fn(error, buffer)
+    restored = pickle.loads(buffer.getvalue())
+
+    assert str(restored) == str(error)
+    assert restored.message == error.message
+    assert restored.exception_formatted == error.exception_formatted
+    assert restored.args == ("endpoint failed",)
+    assert isinstance(restored.__cause__, RuntimeError)
+    assert restored.exception is restored.__cause__
+    assert restored.__context__ is restored.__cause__
+    assert restored.__suppress_context__
+    cause = restored.__cause__.__cause__
+    assert isinstance(cause, LabeledError)
+    assert cause.label == "user"
+    assert cause is restored.__cause__.__context__
+    assert cause.__context__ is restored.__cause__
+    assert restored.__cause__.__suppress_context__
+    assert outer.__cause__ is inner
+    assert outer.__context__ is inner
+    assert inner.__context__ is outer
+
+
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_survives_broken_formatters(dump_fn) -> None:
+    cause = UnprintableError("remote failure", label="user")
+    cause.unpicklable = UnprintableAttribute()
+    error = ActorError(cause, "endpoint failed")
+    buffer = io.BytesIO()
+
+    dump_fn(error, buffer)
+    restored = pickle.loads(buffer.getvalue())
+
+    assert isinstance(restored, ActorError)
+    assert restored.exception is restored.__cause__
+    assert isinstance(restored.exception, RemoteException)
+    assert restored.exception.message == "<exception str() failed>"
+    assert isinstance(restored.exception.__dict__["unpicklable"], UnprintableAttribute)
+    assert str(restored) == str(error)
+
+
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_pickle_preserves_shared_plain_exceptions(dump_fn) -> None:
+    inner = LabeledError("inner", "user")
+    outer = RuntimeError("outer")
+    outer.__cause__ = inner
+    outer.__context__ = inner
+    inner.__context__ = outer
+    buffer = io.BytesIO()
+
+    dump_fn((outer, inner, outer), buffer)
+    first, cause, repeated = pickle.loads(buffer.getvalue())
+
+    assert isinstance(first, RuntimeError)
+    assert first is repeated
+    assert isinstance(cause, LabeledError)
+    assert cause.label == "user"
+    assert first.__cause__ is cause
+    assert first.__context__ is cause
+    assert cause.__context__ is first
+
+
+def test_actor_error_message_only_constructor() -> None:
+    error = ActorError("endpoint failed")
+    assert str(error) == "endpoint failed"
+    assert error.args == ("endpoint failed",)
+    assert error.__cause__ is None
+
+
+def test_actor_error_legacy_report_includes_forwarded_failure_once() -> None:
+    actor = ActorAddr(addr="local:0", proc_name="worker", actor_name="child")
+    child = ActorError.from_call(ValueError("remote failure"), "child.fail", actor)
+    parent = ActorError.from_call(child, "parent.fail", actor)
+
+    assert parent.__cause__ is child
+    assert "ActorError: Actor call child.fail failed." in parent.exception_formatted
+    assert parent.exception_formatted.count("ValueError: remote failure") == 1
+
+
+def test_actor_error_from_call_notes_raised_chain() -> None:
+    trainer = ActorAddr(
+        addr="tcp:[::1]:1234", proc_name="worker-a", actor_name="trainer"
+    )
+    coordinator = ActorAddr(
+        addr="tcp:[::1]:5678", proc_name="worker-b", actor_name="coordinator"
+    )
+    unraised = KeyError("never raised")
+    try:
+        try:
+            raise ValueError("remote failure")
+        except ValueError as cause:
+            cause.__cause__ = unraised
+            raise RuntimeError("step failed") from cause
+    except RuntimeError as error:
+        failure = error
+        child = ActorError.from_call(error, "trainer.step", trainer)
+    try:
+        raise child
+    except ActorError as received:
+        parent = ActorError.from_call(received, "coordinator.step", coordinator)
+
+    trainer_note = f"[Remote traceback frames above from {trainer}]"
+    coordinator_note = f"[Remote traceback frames above from {coordinator}]"
+    assert failure.__notes__ == [trainer_note]
+    assert failure.__cause__ is not None
+    assert failure.__cause__.__notes__ == [trainer_note]
+    assert not hasattr(unraised, "__notes__")
+    # `child` was raised in the coordinator; its chain keeps the trainer's notes.
+    assert parent.__cause__ is child
+    assert child.__notes__ == [coordinator_note]
+    assert not hasattr(parent, "__notes__")
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_actor_error_dropping_port_preserves_user_exception(wrapped: bool) -> None:
+    inner = ValueError("inner")
+    outer = RuntimeError("outer")
+    outer.__cause__ = inner
+    error = ActorError.from_exception(outer) if wrapped else outer
+
+    with pytest.raises(RuntimeError) as raised:
+        DroppingPort().exception(error)
+
+    assert raised.value is outer
+    assert raised.value.__cause__ is inner
+
+
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_raise_from_survives_transport(dump_fn) -> None:
+    inner = LabeledError("inner failure", "user")
+    buffer = io.BytesIO()
+    try:
+        raise ActorError("endpoint failed") from inner
+    except ActorError as error:
+        dump_fn(error, buffer)
+
+    restored = pickle.loads(buffer.getvalue())
+
+    assert isinstance(restored, ActorError)
+    assert str(restored) == "endpoint failed"
+    assert isinstance(restored.__cause__, LabeledError)
+    assert restored.__cause__.label == "user"
+    assert restored.__context__ is None
+    assert restored.__suppress_context__
+    assert inner.__cause__ is None
+    assert inner.__context__ is None
+
+
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_reconstructs_traceback_and_preserves_notes(dump_fn) -> None:
+    original = LabeledError("remote failure", "user")
+    original.add_note("original diagnostic")
+    buffer = io.BytesIO()
+    try:
+        raise original
+    except LabeledError as error:
+        expected = traceback.extract_tb(error.__traceback__)
+        dump_fn(error, buffer)
+
+    restored = pickle.loads(buffer.getvalue())
+
+    assert type(restored) is LabeledError
+    assert restored.args == original.args
+    assert restored.label == original.label
+    assert restored.__notes__ == ["original diagnostic"]
+    assert original.__dict__.get("remote_traceback") is None
+    assert restored.__dict__["remote_traceback"]
+    actual = traceback.extract_tb(restored.__traceback__)
+    assert [(f.filename, f.name, f.lineno, f.line) for f in actual] == [
+        (f.filename, f.name, f.lineno, f.line) for f in expected
+    ]
+    tb = restored.__traceback__
+    while tb is not None:
+        assert tb.tb_frame.f_locals == {}
+        assert tb.tb_frame.f_globals == {}
+        assert tb.tb_frame.f_builtins == {}
+        assert tb.tb_frame.f_back is None
+        tb = tb.tb_next
+
+
+@pytest.mark.parametrize("dump_fn", [dump, torch_dump])
+def test_actor_error_forwarding_preserves_received_traceback(dump_fn) -> None:
+    original = LabeledError("remote failure", "user")
+    original.add_note("original diagnostic")
+    trainer = ActorAddr(
+        addr="tcp:[::1]:1234", proc_name="worker-a", actor_name="trainer"
+    )
+    coordinator = ActorAddr(
+        addr="tcp:[::1]:5678", proc_name="worker-b", actor_name="coordinator"
+    )
+    first_buffer = io.BytesIO()
+    try:
+        raise original
+    except LabeledError as error:
+        dump_fn(ActorError.from_call(error, "trainer.step", trainer), first_buffer)
+    received = pickle.loads(first_buffer.getvalue()).exception
+    first_stack = traceback.extract_tb(received.__traceback__)
+    second_buffer = io.BytesIO()
+    try:
+        raise received
+    except LabeledError as error:
+        expected = traceback.extract_tb(error.__traceback__)
+        dump_fn(
+            ActorError.from_call(error, "coordinator.step", coordinator),
+            second_buffer,
+        )
+
+    restored = pickle.loads(second_buffer.getvalue()).exception
+
+    assert type(restored) is LabeledError
+    assert restored.__notes__ == [
+        "original diagnostic",
+        f"[Remote traceback frames above from {trainer}]",
+        f"[Remote traceback frames above from {coordinator}]",
+    ]
+    assert restored.__dict__["remote_traceback"]
+    actual = traceback.extract_tb(restored.__traceback__)
+    assert [(f.filename, f.name, f.lineno) for f in actual] == [
+        (f.filename, f.name, f.lineno) for f in expected
+    ]
+    assert len(actual) == len(first_stack) + 1
+
+
+# oss_skip: drives the Buck-provided `test_bin` resource, which the OSS layout
+# does not have.
+@pytest.mark.oss_skip
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("wrap_local_error", [False, True])
+def test_actor_error_main_thread_printout(wrap_local_error: bool) -> None:
+    binary = importlib.resources.files("monarch.python.tests").joinpath("test_bin")
+    args = [str(binary), "error-actor-chain"]
+    if wrap_local_error:
+        args.append("--wrap-local-error")
+
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+
+    assert result.returncode == 1, result.stderr
+    native_traceback, wrapper, legacy_report = result.stderr.partition(
+        "ActorError: Actor call printout_actor.raise_with_cause failed.\n"
+    )
+    assert wrapper
+    lines = native_traceback.splitlines()
+    assert lines.count("ValueError: training data not found") == 1
+    assert lines.count("RuntimeError: failed to initialize trainer") == 1
+    assert native_traceback.count("[Remote traceback frames above from ") == 2
+    assert "Traceback of where the remote call failed" in legacy_report
+    assert "raise_with_cause" in native_traceback
+    assert "call_one().get()" in native_traceback
+    if wrap_local_error:
+        assert "RuntimeError: local training request failed" in result.stderr
 
 
 '''

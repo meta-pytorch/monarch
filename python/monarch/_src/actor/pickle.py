@@ -4,20 +4,241 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-# pyre-strict
-
 import collections.abc as abc
 import io
+import linecache
 import pickle
 import sys
+import traceback
 import types
 from collections import ChainMap
 from contextlib import ExitStack
-from typing import Any, Callable, Iterable, List, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, cast, Iterable, Iterator, List, Tuple
 
 import cloudpickle
 from monarch._rust_bindings.monarch_hyperactor.buffers import Buffer, FrozenBuffer
 from monarch._rust_bindings.monarch_hyperactor.pickle import pop_mesh_reference
+
+
+class RemoteException(Exception):
+    """A remote exception that could not be serialized or reconstructed.
+
+    ``type_name`` and ``message`` describe the original exception. Its cause
+    and context links are retained even when its Python type is unavailable.
+    Serializable instance attributes and ``errorTraits`` are retained too.
+    """
+
+    def __init__(self, type_name: str, message: str) -> None:
+        super().__init__(type_name, message)
+        self.type_name = type_name
+        self.message = message
+
+    def __str__(self) -> str:
+        return f"{self.type_name}: {self.message}"
+
+
+@dataclass(frozen=True)
+class _TracebackFrame:
+    filename: str
+    name: str
+    qualname: str
+    lineno: int
+    line: str
+
+
+@dataclass(frozen=True)
+class _ExceptionAttribute:
+    data: bytes | None
+    type_name: str
+    representation: str
+
+    def restore(self) -> Any:
+        if self.data is not None:
+            try:
+                # @lint-ignore PYTHONPICKLEISBAD
+                return cloudpickle.loads(self.data)
+            except Exception:
+                pass
+        return self
+
+
+def _capture_attributes(exception: BaseException) -> dict[str, _ExceptionAttribute]:
+    attributes = dict(exception.__dict__)
+    try:
+        traits = getattr(exception, "errorTraits", None)
+    except Exception:
+        traits = None
+    if isinstance(traits, dict):
+        attributes["errorTraits"] = traits
+    result = {}
+    for name, value in attributes.items():
+        try:
+            # @lint-ignore PYTHONPICKLEISBAD
+            data = cloudpickle.dumps(value)
+        except Exception:
+            data = None
+        try:
+            representation = repr(value)
+        except Exception:
+            representation = "<attribute repr() failed>"
+        result[name] = _ExceptionAttribute(
+            data, f"{type(value).__module__}.{type(value).__qualname__}", representation
+        )
+    return result
+
+
+def _capture_traceback(tb: types.TracebackType | None) -> tuple[_TracebackFrame, ...]:
+    if tb is None:
+        return ()
+    frames = []
+    for (frame, lineno), summary in zip(
+        traceback.walk_tb(tb), traceback.extract_tb(tb)
+    ):
+        frames.append(
+            _TracebackFrame(
+                frame.f_code.co_filename,
+                frame.f_code.co_name,
+                frame.f_code.co_qualname,
+                lineno,
+                summary.line or "",
+            )
+        )
+    return tuple(frames)
+
+
+_remote_source: dict[str, list[str]] = {}
+
+
+def _cache_traceback_source(frame: _TracebackFrame) -> None:
+    if not frame.line:
+        return
+    lines = linecache.getlines(frame.filename)
+    if lines and lines is not _remote_source.get(frame.filename):
+        return
+    if not lines:
+        lines = []
+        _remote_source[frame.filename] = lines
+    lines.extend(["\n"] * max(0, frame.lineno - len(lines)))
+    lines[frame.lineno - 1] = frame.line + "\n"
+    linecache.cache[frame.filename] = (
+        sum(map(len, lines)),
+        None,
+        lines,
+        frame.filename,
+    )
+
+
+def _frame_template() -> Iterator[None]:
+    yield None
+
+
+def _restore_traceback(
+    frames: tuple[_TracebackFrame, ...],
+) -> types.TracebackType | None:
+    tb = None
+    for snapshot in reversed(frames):
+        _cache_traceback_source(snapshot)
+        code = _frame_template.__code__.replace(
+            co_filename=snapshot.filename,
+            co_name=snapshot.name,
+            co_qualname=snapshot.qualname,
+        )
+        # An unstarted generator has no caller frame and no local variables.
+        generator = cast(
+            types.GeneratorType, types.FunctionType(code, {"__builtins__": {}})()
+        )
+        frame = generator.gi_frame
+        assert frame is not None
+        frame.f_globals.clear()
+        # The replacement code has no meaningful instruction/source columns.
+        tb = types.TracebackType(tb, frame, -1, snapshot.lineno)
+    return tb
+
+
+def _restore_exception(
+    data: bytes | None,
+    type_name: str,
+    message: str,
+    frames: tuple[_TracebackFrame, ...],
+    notes: list[str] | None,
+    attributes: dict[str, _ExceptionAttribute],
+) -> BaseException:
+    exception = None
+    if data is not None:
+        try:
+            # These bytes are part of the trusted actor-message pickle.
+            # @lint-ignore PYTHONPICKLEISBAD
+            restored = cloudpickle.loads(data)
+            if isinstance(restored, BaseException):
+                exception = restored
+        except Exception:
+            # User exception constructors and __setstate__ can reject pickle's
+            # arguments. Keep the remote failure, rather than that new error.
+            pass
+    restored_attributes = {name: value.restore() for name, value in attributes.items()}
+    if exception is None:
+        exception = RemoteException(type_name, message)
+        exception.__dict__.update(restored_attributes)
+        exception.type_name = type_name
+        exception.message = message
+    exception.__traceback__ = _restore_traceback(frames)
+    exception.__dict__["remote_traceback"] = bool(frames)
+    if notes is not None:
+        exception.__notes__ = list(notes)
+    return exception
+
+
+def _restore_exception_links(
+    exception: BaseException,
+    state: tuple[BaseException | None, BaseException | None, bool],
+) -> None:
+    exception.__cause__, exception.__context__, exception.__suppress_context__ = state
+
+
+class _ExceptionPickler(cloudpickle.Pickler):
+    def reducer_override(self, obj: Any) -> Any:
+        if not isinstance(obj, BaseException):
+            return super().reducer_override(obj)
+        frames = _capture_traceback(obj.__traceback__)
+        notes = obj.__dict__.get("__notes__")
+        try:
+            # Use the ordinary pickler for the exception itself. The outer
+            # pickler memoizes the links separately, including cyclic chains.
+            # @lint-ignore PYTHONPICKLEISBAD
+            data = cloudpickle.dumps(obj)
+        except Exception:
+            data = None
+        attributes = _capture_attributes(obj)
+        try:
+            message = str(obj)
+        except Exception:
+            message = "<exception str() failed>"
+        return (
+            _restore_exception,
+            (
+                data,
+                f"{type(obj).__module__}.{type(obj).__qualname__}",
+                message,
+                frames,
+                notes,
+                attributes,
+            ),
+            (obj.__cause__, obj.__context__, obj.__suppress_context__),
+            None,
+            None,
+            _restore_exception_links,
+        )
+
+
+def dump(obj: Any, f: Buffer | io.BytesIO) -> None:
+    """Serialize actor messages, preserving exception chains and traceback locations.
+
+    Received exceptions with reconstructed tracebacks have
+    ``remote_traceback = True``. Their frames preserve filenames, function
+    names, and line numbers; locals, globals, and builtins are empty.
+    """
+    _ExceptionPickler(f).dump(obj)
 
 
 class _MeshSlot:
@@ -120,7 +341,7 @@ def _ensure_torch_pickle() -> None:
     for key in keys:
         dispatch[key] = _torch_storage
 
-    class TorchPickler(cloudpickle.Pickler):
+    class TorchPickler(_ExceptionPickler):
         # pyrefly: ignore [bad-override]
         dispatch_table: ChainMap[Any, Any] = ChainMap(
             dispatch,
@@ -145,10 +366,11 @@ def torch_loads(data: FrozenBuffer | bytes) -> Any:
     # pyre-ignore[16]: dynamic torch attribute
     with torch.utils._python_dispatch._disable_current_modes():
         # pyrefly: ignore [bad-argument-type]
+        # @lint-ignore PYTHONPICKLEISBAD
         return cloudpickle.loads(data)
 
 
-class _Pickler(cloudpickle.Pickler):
+class _Pickler(_ExceptionPickler):
     _torch_initialized = False
     _dispatch_table: dict[Any, Any] = {}
 

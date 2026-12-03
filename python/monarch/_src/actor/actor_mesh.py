@@ -1976,8 +1976,8 @@ class _Actor:
                         ins.set_system()
                     self._maybe_exit_debugger()
                 except Exception as e:
-                    self._saved_error = ActorError(
-                        e, f"Actor call {ins.name}.{method.name} failed."
+                    self._saved_error = ActorError.from_call(
+                        e, f"{ins.name}.{method.name}", ins.actor_id
                     )
                     raise
                 response_port.send(None)
@@ -2032,9 +2032,10 @@ class _Actor:
         log_endpoint_exception(e, method_name, ctx.actor_instance.actor_id)
         self._post_mortem_debug(e.__traceback__)
         response_port.exception(
-            ActorError(
+            ActorError.from_call(
                 e,
-                f"Actor call {ctx.actor_instance.name}.{method_name} failed.",
+                f"{ctx.actor_instance.name}.{method_name}",
+                ctx.actor_instance.actor_id,
             )
         )
 
@@ -2052,9 +2053,10 @@ class _Actor:
         # See [Panics in async endpoints]
         try:
             panic_flag.signal_panic(
-                ActorError(
+                ActorError.from_call(
                     e,
-                    f"Actor call {ctx.actor_instance.name}.{method_name} failed with BaseException.",
+                    f"{ctx.actor_instance.name}.{method_name}",
+                    ctx.actor_instance.actor_id,
                 )
             )
         except Exception:
@@ -2823,38 +2825,103 @@ def _unpickle_actor_mesh(
     return ActorMesh(_MeshInterface.of(Class), name, inner, shape, proc_mesh)
 
 
+_DEFAULT_ACTOR_ERROR_MESSAGE = "A remote actor call has failed."
+
+
 class ActorError(Exception):
-    """
-    Deterministic problem with the user's code.
-    For example, an OOM resulting in trying to allocate too much GPU memory, or violating
-    some invariant enforced by the various APIs.
+    """A failed remote actor call, with the remote exception as ``__cause__``.
+
+    The constructor accepts a message or an exception and an optional message.
+    ``exception`` exposes the cause and ``exception_formatted`` stores the
+    remote traceback text used by ``str()``.
+    Remote traceback frames retain only code locations and have empty locals
+    and globals; their exceptions are marked ``remote_traceback = True``.
     """
 
     def __init__(
         self,
-        exception: BaseException,
-        message: str = "A remote actor call has failed.",
+        exception: BaseException | str | None = None,
+        message: str = _DEFAULT_ACTOR_ERROR_MESSAGE,
     ) -> None:
-        self.exception = exception
-        # Need to stringify the exception early, because the PyPI package
-        # exceptiongroup may monkeypatch the "TracebackException" class for python
-        # versions < 3.11. If it gets unpickled in a different scope without
-        # using that monkeypatch, it'll have an exception in "format()".
-        # Store the traceback string instead which shouldn't change between machines.
-        actor_mesh_ref_tb = TracebackException.from_exception(exception).format()
-        # Replace any traceback lines to indicate it's a remote call traceback.
-        actor_mesh_ref_tb = (
-            s.replace(
+        if isinstance(exception, str):
+            message = exception
+        super().__init__(message)
+        self.message = message
+        self.exception_formatted = ""
+        if not isinstance(exception, BaseException):
+            return
+        self.__cause__ = exception
+        self.__context__ = exception
+        # A forwarded ActorError already includes its cause in its cached report.
+        includes_cause = isinstance(exception, ActorError) and bool(
+            exception.exception_formatted
+        )
+        self.exception_formatted = "".join(
+            line.replace(
                 "Traceback (most recent call last):",
                 "Traceback of where the remote call failed (most recent call last):",
             )
-            for s in actor_mesh_ref_tb
+            for line in TracebackException.from_exception(exception).format(
+                chain=not includes_cause
+            )
         )
-        self.exception_formatted: str = "".join(actor_mesh_ref_tb)
-        self.message = message
+
+    @property
+    def exception(self) -> BaseException:
+        """The wrapped exception, if this error has a cause."""
+        cause = self.__cause__
+        if cause is None:
+            raise AttributeError("this ActorError has no cause")
+        return cause
 
     def __str__(self) -> str:
-        return f"{self.message}\n {self.exception_formatted}"
+        if self.exception_formatted:
+            return f"{self.message}\n {self.exception_formatted}"
+        return self.message
+
+    @classmethod
+    def from_exception(
+        cls,
+        exception: BaseException,
+        message: str = _DEFAULT_ACTOR_ERROR_MESSAGE,
+    ) -> Self:
+        """Wrap an exception without changing its cause or context chain."""
+        return cls(exception, message)
+
+    @classmethod
+    def from_call(cls, exception: BaseException, call: str, actor: ActorAddr) -> Self:
+        """Wrap an exception raised by an actor call such as ``"trainer.step"``.
+
+        Each raised exception in the chain gets a note naming ``actor``, so
+        receivers can tell where its traceback frames ran. A nested
+        ``ActorError`` came from another actor, which noted its own chain, so
+        the walk does not descend into it.
+        """
+        outcome = (
+            "failed"
+            if isinstance(exception, Exception)
+            else "failed with BaseException"
+        )
+        error = cls.from_exception(exception, f"Actor call {call} {outcome}.")
+        note = f"[Remote traceback frames above from {actor}]"
+        seen = set()
+        pending = [exception]
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            if current.__traceback__ is not None and note not in getattr(
+                current, "__notes__", ()
+            ):
+                current.add_note(note)
+            if not isinstance(current, ActorError):
+                pending.extend(
+                    link
+                    for link in (current.__cause__, current.__context__)
+                    if link is not None
+                )
+        return error
 
 
 def current_actor_name() -> str:
