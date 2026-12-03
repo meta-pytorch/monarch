@@ -24,6 +24,7 @@ use hyperactor::channel::ChannelAddr;
 use hyperactor::id::Label;
 use hyperactor_mesh::ProcMeshRef;
 use hyperactor_mesh::bootstrap::BootstrapCommand;
+use hyperactor_mesh::bootstrap::HostSpec;
 use hyperactor_mesh::bootstrap::ProcBind;
 use hyperactor_mesh::bootstrap::host;
 use hyperactor_mesh::host_mesh;
@@ -656,15 +657,11 @@ fn bootstrap_host(
             bind_addr.into(),
         );
 
-        let (host_mesh_agent, shutdown_handle) = host(
-            service_proc_addr,
-            Some(bootstrap_cmd),
-            None,
-            false,
-            None,
-            gateway,
-            via_addr,
-        )
+        let (host_mesh_agent, shutdown_handle) = host(HostSpec {
+            command: Some(bootstrap_cmd),
+            via: via_addr,
+            ..HostSpec::new(service_proc_addr, gateway)
+        })
         .await
         .map_err(|e| PyException::new_err(e.to_string()))?;
 

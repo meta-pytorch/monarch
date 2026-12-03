@@ -137,8 +137,12 @@ def start_worker_loop_forever(
 
         service<gVQHWd9h6Km>@tcp://worker-fqdn:4444@tcp://0.0.0.0:4444
 
-    The server will accept a connection to a new root client and enable it to
-    use this machine as a host. If the client disconnects or cannot be contacted, this server
+    The server offers its host agent through token join. A client that calls
+    :func:`attach_to_workers` with this worker's address pairs with the agent
+    before configuring it, and can then use this machine as a host. The server
+    offers the agent again after each pairing, so any number of clients can
+    attach, and stops offering it when host shutdown begins. Pairing doesn't
+    authenticate the client. If the client disconnects or cannot be contacted, this server
     kills all the current work and waits for a new connection.
 
     private_key is a tls private key file loaded as bytes used to establish secure connections.
@@ -217,6 +221,12 @@ def attach_to_workers(
     used to decide if we have successfully connected to all hosts. Workers may
     be strings or monarch.actor.Future objects that resolve to strings.
 
+    Connecting pairs with each worker's host agent through token join before
+    configuring any of them. Only a worker started by one of this module's
+    worker loops offers its agent, so only those hosts can be attached. Pairing
+    must finish within ``mesh_attach_config_timeout`` of its start, and the
+    configuration push fails if that long passes with no new confirmation.
+
     Each worker string accepts either of these formats:
 
     - A ZMQ-style channel URL such as ``tcp://worker-fqdn:4444``. The worker's
@@ -239,10 +249,11 @@ def attach_to_workers(
     ca is a certificate authority key file. This client will only trust workers with private_keys signed
     by the ca file.
 
-    If the configuration push fails on any host, ``initialized`` raises
-    :class:`AttachError`, a ``RuntimeError`` whose ``failures`` name each
-    failed host, the step that failed and whether it timed out. Failures
-    before the configuration push, such as an address future that raises, an
+    If pairing or the configuration push fails on any host, ``initialized``
+    raises :class:`AttachError`, a ``RuntimeError`` whose ``failures`` name
+    each failed host, the step that failed and whether it timed out. A host
+    that refuses, because it isn't offered or is shutting down, didn't time
+    out. Failures before pairing, such as an address future that raises, an
     address that doesn't parse, or a failed discovery, raise what they raise
     today.
 

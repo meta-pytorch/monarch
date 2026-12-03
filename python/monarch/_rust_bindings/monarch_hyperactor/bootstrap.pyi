@@ -35,7 +35,7 @@ class AttachFailure:
         ...
     @property
     def phase(self) -> str:
-        """The step that failed: `"configuration"`."""
+        """The step that failed: `"pairing"` or `"configuration"`."""
         ...
     @property
     def timed_out(self) -> bool:
@@ -47,11 +47,13 @@ class AttachFailure:
         ...
 
 class AttachError(RuntimeError):
-    """Raised by `attach_to_workers` when the configuration push fails on any
-    host. Its message is the one attach has always raised, and `failures` names
-    each failed host. Failures before the configuration push, such as an
-    address future that raises, an address that doesn't parse, or a failed
-    discovery, raise what they raise today."""
+    """Raised by `attach_to_workers` when pairing or the configuration push
+    fails on any host. Its message has one line per failed host, starting with
+    the host's channel address, and `failures` names each failed host. A host
+    that refuses to pair, because it isn't offered or is shutting down, didn't
+    time out. Failures before pairing, such as an address future that raises,
+    an address that doesn't parse, or a failed discovery, raise what they
+    raise today."""
 
     def __init__(self, message: str, failures: List[AttachFailure], /) -> None: ...
     @property
@@ -69,7 +71,9 @@ def attach_to_workers(
     """Create a host mesh by connecting to existing Monarch worker servers.
 
     Worker addresses may be strings or Handles that supply strings later.
-    The returned Handle supplies the native HostMesh once attachment finishes.
-    This does not start the worker servers or spawn user procs.
+    The returned Handle supplies the native HostMesh once attachment finishes:
+    it pairs with each worker's host agent through token join, then pushes the
+    caller's configuration. This does not start the worker servers or spawn
+    user procs.
     """
     ...

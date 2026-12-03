@@ -23,24 +23,28 @@ declare_attrs! {
     ))
     pub attr STOP_GRACE_PERIOD: Duration = Duration::from_secs(10);
 
-    /// The longest a connection request may ask to wait for an offer.
+    /// Under the default wait policy
+    /// ([`WaitPolicy::configured`](crate::rendezvous::WaitPolicy::configured)),
+    /// the longest a connection request may ask to wait for an offer.
     @meta(CONFIG = ConfigAttr::new(
         Some("HYPERACTOR_REMOTE_RENDEZVOUS_MAX_WAIT".to_string()),
         Some("rendezvous_max_wait".to_string()),
     ))
     pub attr RENDEZVOUS_MAX_WAIT: Duration = Duration::from_secs(600);
 
-    /// The most requests a rendezvous queues while no offer is posted.
+    /// The most requests a rendezvous started by
+    /// [`open`](crate::rendezvous::open) queues while no offer is posted.
     @meta(CONFIG = ConfigAttr::new(
         Some("HYPERACTOR_REMOTE_RENDEZVOUS_MAX_QUEUED".to_string()),
         Some("rendezvous_max_queued".to_string()),
     ))
     pub attr RENDEZVOUS_MAX_QUEUED: usize = 1024;
 
-    /// The time `connect` reserves for the rendezvous's answer, or half the
-    /// time left when that is less (RDV-11). The margin covers sending the
-    /// request, the rendezvous getting to it, and the reply, so the
-    /// rendezvous's answer normally arrives before the connector's deadline.
+    /// Under the default wait policy, the time `connect` reserves for the
+    /// rendezvous's answer, or half the time left when that is less
+    /// (RDV-11). The margin covers sending the request, the rendezvous
+    /// getting to it, and the reply, so the rendezvous's answer normally
+    /// arrives before the connector's deadline.
     @meta(CONFIG = ConfigAttr::new(
         Some("HYPERACTOR_REMOTE_RENDEZVOUS_REPLY_MARGIN".to_string()),
         Some("rendezvous_reply_margin".to_string()),

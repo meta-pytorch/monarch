@@ -208,9 +208,11 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
                 (e.g. ``"[::]:1729"``, ``"0.0.0.0:8080"``).
 
         Mesh attach:
-            mesh_attach_config_timeout: Timeout for the config-push barrier
-                during ``attach_to_workers()`` (humantime, default ``"10s"``).
-                Best-effort: if exceeded, a warning is logged and attach continues.
+            mesh_attach_config_timeout: Timeout for each phase of
+                ``attach_to_workers()``: attach fails if pairing with the
+                workers' host agents doesn't finish within it, or if it passes
+                with no new confirmation of the config push (humantime,
+                default ``"60s"``).
 
         Diagnostics:
             pyspy_bin: Path to the py-spy binary used by the mesh admin

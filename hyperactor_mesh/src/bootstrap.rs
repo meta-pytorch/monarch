@@ -47,6 +47,7 @@ use humantime::format_duration;
 use hyperactor::ActorAddr;
 use hyperactor::ActorHandle;
 use hyperactor::ActorRef;
+use hyperactor::Client;
 use hyperactor::Endpoint as _;
 use hyperactor::Gateway;
 use hyperactor::Label;
@@ -90,6 +91,7 @@ use crate::host::SingleTerminate;
 use crate::host::TerminateError;
 use crate::host::TerminateSummary;
 use crate::host::WaitError;
+use crate::host_mesh::host_agent::AttachOffers;
 use crate::host_mesh::host_agent::HOST_MESH_AGENT_ACTOR_NAME;
 use crate::host_mesh::host_agent::HostAgent;
 use crate::logging::OutputTarget;
@@ -251,10 +253,10 @@ pub async fn halt<R>() -> R {
 
 /// A handle that waits for a host to finish shutting down.
 ///
-/// Obtained from [`host`]. Awaiting [`HostShutdownHandle::stop_and_join`]
-/// blocks until the [`ShutdownHost`] handler sends back the client transport
-/// handles, stops and joins them, and (if `exit_on_shutdown`) calls
-/// `process::exit`.
+/// Obtained from [`host`] or [`host_for_attach`]. Awaiting
+/// [`HostShutdownHandle::stop_and_join`] blocks until the [`ShutdownHost`]
+/// handler sends back the client transport handles, stops and joins them,
+/// and (if `exit_on_shutdown`) calls `process::exit`.
 ///
 /// Note: [`DrainHost`] does **not** trigger this handle — a drained host
 /// keeps its mailbox server (and Unix socket) alive so new clients can
@@ -334,29 +336,115 @@ impl DrainedHostShutdown {
 ///   returned proc mesh agent.
 /// - `shutdown_handle` joins the host's accept loop and runs the
 ///   drain protocol; see [`HostShutdownHandle`].
+pub async fn host(spec: HostSpec) -> anyhow::Result<(ActorHandle<HostAgent>, HostShutdownHandle)> {
+    let (agent, shutdown, _) = start_host(spec, None).await?;
+    Ok((agent, shutdown))
+}
+
+/// A host for [`host`] or [`host_for_attach`] to start in this process.
+pub struct HostSpec {
+    /// The service proc identity and direct host frontend listening
+    /// address. The gateway remints the proc's final location after binding
+    /// and optional `via` attachment; a source-routed input location is
+    /// rejected.
+    pub addr: ProcAddr,
+    /// Optional bootstrap command to spawn procs, otherwise
+    /// [`BootstrapCommand::current`].
+    pub command: Option<BootstrapCommand>,
+    /// Optional runtime config overlay.
+    pub config: Option<Attrs>,
+    /// If true, [`HostShutdownHandle::stop_and_join`] will call
+    /// `process::exit` after draining.
+    pub exit_on_shutdown: bool,
+    /// When `Some`, it is used as the frontend listening socket instead of
+    /// binding a new one.
+    pub listener: Option<std::net::TcpListener>,
+    /// The gateway this host will multiplex traffic through.
+    pub gateway: Gateway,
+    /// When `Some`, attach `gateway` to this remote duplex address with
+    /// `serve_via` during bootstrap — after the local serves but before any
+    /// ref is minted — so refs advertise the routable `Via` location (used
+    /// by out-of-cluster clients).
+    pub via: Option<ChannelAddr>,
+}
+
+impl HostSpec {
+    /// A host at `addr` that multiplexes traffic through `gateway`, with no
+    /// command, config overlay, listener or `via`, and that doesn't exit on
+    /// shutdown.
+    pub fn new(addr: ProcAddr, gateway: Gateway) -> Self {
+        Self {
+            addr,
+            command: None,
+            config: None,
+            exit_on_shutdown: false,
+            listener: None,
+            gateway,
+            via: None,
+        }
+    }
+}
+
+/// Handles returned by [`host_for_attach`] during worker startup.
+/// The caller is `prepare_worker_loop` in
+/// `monarch_hyperactor/src/bootstrap.rs`. It uses these handles to
+/// offer the worker's agent and wait for host shutdown.
+pub struct OfferedHost {
+    /// Local handle the loop binds to get the actor reference it offers.
+    pub agent: ActorHandle<HostAgent>,
+    /// Lets the loop wait for the agent to finish shutting down, then
+    /// stop and join the worker's transport servers.
+    pub shutdown: HostShutdownHandle,
+    /// Lets the loop post an offer of the agent's reference to the
+    /// agent's mailbox (HM-5).
+    pub offers: AttachOffers,
+    /// Hyperactor client on the worker's service proc. The loop uses it
+    /// as the sender for `serve` and opens the offer's result port on it.
+    pub client: Client,
+}
+
+/// Bootstrap a host as [`host`] does, with its agent offered for attach.
 ///
-/// - `addr`: the service proc identity and direct host frontend listening
-///   address. The gateway remints the proc's final location after binding and
-///   optional `via` attachment; a source-routed input location is rejected.
-/// - `command`: optional bootstrap command to spawn procs, otherwise [`BootstrapProcManager::current`].
-/// - `config`: optional runtime config overlay.
-/// - `exit_on_shutdown`: if true, [`HostShutdownHandle::join`] will call `process::exit` after draining.
-/// - `listener`: when `Some`, it is used as the frontend listening socket
-///   instead of binding a new one.
-/// - `gateway`: the gateway this host will multiplex traffic through.
-/// - `via`: when `Some`, attach `gateway` to this remote duplex address
-///   with `serve_via` during bootstrap — after the local serves but
-///   before any ref is minted — so refs advertise the routable `Via`
-///   location (used by out-of-cluster clients).
-pub async fn host(
-    addr: ProcAddr,
-    command: Option<BootstrapCommand>,
-    config: Option<Attrs>,
-    exit_on_shutdown: bool,
-    listener: Option<std::net::TcpListener>,
-    gateway: Gateway,
-    via: Option<ChannelAddr>,
-) -> anyhow::Result<(ActorHandle<HostAgent>, HostShutdownHandle)> {
+/// The agent opens its rendezvous for
+/// [`HostAttachProtocol`](crate::host_mesh::host_agent::HostAttachProtocol)
+/// before handling any message. A client can attach once the caller serves
+/// [`OfferedHost::offers`] (HM-5). A client calculates the agent's address
+/// from the worker address it was given, so opening the rendezvous neither
+/// checks nor publishes the agent's location. The worker loop is the caller.
+pub async fn host_for_attach(spec: HostSpec) -> anyhow::Result<OfferedHost> {
+    let (offers_tx, offers_rx) = tokio::sync::oneshot::channel();
+    let (agent, shutdown, system_proc) = start_host(spec, Some(offers_tx)).await?;
+    // In `Actor::init`, `HostAgent` creates the matching state and offer
+    // handle. It keeps the state and sends `AttachOffers` back here for the
+    // Rust worker loop to use when it calls `serve`.
+    let offers = offers_rx
+        .await
+        .context("host agent did not open its attach rendezvous")?;
+    Ok(OfferedHost {
+        agent,
+        shutdown,
+        offers,
+        client: system_proc.client("attach_server"),
+    })
+}
+
+/// Start a host for [`host`] and [`host_for_attach`]. With `offers`, the
+/// agent keeps its attach rendezvous open after `init` and sends its offer
+/// handle there. Also returns the service proc.
+async fn start_host(
+    spec: HostSpec,
+    offers: Option<tokio::sync::oneshot::Sender<AttachOffers>>,
+) -> anyhow::Result<(ActorHandle<HostAgent>, HostShutdownHandle, Proc)> {
+    let HostSpec {
+        addr,
+        command,
+        config,
+        exit_on_shutdown,
+        listener,
+        gateway,
+        via,
+    } = spec;
+
     if let Some(attrs) = config {
         hyperactor_config::global::set(hyperactor_config::global::Source::Runtime, attrs);
         tracing::debug!("bootstrap: installed Runtime config snapshot (Host)");
@@ -381,9 +469,14 @@ pub async fn host(
     // Spawned bound: the frontend already accepts connections, and a client
     // that knows this address may have sent to these singletons already.
     let system_proc = host.system_proc().clone();
+    let agent = HostAgent::new_process(host, Some(shutdown_tx));
+    let agent = match offers {
+        Some(offers) => agent.offered(offers),
+        None => agent,
+    };
     let host_mesh_agent = system_proc.spawn_bound_with_uid(
         Uid::singleton(Label::new(HOST_MESH_AGENT_ACTOR_NAME).unwrap()),
-        HostAgent::new_process(host, Some(shutdown_tx)),
+        agent,
     )?;
     HostAgent::wait_initialized(&host_mesh_agent).await?;
 
@@ -404,6 +497,7 @@ pub async fn host(
             rx: shutdown_rx,
             exit_on_shutdown,
         },
+        system_proc,
     ))
 }
 
@@ -682,15 +776,12 @@ impl Bootstrap {
                 config,
                 exit_on_shutdown,
             } => {
-                let (_agent_handle, shutdown) = host(
-                    addr,
+                let (_agent_handle, shutdown) = host(HostSpec {
                     command,
                     config,
                     exit_on_shutdown,
-                    None,
-                    Gateway::global().clone(),
-                    None,
-                )
+                    ..HostSpec::new(addr, Gateway::global().clone())
+                })
                 .await?;
                 channel::dial(callback_addr)?
                     .send(())
@@ -4940,18 +5031,16 @@ mod tests {
         let temp_proc = Proc::isolated();
         let temp_instance = temp_proc.client("temp");
 
-        let handle = host(
-            ProcAddr::new(
-                service_proc_id(),
-                ChannelAddr::any(ChannelTransport::Unix).into(),
-            ),
-            Some(BootstrapCommand::test()),
-            None,
-            false,
-            None,
-            Gateway::global().clone(),
-            None,
-        )
+        let handle = host(HostSpec {
+            command: Some(BootstrapCommand::test()),
+            ..HostSpec::new(
+                ProcAddr::new(
+                    service_proc_id(),
+                    ChannelAddr::any(ChannelTransport::Unix).into(),
+                ),
+                Gateway::global().clone(),
+            )
+        })
         .await
         .unwrap();
 

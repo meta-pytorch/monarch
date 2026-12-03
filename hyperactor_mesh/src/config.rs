@@ -158,12 +158,16 @@ declare_attrs! {
     ))
     pub attr MESH_ADMIN_MAX_CONCURRENT_RESOLVES: usize = 2;
 
-    /// Timeout for the config-push barrier during `HostMesh::attach()`.
+    /// Timeout for each phase of `HostMesh::attach()`: a deadline for
+    /// pairing with the host agents, then an idle timeout for the
+    /// config-push barrier.
     ///
     /// When attaching to pre-existing workers (simple bootstrap), the
-    /// client pushes its propagatable config to each host agent and
-    /// waits for confirmation. If the barrier does not complete
-    /// within this duration, attach fails closed.
+    /// client first pairs with each host agent through the agent's
+    /// rendezvous, then pushes its propagatable config to each host
+    /// agent and waits for confirmation. Attach fails closed if pairing
+    /// doesn't finish within this duration of its start, or if this
+    /// long passes with no new confirmation of the push.
     @meta(CONFIG = ConfigAttr::new(
         Some("HYPERACTOR_MESH_ATTACH_CONFIG_TIMEOUT".to_string()),
         Some("mesh_attach_config_timeout".to_string()),

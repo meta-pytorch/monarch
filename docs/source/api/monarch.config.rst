@@ -542,16 +542,18 @@ Mesh Attach
 -----------
 
 ``mesh_attach_config_timeout``
-    Timeout for the config-push barrier during ``attach_to_workers()``.
+    A shared deadline for pairing with all workers' host agents, and an
+    idle timeout for configuration acknowledgements.
 
     - **Type**: ``str`` (duration format)
-    - **Default**: ``"10s"``
+    - **Default**: ``"60s"``
     - **Environment**: ``HYPERACTOR_MESH_ATTACH_CONFIG_TIMEOUT``
 
-    When attaching to pre-existing workers (simple bootstrap), the client
-    pushes its propagatable config to each host agent and waits for
-    confirmation. If the barrier does not complete within this duration,
-    a warning is logged and attach continues without blocking.
+    In simple bootstrap, ``attach_to_workers()`` gives all workers this
+    long to pair, starting when the pairing phase begins. Once every
+    worker has paired, it sends the configuration marked for propagation.
+    Each acknowledgement update restarts the idle timer. If either wait
+    runs out, attach fails and names the workers that failed.
 
 
 Validation and Error Handling
