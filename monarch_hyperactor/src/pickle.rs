@@ -141,6 +141,8 @@ py_global!(
 // Returns the torch module if loaded, otherwise None.
 py_global!(maybe_torch_fn, "monarch._src.actor.pickle", "maybe_torch");
 
+py_global!(dump_fn, "monarch._src.actor.pickle", "dump");
+
 // Torch-aware dump function: uses a Pickler subclass with dispatch_table
 // entries for torch storage types (UntypedStorage, TypedStorage, etc.).
 py_global!(torch_dump_fn, "monarch._src.actor.pickle", "torch_dump");
@@ -892,10 +894,7 @@ fn pickle_into_buffer(py: Python<'_>, obj: &Py<PyAny>, buffer: &Py<Buffer>) -> P
     if maybe_torch_fn(py).call0()?.is_truthy()? {
         torch_dump_fn(py).call1((obj, buffer.bind(py)))?;
     } else {
-        let pickler = cloudpickle(py)
-            .getattr("Pickler")?
-            .call1((buffer.bind(py),))?;
-        pickler.call_method1("dump", (obj,))?;
+        dump_fn(py).call1((obj, buffer.bind(py)))?;
     }
 
     Ok(())

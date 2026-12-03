@@ -2278,8 +2278,14 @@ impl DroppingPort {
 
     fn exception(&self, e: Bound<'_, PyAny>) -> PyResult<()> {
         // Unwrap ActorError to get the inner exception, matching Python behavior.
-        let exc = if let Ok(inner) = e.getattr("exception") {
-            inner
+        let cause = e.getattr("__cause__")?;
+        let exc = if !cause.is_none()
+            && e.is_instance(
+                &e.py()
+                    .import("monarch._src.actor.actor_mesh")?
+                    .getattr("ActorError")?,
+            )? {
+            cause
         } else {
             e
         };

@@ -4,8 +4,6 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-# pyre-strict
-
 import asyncio
 import functools
 import inspect
@@ -65,7 +63,8 @@ def _send_exception(actor_instance: Any, port: Any, actor_error: ActorError) -> 
     if isinstance(port, DroppingPort):
         # No caller receives the exception (e.g., `broadcast()`), so fail the
         # actor, as `DroppingPort.exception` does for a plain endpoint.
-        _fail_actor(actor_instance, actor_error.exception)
+        cause = actor_error.__cause__
+        _fail_actor(actor_instance, actor_error if cause is None else cause)
         return
     try:
         port.exception(actor_error)
@@ -97,27 +96,24 @@ async def _run_endpoint(
             if _cancelled_for_cleanup(record):
                 return
             if forwards_exception:
-                actor_error = ActorError(
-                    e,
-                    f"Actor call {actor_name}.{method_name} failed with BaseException.",
+                actor_error = ActorError.from_call(
+                    e, f"{actor_name}.{method_name}", actor_id
                 )
                 _send_exception(actor_instance, port, actor_error)
             raise
         except Exception as e:
             log_endpoint_exception(e, method_name, actor_id)
             if forwards_exception:
-                actor_error = ActorError(
-                    e,
-                    f"Actor call {actor_name}.{method_name} failed.",
+                actor_error = ActorError.from_call(
+                    e, f"{actor_name}.{method_name}", actor_id
                 )
                 _send_exception(actor_instance, port, actor_error)
             elif not _cancelled_for_cleanup(record):
                 _fail_actor(actor_instance, e)
         except BaseException as e:  # noqa: B036
             if forwards_exception:
-                actor_error = ActorError(
-                    e,
-                    f"Actor call {actor_name}.{method_name} failed with BaseException.",
+                actor_error = ActorError.from_call(
+                    e, f"{actor_name}.{method_name}", actor_id
                 )
                 _send_exception(actor_instance, port, actor_error)
             elif not _cancelled_for_cleanup(record):

@@ -4,7 +4,6 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-# pyre-unsafe
 """
 Monarch Actor API - Public interface for actor functionality.
 """
@@ -64,6 +63,7 @@ from monarch._src.actor.host_mesh import (
     this_host,
     this_proc,
 )
+from monarch._src.actor.pickle import RemoteException
 from monarch._src.actor.proc_mesh import get_or_spawn_controller, ProcMesh
 from monarch._src.actor.returns_future import returns_future
 from monarch._src.actor.supervision import unhandled_fault_hook
@@ -74,6 +74,7 @@ __all__ = [
     "Accumulator",
     "Actor",
     "ActorError",
+    "RemoteException",
     "DeliveryFailure",
     "DeliveryFailureKind",
     "InvalidReferenceReason",
