@@ -933,19 +933,21 @@ fn spawn_inner<M: RemoteMessage>(link: impl Link) -> super::ChannelTx<M> {
             .drain(..)
             .chain(deliveries.outbox.deque.drain(..))
             .for_each(|queued| {
-                let reason = match queued.written {
+                let failure = queued.written.failure(&reason);
+                let error_reason = match queued.written {
                     session::Written::Earlier => earlier_send_error_reason.clone(),
                     session::Written::Never | session::Written::Current => {
                         send_error_reason.clone()
                     }
                 };
-                queued.try_return(reason)
+                queued.try_return(failure, error_reason)
             });
         while let Ok((msg, completion, _)) = receiver.try_recv() {
-            completion.reject(SendError {
+            completion.fail(SendError {
                 error: ChannelError::Closed,
                 message: msg,
                 reason: send_error_reason.clone(),
+                failure: SendFailure::Rejected,
             });
         }
 
@@ -4371,6 +4373,160 @@ mod tests {
         }
 
         verify_tx_closed(&mut tx.status, "server rejected connection").await;
+    }
+
+    /// Post one message, let the peer read it, answer with `response`, and
+    /// return the message's send error.
+    async fn net_tx_close_written(response: NetRxResponse) -> SendError<u64> {
+        let link = MockLink::<u64>::new();
+        let receiver_storage = link.receiver_storage();
+        let tx = spawn::<u64>(link);
+        let receipt = tx.try_post(100);
+
+        let (mut reader, writer) = take_receiver(&receiver_storage).await;
+        verify_message(&mut reader, (0, 100u64), line!()).await;
+        let _writer =
+            FrameWrite::write_frame(writer, serialize_response(response).unwrap(), 1024, 0)
+                .await
+                .map_err(|(_, e)| e)
+                .unwrap();
+
+        receipt.await.unwrap_err()
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_written_message_indeterminate_on_server_reject() {
+        let error = net_tx_close_written(NetRxResponse::Reject("testing".to_string())).await;
+        assert_eq!(error.message, 100);
+        assert_eq!(
+            error.failure,
+            SendFailure::Indeterminate,
+            "a written, unacked message may have been delivered before the peer rejected the session"
+        );
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_written_message_rejected_on_unknown_session() {
+        let error =
+            net_tx_close_written(NetRxResponse::UnknownSession("testing".to_string())).await;
+        assert_eq!(error.message, 100);
+        assert_eq!(
+            error.failure,
+            SendFailure::Rejected,
+            "a peer with no record of the session delivered nothing written on its connection"
+        );
+        assert_matches!(error.reason, Some(SendErrorReason::StaleSession(_)));
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_queued_messages_rejected_on_close() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(config::MESSAGE_DELIVERY_TIMEOUT, Duration::from_secs(1));
+        let tx = spawn::<u64>(MockLink::<u64>::fail_connects());
+
+        // The session task takes the first message into its outbox before it
+        // connects; the rest stay in its receiver queue, which it drains
+        // when it closes.
+        let receipts: Vec<_> = (0..3u64).map(|message| tx.try_post(message)).collect();
+        for (expected, receipt) in (0..3u64).zip(receipts) {
+            let error = receipt.await.unwrap_err();
+            assert_eq!(error.message, expected);
+            assert_eq!(
+                error.failure,
+                SendFailure::Rejected,
+                "message {expected} was never written to any connection"
+            );
+        }
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_post_after_close_rejected() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(config::MESSAGE_DELIVERY_TIMEOUT, Duration::from_secs(1));
+        let tx = spawn::<u64>(MockLink::<u64>::fail_connects());
+        let mut status = tx.status().clone();
+        let _ = tx.try_post(1).await.unwrap_err();
+        status.wait_for(TxStatus::is_closed).await.unwrap();
+
+        let error = tx.try_post(2).await.unwrap_err();
+        assert_eq!(error.message, 2);
+        assert_eq!(
+            error.failure,
+            SendFailure::Rejected,
+            "a message posted to a closed channel never reached the session"
+        );
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_oversized_unwritten_message_rejected() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(config::CODEC_MAX_FRAME_LENGTH, 1024);
+        let link = MockLink::<String>::new();
+        let receiver_storage = link.receiver_storage();
+        let tx = spawn::<String>(link);
+
+        let message = "a".repeat(2048);
+        let receipt = tx.try_post(message.clone());
+        let _receiver = take_receiver(&receiver_storage).await;
+
+        let error = receipt.await.unwrap_err();
+        assert_eq!(error.message, message);
+        assert_matches!(
+            error.reason,
+            Some(SendErrorReason::OversizedFrame { max: 1024, .. })
+        );
+        assert_eq!(
+            error.failure,
+            SendFailure::Rejected,
+            "an oversized frame is returned before any of it is written"
+        );
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_oversized_earlier_written_message_indeterminate() {
+        let config = hyperactor_config::global::lock();
+        let link = MockLink::<String>::new();
+        let disconnect = link.disconnect_signal().clone();
+        let receiver_storage = link.receiver_storage();
+        let tx = spawn::<String>(link);
+
+        let message = "a".repeat(2048);
+        let receipt = tx.try_post(message.clone());
+        let (mut reader, _writer) = take_receiver(&receiver_storage).await;
+        verify_message(&mut reader, (0, message.clone()), line!()).await;
+
+        // Reconnect with a frame limit the unacked message now exceeds: it
+        // is requeued as written to an earlier connection, then returned.
+        let _guard = config.override_key(config::CODEC_MAX_FRAME_LENGTH, 1024);
+        disconnect.send(()).unwrap();
+        let _receiver = take_receiver(&receiver_storage).await;
+
+        let error = receipt.await.unwrap_err();
+        assert_eq!(error.message, message);
+        assert_matches!(
+            error.reason,
+            Some(SendErrorReason::OversizedFrame { max: 1024, .. })
+        );
+        assert_eq!(
+            error.failure,
+            SendFailure::Indeterminate,
+            "the peer of the earlier connection may have delivered the message"
+        );
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    async fn test_net_tx_unwritten_message_rejected_on_delivery_timeout() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(config::MESSAGE_DELIVERY_TIMEOUT, Duration::from_secs(1));
+        let tx = spawn::<u64>(MockLink::<u64>::fail_connects());
+
+        let error = tx.try_post(123).await.unwrap_err();
+        assert_eq!(error.message, 123);
+        assert_eq!(
+            error.failure,
+            SendFailure::Rejected,
+            "a message never written to any connection was not delivered"
+        );
     }
 
     #[async_timed_test(timeout_secs = 60)]

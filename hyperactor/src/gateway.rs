@@ -164,11 +164,12 @@ impl channel::Tx<MessageEnvelope> for AttachTx {
         envelope: MessageEnvelope,
         completion: channel::CompletionSink<MessageEnvelope>,
     ) {
-        let completion = completion.contramap_rejected(
+        let completion = completion.contramap_failed(
             |channel::SendError {
                  error,
                  message,
                  reason,
+                 failure,
              }| {
                 let AttachWire::Envelope(envelope) = message else {
                     return None;
@@ -177,6 +178,7 @@ impl channel::Tx<MessageEnvelope> for AttachTx {
                     error,
                     message: envelope,
                     reason,
+                    failure,
                 })
             },
         );
