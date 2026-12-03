@@ -58,6 +58,7 @@ use crate::channel::CloseReason;
 use crate::channel::CompletionSink;
 use crate::channel::Rx;
 use crate::channel::SendError;
+use crate::channel::SendFailure;
 use crate::channel::Tx;
 use crate::channel::TxStatus;
 use crate::channel::net::Stream;
@@ -238,10 +239,11 @@ impl<M: RemoteMessage> Tx<M> for DuplexTx<M> {
                 .borrow()
                 .as_closed()
                 .map(CloseReason::send_error_reason);
-            completion.reject(SendError {
+            completion.fail(SendError {
                 error: ChannelError::Closed,
                 message,
                 reason,
+                failure: SendFailure::Rejected,
             });
         }
     }
@@ -1010,5 +1012,26 @@ mod tests {
             .await
             .unwrap();
         println!("Unix duplex: 100 round-trips in {elapsed:?}");
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_duplex_post_after_close_rejected() {
+        let mut server = serve::<u64, u64>(ChannelAddr::any(ChannelTransport::Unix), None).unwrap();
+        let mut client = dial::<u64, u64>(server.addr().clone()).unwrap();
+        let tx = client.tx();
+        let _rx = client.take_rx().unwrap();
+        tx.send(1).await.unwrap();
+        let (mut server_rx, _server_tx) = server.accept().await.unwrap();
+        assert_eq!(server_rx.recv().await.unwrap(), 1);
+
+        client.join().await;
+
+        let error = tx.try_post(2).await.unwrap_err();
+        assert_eq!(error.message, 2);
+        assert_eq!(
+            error.failure,
+            SendFailure::Rejected,
+            "a message posted after the session task exited never reached a connection"
+        );
     }
 }

@@ -136,9 +136,22 @@ pub enum SendErrorReason {
     Other(String),
 }
 
+/// What a failed send establishes about delivery of its message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendFailure {
+    /// The peer did not receive the message. Resending it cannot produce a
+    /// duplicate.
+    Rejected,
+    /// The channel can neither confirm nor rule out that the peer received
+    /// the message, for example because it was written to a connection that
+    /// failed before the peer acknowledged it. Resending it may produce a
+    /// duplicate.
+    Indeterminate,
+}
+
 /// An error that occurred during send. Returns the message that failed to send.
 #[derive(thiserror::Error, Debug)]
-#[error("{error} for reason {reason:?}")]
+#[error("{error} for reason {reason:?} ({failure:?})")]
 pub struct SendError<M: RemoteMessage> {
     /// Inner channel error
     #[source]
@@ -147,6 +160,8 @@ pub struct SendError<M: RemoteMessage> {
     pub message: M,
     /// Reason that message couldn't be sent, if any.
     pub reason: Option<SendErrorReason>,
+    /// Whether the peer may have received the message.
+    pub failure: SendFailure,
 }
 
 #[repr(u8)]
@@ -154,7 +169,7 @@ pub struct SendError<M: RemoteMessage> {
 enum CompletionStatus {
     Pending = 0,
     Accepted = 1,
-    Rejected = 2,
+    Failed = 2,
 }
 
 impl CompletionStatus {
@@ -162,7 +177,7 @@ impl CompletionStatus {
         match value {
             value if value == Self::Pending as u8 => Self::Pending,
             value if value == Self::Accepted as u8 => Self::Accepted,
-            value if value == Self::Rejected as u8 => Self::Rejected,
+            value if value == Self::Failed as u8 => Self::Failed,
             _ => panic!("invalid completion state"),
         }
     }
@@ -171,14 +186,14 @@ impl CompletionStatus {
 struct CompletionState<M: RemoteMessage> {
     state: AtomicU8,
     waker: AtomicWaker,
-    rejected: Mutex<Option<Box<SendError<M>>>>,
+    failed: Mutex<Option<Box<SendError<M>>>>,
 }
 
 pub(crate) struct CompletionSender<M: RemoteMessage> {
     inner: Arc<CompletionState<M>>,
 }
 
-/// Future that resolves when a posted message is accepted or rejected.
+/// Future that resolves when a posted message is accepted or fails.
 pub struct CompletionReceipt<M: RemoteMessage> {
     inner: Arc<CompletionState<M>>,
 }
@@ -188,7 +203,7 @@ impl<M: RemoteMessage> CompletionSender<M> {
         let inner = Arc::new(CompletionState {
             state: AtomicU8::new(CompletionStatus::Pending as u8),
             waker: AtomicWaker::new(),
-            rejected: Mutex::new(None),
+            failed: Mutex::new(None),
         });
 
         (
@@ -206,11 +221,11 @@ impl<M: RemoteMessage> CompletionSender<M> {
         self.inner.waker.wake();
     }
 
-    fn reject(self, error: SendError<M>) {
-        *self.inner.rejected.lock().unwrap() = Some(Box::new(error));
+    fn fail(self, error: SendError<M>) {
+        *self.inner.failed.lock().unwrap() = Some(Box::new(error));
         self.inner
             .state
-            .store(CompletionStatus::Rejected as u8, Ordering::Release);
+            .store(CompletionStatus::Failed as u8, Ordering::Release);
         self.inner.waker.wake();
     }
 }
@@ -246,14 +261,14 @@ impl<M: RemoteMessage> CompletionReceipt<M> {
     fn poll_ready(&self) -> Poll<Result<(), SendError<M>>> {
         match CompletionStatus::from_u8(self.inner.state.load(Ordering::Acquire)) {
             CompletionStatus::Accepted => Poll::Ready(Ok(())),
-            CompletionStatus::Rejected => {
+            CompletionStatus::Failed => {
                 let error = self
                     .inner
-                    .rejected
+                    .failed
                     .lock()
                     .unwrap()
                     .take()
-                    .expect("rejected completion should store send error");
+                    .expect("failed completion should store send error");
                 Poll::Ready(Err(*error))
             }
             CompletionStatus::Pending => Poll::Pending,
@@ -287,14 +302,25 @@ impl CompletionTracker {
 enum CompletionSinkInner<M: RemoteMessage> {
     Ignore,
     Receipt(CompletionSender<M>),
-    OnReject(Box<dyn FnOnce(SendError<M>) + Send + Sync>),
+    OnFailure(Box<dyn FnOnce(SendError<M>) + Send + Sync>),
     Tracked {
         tracker: CompletionTracker,
-        on_reject: Box<dyn FnOnce(SendError<M>) + Send + Sync>,
+        on_failure: Box<dyn FnOnce(SendError<M>) + Send + Sync>,
     },
 }
 
 /// Sink for the terminal outcome of a posted message.
+///
+/// A posted message settles exactly once, in one of three outcomes:
+///
+/// - accepted ([`CompletionSink::accept`]): the peer acknowledged the
+///   message;
+/// - rejected ([`CompletionSink::fail`] with [`SendFailure::Rejected`]): the
+///   peer did not receive the message;
+/// - indeterminate ([`CompletionSink::fail`] with
+///   [`SendFailure::Indeterminate`]): the channel can establish neither.
+///
+/// Both failure outcomes return the message to the sender.
 pub struct CompletionSink<M: RemoteMessage>(CompletionSinkInner<M>);
 
 impl<M: RemoteMessage> CompletionSink<M> {
@@ -303,9 +329,10 @@ impl<M: RemoteMessage> CompletionSink<M> {
         Self(CompletionSinkInner::Ignore)
     }
 
-    /// Invoke `f` only when the channel rejects the message.
-    pub fn on_reject(f: impl FnOnce(SendError<M>) + Send + Sync + 'static) -> Self {
-        Self(CompletionSinkInner::OnReject(Box::new(f)))
+    /// Invoke `f` only when the message fails, whether rejected or
+    /// indeterminate.
+    pub fn on_failure(f: impl FnOnce(SendError<M>) + Send + Sync + 'static) -> Self {
+        Self(CompletionSinkInner::OnFailure(Box::new(f)))
     }
 
     /// Return a completion sink and a receipt that observes its terminal outcome.
@@ -314,43 +341,46 @@ impl<M: RemoteMessage> CompletionSink<M> {
         (Self(CompletionSinkInner::Receipt(sender)), receipt)
     }
 
-    /// Track every completion and invoke `on_reject` only for rejected messages.
+    /// Track every completion and invoke `on_failure` only for failed messages.
     pub(crate) fn tracked(
         tracker: CompletionTracker,
-        on_reject: impl FnOnce(SendError<M>) + Send + Sync + 'static,
+        on_failure: impl FnOnce(SendError<M>) + Send + Sync + 'static,
     ) -> Self {
         Self(CompletionSinkInner::Tracked {
             tracker,
-            on_reject: Box::new(on_reject),
+            on_failure: Box::new(on_failure),
         })
     }
 
-    /// Adapt rejected send errors for a wrapped message type.
-    pub fn contramap_rejected<N: RemoteMessage>(
+    /// Adapt failed send errors for a wrapped message type.
+    pub fn contramap_failed<N: RemoteMessage>(
         self,
         f: impl FnOnce(SendError<N>) -> Option<SendError<M>> + Send + Sync + 'static,
     ) -> CompletionSink<N> {
         match self.0 {
             CompletionSinkInner::Ignore => CompletionSink::ignore(),
-            CompletionSinkInner::Receipt(sender) => CompletionSink::on_reject(move |error| {
+            CompletionSinkInner::Receipt(sender) => CompletionSink::on_failure(move |error| {
                 if let Some(error) = f(error) {
-                    sender.reject(error);
+                    sender.fail(error);
                 } else {
                     sender.accept();
                 }
             }),
-            CompletionSinkInner::OnReject(on_reject) => CompletionSink::on_reject(move |error| {
-                if let Some(error) = f(error) {
-                    on_reject(error);
-                }
-            }),
-            CompletionSinkInner::Tracked { tracker, on_reject } => {
-                CompletionSink::tracked(tracker, move |error| {
+            CompletionSinkInner::OnFailure(on_failure) => {
+                CompletionSink::on_failure(move |error| {
                     if let Some(error) = f(error) {
-                        on_reject(error);
+                        on_failure(error);
                     }
                 })
             }
+            CompletionSinkInner::Tracked {
+                tracker,
+                on_failure,
+            } => CompletionSink::tracked(tracker, move |error| {
+                if let Some(error) = f(error) {
+                    on_failure(error);
+                }
+            }),
         }
     }
 
@@ -359,19 +389,23 @@ impl<M: RemoteMessage> CompletionSink<M> {
         match self.0 {
             CompletionSinkInner::Ignore => {}
             CompletionSinkInner::Receipt(sender) => sender.accept(),
-            CompletionSinkInner::OnReject(_) => {}
+            CompletionSinkInner::OnFailure(_) => {}
             CompletionSinkInner::Tracked { tracker, .. } => tracker.complete(),
         }
     }
 
-    /// Report that the channel rejected the message.
-    pub fn reject(self, error: SendError<M>) {
+    /// Report that the message failed, returning it to the sender.
+    /// [`SendError::failure`] tells whether the peer may have received it.
+    pub fn fail(self, error: SendError<M>) {
         match self.0 {
             CompletionSinkInner::Ignore => {}
-            CompletionSinkInner::Receipt(sender) => sender.reject(error),
-            CompletionSinkInner::OnReject(on_reject) => on_reject(error),
-            CompletionSinkInner::Tracked { tracker, on_reject } => {
-                on_reject(error);
+            CompletionSinkInner::Receipt(sender) => sender.fail(error),
+            CompletionSinkInner::OnFailure(on_failure) => on_failure(error),
+            CompletionSinkInner::Tracked {
+                tracker,
+                on_failure,
+            } => {
+                on_failure(error);
                 tracker.complete();
             }
         }
@@ -483,7 +517,7 @@ pub trait Tx<M: RemoteMessage> {
     fn do_post(&self, message: M, completion: CompletionSink<M>);
 
     /// Enqueue a `message` on the local end of the channel and return a receipt
-    /// that resolves when the message is accepted or rejected.
+    /// that resolves when the message is accepted or fails.
     fn try_post(&self, message: M) -> CompletionReceipt<M> {
         let (completion, receipt) = CompletionSink::receipt();
         self.do_post(message, completion);
@@ -497,7 +531,9 @@ pub trait Tx<M: RemoteMessage> {
     }
 
     /// Send a message synchronously, returning when the message has
-    /// been delivered to the remote end of the channel.
+    /// been delivered to the remote end of the channel. On failure, the
+    /// error's [`SendError::failure`] tells whether the remote end may
+    /// nevertheless have received it.
     async fn send(&self, message: M) -> Result<(), SendError<M>> {
         self.try_post(message).await
     }
@@ -1620,10 +1656,11 @@ impl<M: RemoteMessage> Tx<M> for ChannelTx<M> {
                 .borrow()
                 .as_closed()
                 .map(CloseReason::send_error_reason);
-            completion.reject(SendError {
+            completion.fail(SendError {
                 error: ChannelError::Closed,
                 message,
                 reason,
+                failure: SendFailure::Rejected,
             });
         }
     }
@@ -2644,7 +2681,8 @@ mod tests {
                 Err(SendError {
                     error: ChannelError::Closed,
                     message: 123,
-                    reason: None
+                    reason: None,
+                    ..
                 })
             );
         }

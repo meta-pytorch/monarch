@@ -1633,6 +1633,7 @@ impl MailboxClient {
                             error,
                             mut message,
                             reason,
+                            failure: send_failure,
                         } = send_error;
                         if let Some(SendErrorReason::StaleSession(_)) = &reason
                             && let Some(repost) = &repost
@@ -1665,6 +1666,7 @@ impl MailboxClient {
                             %error,
                             send_error_reason = %reason_text,
                             ?reason,
+                            ?send_failure,
                             "failed to enqueue in mailbox client while processing buffer",
                         );
                         message.undeliverable(failure, return_handle_0);
@@ -4405,6 +4407,7 @@ mod tests {
     use crate::accum::ReducerMode;
     use crate::channel::ChannelTransport;
     use crate::channel::Rx as _;
+    use crate::channel::SendFailure;
     use crate::context::Actor as _;
     use crate::context::Mailbox as MailboxContext;
     use crate::context::MailboxExt as _;
@@ -4461,10 +4464,11 @@ mod tests {
     #[async_trait]
     impl channel::Tx<MessageEnvelope> for ClosedChannelTx {
         fn do_post(&self, message: MessageEnvelope, completion: CompletionSink<MessageEnvelope>) {
-            completion.reject(SendError {
+            completion.fail(SendError {
                 error: ChannelError::Closed,
                 message,
                 reason: None,
+                failure: SendFailure::Rejected,
             });
         }
 

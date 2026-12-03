@@ -48,9 +48,11 @@ use super::serialize_response;
 use crate::RemoteMessage;
 use crate::channel::ChannelAddr;
 use crate::channel::ChannelError;
+use crate::channel::CloseReason;
 use crate::channel::CompletionSink;
 use crate::channel::SendError;
 use crate::channel::SendErrorReason;
+use crate::channel::SendFailure;
 use crate::config;
 use crate::metrics;
 
@@ -199,7 +201,7 @@ impl<W: AsyncWrite + Unpin + Send, B: Buf> Completion<W, B> {
     pub async fn drive(&mut self) -> io::Result<()> {
         loop {
             match self {
-                Self::Pending { writer: _, .. } => {
+                Self::Pending { .. } => {
                     // Transition to Acquiring (same state, just marks intent).
                     let Self::Pending {
                         writer,
@@ -348,6 +350,21 @@ pub(super) enum Written {
     Earlier,
 }
 
+impl Written {
+    /// What a session that closed for `reason` establishes about delivery
+    /// of an unacknowledged frame written this far. Only a frame that was
+    /// never written, or written only to a connection whose peer had no
+    /// record of the session, is known to be undelivered.
+    pub(super) fn failure(self, reason: &CloseReason) -> SendFailure {
+        match (self, reason) {
+            (Written::Never, _) | (Written::Current, CloseReason::UnknownSession(_)) => {
+                SendFailure::Rejected
+            }
+            (Written::Current | Written::Earlier, _) => SendFailure::Indeterminate,
+        }
+    }
+}
+
 pub(super) struct QueuedMessage<M: RemoteMessage> {
     pub(super) seq: u64,
     pub(super) message: serde_multipart::Message,
@@ -382,13 +399,14 @@ impl<M: RemoteMessage> QueuedMessage<M> {
     /// `Frame::Message<M>` and return it to the original
     /// sender. Falls back to logging if the frame is not a
     /// message or deserialization fails.
-    pub(super) fn try_return(self, reason: Option<SendErrorReason>) {
+    pub(super) fn try_return(self, failure: SendFailure, reason: Option<SendErrorReason>) {
         match serde_multipart::deserialize_bincode::<Frame<M>>(self.message) {
             Ok(Frame::Message(_, msg)) => {
-                self.completion.reject(SendError {
+                self.completion.fail(SendError {
                     error: ChannelError::Closed,
                     message: msg,
                     reason,
+                    failure,
                 });
             }
             Err(_e) => {
@@ -1385,11 +1403,11 @@ where
             let max = stream.max_frame_len();
             if len > max {
                 let reason = SendErrorReason::OversizedFrame { len, max };
-                deliveries
-                    .outbox
-                    .pop_front()
-                    .expect("not empty")
-                    .try_return(Some(reason));
+                let queued = deliveries.outbox.pop_front().expect("not empty");
+                let failure = queued
+                    .written
+                    .failure(&CloseReason::OversizedFrame { size: len, max });
+                queued.try_return(failure, Some(reason));
                 return Err(SendLoopError::OversizedFrame { size: len, max });
             }
             let front = deliveries.outbox.deque.front_mut().expect("not empty");
@@ -1658,6 +1676,30 @@ mod tests {
     use super::super::framed::FrameReader;
     use super::super::framed::FrameWrite;
     use super::DemuxFrameReader;
+    use super::Written;
+    use crate::channel::CloseReason;
+    use crate::channel::SendFailure;
+
+    #[test]
+    fn test_written_failure() {
+        let unknown = CloseReason::UnknownSession("test".into());
+        let timeout = CloseReason::DeliveryTimeout("test".into());
+        let cases = [
+            (Written::Never, &unknown, SendFailure::Rejected),
+            (Written::Never, &timeout, SendFailure::Rejected),
+            (Written::Current, &unknown, SendFailure::Rejected),
+            (Written::Current, &timeout, SendFailure::Indeterminate),
+            (Written::Earlier, &unknown, SendFailure::Indeterminate),
+            (Written::Earlier, &timeout, SendFailure::Indeterminate),
+        ];
+        for (written, reason, expected) in cases {
+            assert_eq!(
+                written.failure(reason),
+                expected,
+                "{written:?} closed for {reason:?}"
+            );
+        }
+    }
 
     async fn write_frame(
         writer: tokio::io::DuplexStream,
