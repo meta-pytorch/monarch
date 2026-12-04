@@ -12,7 +12,7 @@ streams, cancellation, concurrent reading and writing, and shutdown.
 
 Each test runs in its own asyncio loop. Most nodes use the default carrier, a
 fresh UDP socket on 127.0.0.1. The tests where framing matters also run over
-`VsockCarrier` with `unix:` endpoints, so framed datagrams travel over Unix
+`VsockCarrier` with `vsock:unix:` endpoints, so framed datagrams travel over Unix
 stream sockets. Those sockets live in a fresh, short `/tmp` directory that is
 removed afterward.
 """
@@ -72,7 +72,7 @@ def _udp_carrier(_name: str | None) -> UdpCarrier:
 def _carriers(kind: str) -> Iterator[CarrierFactory]:
     """Yield the carrier factory for one case of a carrier-parametrized test.
 
-    The vsock factory makes a named node listen at `unix:<directory>/<name>`, in
+    The vsock factory makes a named node listen at `vsock:unix:<directory>/<name>`, in
     one temporary directory removed when the context exits. It gives an unnamed
     node a `VsockCarrier` that only connects.
     """
@@ -82,7 +82,9 @@ def _carriers(kind: str) -> Iterator[CarrierFactory]:
     with _socket_dir() as directory:
 
         def vsock(name: str | None) -> VsockCarrier:
-            return VsockCarrier(listen=[f"unix:{directory}/{name}"] if name else [])
+            return VsockCarrier(
+                listen=[f"vsock:unix:{directory}/{name}"] if name else []
+            )
 
         yield vsock
 
@@ -212,7 +214,7 @@ def test_postcard_through_relay(kind: str) -> None:
     socket must forward Alice's packets to Bob. A UDP node built without a PID
     router would answer them itself, and Alice's handshake would fail because
     Relay authenticated in Bob's place. In the `vsock` case every node uses a
-    `VsockCarrier` with `unix:` endpoints, which frames Chrysalis datagrams
+    `VsockCarrier` with `vsock:unix:` endpoints, which frames Chrysalis datagrams
     onto Unix byte streams, as it does over vsock.
 
     Invariants: CPY-2, CPY-3, CPY-4, CPY-9.
@@ -451,7 +453,8 @@ def test_bad_arguments() -> None:
     """Pass invalid PID, carrier, address, and read arguments through the Python API.
 
     Reject with `ValueError` an abbreviated PID; a malformed, dial-only, or
-    peer-name `VsockCarrier` address; a peer-name parent address; a malformed
+    peer-name `VsockCarrier` address; a peer-name parent address; a relative
+    vsock path, naming the cause; a malformed
     or unspecified `UdpCarrier` bind address; a UDP parent address with an
     unspecified IP or port 0, which no node can be reached at; a parent address
     that belongs to the other carrier, or, for a pair, to its second carrier;
@@ -468,12 +471,20 @@ def test_bad_arguments() -> None:
             Pid("0123abcd")
         with pytest.raises(ValueError):
             VsockCarrier(listen=["bogus"])
-        with pytest.raises(ValueError):
-            VsockCarrier(listen=["hybrid:5000:/tmp/v.sock"])
+        with pytest.raises(ValueError, match="cannot be listened on"):
+            VsockCarrier(listen=["vsock:hybrid:5000:/tmp/v.sock"])
+        with pytest.raises(ValueError, match="cannot be listened on"):
+            VsockCarrier(listen=["vsock:node:a"])
+        with pytest.raises(ValueError, match="is relative"):
+            VsockCarrier(listen=["vsock:unix:relative.sock"])
+        with pytest.raises(ValueError, match="is relative"):
+            Node(
+                alice_id,
+                carrier=VsockCarrier(),
+                parent=(bob_id.pid, "vsock:unix:relative.sock"),
+            )
         with pytest.raises(ValueError, match="peer's name"):
-            VsockCarrier(listen=["node:a"])
-        with pytest.raises(ValueError, match="peer's name"):
-            Node(alice_id, carrier=VsockCarrier(), parent=(bob_id.pid, "node:b"))
+            Node(alice_id, carrier=VsockCarrier(), parent=(bob_id.pid, "vsock:node:b"))
         with pytest.raises(ValueError):
             UdpCarrier(bind="bogus")
         for unspecified in ("0.0.0.0:0", "[::]:0", "[::ffff:0.0.0.0]:0"):
@@ -488,8 +499,10 @@ def test_bad_arguments() -> None:
             with pytest.raises(ValueError, match="specific IP and a non-zero port"):
                 Node(alice_id, parent=(bob_id.pid, unreachable))
         with pytest.raises(ValueError, match="udp://<ip>:<port>"):
-            Node(alice_id, parent=(bob_id.pid, "unix:/tmp/x"))
-        with pytest.raises(ValueError, match="unix:, native:, or hybrid:"):
+            Node(alice_id, parent=(bob_id.pid, "vsock:unix:/tmp/x"))
+        with pytest.raises(
+            ValueError, match="vsock:unix:, vsock:native: or vsock:hybrid:"
+        ):
             Node(
                 alice_id,
                 carrier=VsockCarrier(),
@@ -518,9 +531,11 @@ def test_bad_arguments() -> None:
             Node(
                 alice_id,
                 carrier=(UdpCarrier(), VsockCarrier()),
-                parent=(bob_id.pid, "unix:/tmp/x"),
+                parent=(bob_id.pid, "vsock:unix:/tmp/x"),
             )
-        with pytest.raises(ValueError, match="unix:, native:, or hybrid:"):
+        with pytest.raises(
+            ValueError, match="vsock:unix:, vsock:native: or vsock:hybrid:"
+        ):
             Node(
                 alice_id,
                 carrier=(VsockCarrier(), UdpCarrier()),
@@ -594,7 +609,7 @@ def test_addresses() -> None:
 
     async def scenario(directory: Path) -> None:
         first_id, second_id, bound_id, listener_id, dialer_id = _identities(5)
-        listen = f"unix:{directory}/l"
+        listen = f"vsock:unix:{directory}/l"
         udp = [
             Node(first_id),
             Node(second_id),
@@ -663,7 +678,7 @@ async def _postcard_both_ways(
 def test_postcard_from_alices_child() -> None:
     """Send a postcard from Carol, Alice's child, to Bob through Alice and Relay.
 
-    Relay is the root, on a `VsockCarrier` with a `unix:` listener. Alice's
+    Relay is the root, on a `VsockCarrier` with a `vsock:unix:` listener. Alice's
     carrier is the pair `(VsockCarrier(), UdpCarrier())`, the guest side of the
     guest/host edge: she joins Relay over vsock and serves Carol over loopback
     UDP. Carol joins Alice at Alice's UDP address, and Bob joins Relay. Bob must
@@ -677,7 +692,7 @@ def test_postcard_from_alices_child() -> None:
 
     async def scenario(directory: Path) -> None:
         relay_id, alice_id, carol_id, bob_id = _identities(4)
-        listen = f"unix:{directory}/r"
+        listen = f"vsock:unix:{directory}/r"
         relay = Node(relay_id, carrier=VsockCarrier(listen=[listen]))
         alice = Node(
             alice_id,
@@ -703,9 +718,10 @@ def test_postcard_through_two_relays() -> None:
     Each Relay's carrier is the pair `(UdpCarrier(), VsockCarrier(listen=...))`,
     the host side of the guest/host edge. Relay 1 is the root; Relay 2 joins it
     over UDP. Alice joins Relay 1 and Bob joins Relay 2, each over vsock with a
-    `unix:` endpoint. Bob must see Alice's authenticated PID, and must then reach
-    Alice in the other direction. Without a pair's vsock carrier no one listens
-    at the `unix:` paths; without its UDP carrier Relay 2 can't join Relay 1.
+    `vsock:unix:` endpoint. Bob must see Alice's authenticated PID, and must
+    then reach Alice in the other direction. Without a pair's vsock carrier no
+    one listens at the `vsock:unix:` paths; without its UDP carrier Relay 2
+    can't join Relay 1.
 
     Invariants: CPY-2, CPY-3, CPY-9.
     Registry: `crates/chrysalis-extension/src/lib.rs`.
@@ -713,7 +729,7 @@ def test_postcard_through_two_relays() -> None:
 
     async def scenario(directory: Path) -> None:
         relay1_id, alice_id, relay2_id, bob_id = _identities(4)
-        r1, r2 = f"unix:{directory}/r1", f"unix:{directory}/r2"
+        r1, r2 = f"vsock:unix:{directory}/r1", f"vsock:unix:{directory}/r2"
         relay1 = Node(relay1_id, carrier=(UdpCarrier(), VsockCarrier(listen=[r1])))
         alice = Node(alice_id, carrier=VsockCarrier(), parent=(relay1_id.pid, r1))
         relay2 = Node(
@@ -747,7 +763,7 @@ def test_pair_addresses() -> None:
 
     async def scenario(directory: Path) -> None:
         udp_first_id, vsock_first_id, connecting_id = _identities(3)
-        v1, v2 = f"unix:{directory}/v1", f"unix:{directory}/v2"
+        v1, v2 = f"vsock:unix:{directory}/v1", f"vsock:unix:{directory}/v2"
         udp_first = Node(
             udp_first_id, carrier=(UdpCarrier(), VsockCarrier(listen=[v1]))
         )

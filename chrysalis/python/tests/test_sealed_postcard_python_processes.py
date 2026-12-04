@@ -7,7 +7,7 @@
 """Runs the Python Alice, Relay, and Bob as three processes over Unix sockets.
 
 Each role is a mode of `sealed_postcard.py` on a `VsockCarrier`. Its
-`unix:<path>` addresses use the carrier's Unix-stream mode, as the Rust roles
+`vsock:unix:<path>` addresses use the carrier's Unix-stream mode, as the Rust roles
 do in `test_sealed_postcard_rust_processes.py`.
 """
 
@@ -36,7 +36,7 @@ def test_sealed_postcard_as_three_processes() -> None:
         relay_path = directory / "r"
 
         relay = Role(
-            [binary(), "relay", "--listen", f"unix:{relay_path}"],
+            [binary(), "relay", "--listen", f"vsock:unix:{relay_path}"],
             env=identity_env(directory / "ids" / "relay.pem"),
             log=directory / "relay.log",
         )
@@ -48,7 +48,7 @@ def test_sealed_postcard_as_three_processes() -> None:
                 "--parent-pid",
                 pids["relay"],
                 "--parent",
-                f"unix:{relay_path}",
+                f"vsock:unix:{relay_path}",
                 "--bob-pid",
                 pids["bob"],
             ],
@@ -63,7 +63,7 @@ def test_sealed_postcard_as_three_processes() -> None:
                 "--parent-pid",
                 pids["relay"],
                 "--parent",
-                f"unix:{relay_path}",
+                f"vsock:unix:{relay_path}",
                 "--alice-pid",
                 pids["alice"],
             ],

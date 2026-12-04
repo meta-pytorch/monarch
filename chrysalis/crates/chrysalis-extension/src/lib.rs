@@ -51,8 +51,8 @@
 //! its VMs.
 //!
 //! `DatagramSocketSet` receives from both carriers. When sending, the
-//! destination address selects UDP or vsock. `node:`, `unix:`, `native:`, and
-//! `hybrid:` addresses all select the vsock carrier.
+//! destination address selects UDP or vsock. Every `vsock:` address selects the
+//! vsock carrier.
 //!
 //! Cancelling a Python awaitable drops its Rust future. Work already completed
 //! by that operation is not undone.
@@ -79,7 +79,7 @@
 //!   specific IP and a non-zero port for UDP, and Unix, native-vsock, or
 //!   hybrid-vsock for vsock. A pair node joins its parent over its primary, by
 //!   that carrier's rule. The child requires its parent to authenticate as the
-//!   configured PID. `node:` values name connected peers and are not
+//!   configured PID. `vsock:node:` values name connected peers and are not
 //!   caller-supplied addresses.
 //! - **CPY-4 (stream behavior):** A stream's send and receive sides have
 //!   separate locks, so one read and one send can run together while calls in
@@ -143,6 +143,9 @@ use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use chrysalis::VsockDatagramAddr;
 use chrysalis::VsockDatagramSocket;
+use chrysalis::VsockDialAddr;
+use chrysalis::VsockListenAddr;
+use chrysalis::VsockNodeName;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::exceptions::PyTypeError;
@@ -200,6 +203,19 @@ fn chrysalis_error(error: impl Display) -> PyErr {
 /// Wraps a displayable input-validation failure as Python `ValueError`.
 fn value_error(error: impl Display) -> PyErr {
     PyValueError::new_err(error.to_string())
+}
+
+/// Wraps an input-validation failure as Python `ValueError`, naming each
+/// cause in its source chain, so a caller sees why a nested part was rejected.
+fn value_error_with_causes(error: &(dyn std::error::Error + 'static)) -> PyErr {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    PyValueError::new_err(message)
 }
 
 /// A validated, complete Chrysalis process identifier exposed to Python.
@@ -352,44 +368,15 @@ fn parse_pid(text: &str) -> PyResult<Pid> {
         .ok_or_else(|| PyValueError::new_err(format!("a PID has 32 hex digits, not {text:?}")))
 }
 
-/// Parses a caller-supplied vsock address and rejects `node:` peer labels.
+/// Parses a vsock address a node can listen on.
 ///
-/// `VsockDatagramAddr` owns the address syntax. This binding owns which
-/// variants Python callers may supply.
-fn vsock_address(text: &str) -> PyResult<VsockDatagramAddr> {
-    // CPY-3, CPY-7: parse caller-supplied addresses and reject peer names.
-    let address = text.parse().map_err(value_error)?;
-    match address {
-        VsockDatagramAddr::Node(_) => Err(PyValueError::new_err(format!(
-            "{text:?} is a peer's name, not an address"
-        ))),
-        address => Ok(address),
-    }
-}
-
-/// Parses a vsock carrier address a node can listen on.
-///
-/// Hybrid addresses are dial-only, so only Unix and native addresses are
-/// accepted.
-fn vsock_listen_address(text: &str) -> PyResult<VsockDatagramAddr> {
-    // CPY-3: hybrid addresses are dial-only.
-    match vsock_address(text)? {
-        VsockDatagramAddr::Hybrid { .. } => Err(PyValueError::new_err(format!(
-            "cannot listen on {text:?}: use a unix: or native: address"
-        ))),
-        address => Ok(address),
-    }
-}
-
-/// Returns the canonical text stored in a vsock [`DatagramAddr`].
-///
-/// Addresses parsed from Python text already have nonempty UTF-8 paths, the
-/// only conditions this conversion can reject.
-fn vsock_address_text(address: &VsockDatagramAddr) -> PyResult<String> {
-    let address = DatagramAddr::try_from(address).map_err(chrysalis_error)?;
-    std::str::from_utf8(address.opaque())
-        .map(str::to_owned)
-        .map_err(chrysalis_error)
+/// `VsockListenAddr` owns the syntax and admits only Unix and native
+/// listeners, with an absolute Unix path; a hybrid address is dial-only and a
+/// `node:` value names a connected peer.
+fn vsock_listen_address(text: &str) -> PyResult<VsockListenAddr> {
+    // CPY-3, CPY-7: the listen type rejects peer names and dial-only forms.
+    text.parse::<VsockListenAddr>()
+        .map_err(|error| value_error_with_causes(&error))
 }
 
 /// Parses a UDP node's parent address, `udp://<ip>:<port>`.
@@ -412,16 +399,22 @@ fn udp_parent_address(text: &str) -> PyResult<DatagramAddr> {
     Ok(DatagramAddr::from(address))
 }
 
-/// Parses a `VsockCarrier` node's parent address: `unix:`, `native:` or
-/// `hybrid:`.
+/// Parses a `VsockCarrier` node's parent address, a vsock dial address:
+/// `vsock:unix:`, `vsock:native:` or `vsock:hybrid:`. A Unix or hybrid path
+/// must be absolute.
 fn vsock_parent_address(text: &str) -> PyResult<DatagramAddr> {
-    // CPY-3, CPY-7: a vsock node can't join a parent over UDP.
+    // CPY-3, CPY-7: a vsock node can't join a parent over UDP or at a peer's
+    // name; the dial type rejects names.
     if text.starts_with(UdpDatagramAddr::PREFIX) {
         return Err(PyValueError::new_err(format!(
-            "a VsockCarrier node's parent address starts with unix:, native:, or hybrid:, not {text:?}"
+            "a VsockCarrier node's parent address is {prefix}unix:, {prefix}native: or {prefix}hybrid:, not {text:?}",
+            prefix = VsockDatagramAddr::PREFIX
         )));
     }
-    DatagramAddr::try_from(&vsock_address(text)?).map_err(value_error)
+    let address = text
+        .parse::<VsockDialAddr>()
+        .map_err(|error| value_error_with_causes(&error))?;
+    Ok(DatagramAddr::from(&VsockDatagramAddr::Dial(address)))
 }
 
 /// Builds the configuration used when a new node joins a parent.
@@ -495,16 +488,16 @@ impl PyUdpCarrier {
 #[derive(Clone)]
 struct PyVsockCarrier {
     /// Parsed listen addresses. `Node.addresses` reports their canonical text.
-    listen: Vec<VsockDatagramAddr>,
+    listen: Vec<VsockListenAddr>,
 }
 
 #[pymethods]
 impl PyVsockCarrier {
     /// Describes a carrier that accepts connections at `listen`.
     ///
-    /// Each address is `unix:<path>` or `native:<cid>:<port>`. With none, the
-    /// node only connects to its parent. Any other address raises Python
-    /// `ValueError`.
+    /// Each address is `vsock:unix:<path>`, with an absolute path, or
+    /// `vsock:native:<cid>:<port>`. With none, the node only connects to its
+    /// parent. Any other address raises Python `ValueError`.
     #[new]
     // PyO3 evaluates `Vec::new()` for each call, so callers do not share a
     // mutable default.
@@ -582,15 +575,10 @@ impl OneCarrier {
 /// Binds a vsock carrier's socket, named after the node's PID, and returns it
 /// with its listen addresses in canonical form.
 fn bind_vsock(vsock: &PyVsockCarrier, pid: Pid) -> PyResult<(VsockDatagramSocket, Vec<String>)> {
-    // Format every reported address before binding opens any listener, so a
-    // conversion error leaves no carrier resources.
-    let addresses = vsock
-        .listen
-        .iter()
-        .map(vsock_address_text)
-        .collect::<PyResult<_>>()?;
-    let name = PidPrefix::from(pid).to_string();
-    let socket = VsockDatagramSocket::bind(&name, &vsock.listen).map_err(chrysalis_error)?;
+    let addresses = vsock.listen.iter().map(ToString::to_string).collect();
+    let name =
+        VsockNodeName::try_from(PidPrefix::from(pid).to_string()).map_err(chrysalis_error)?;
+    let socket = VsockDatagramSocket::bind(name, &vsock.listen).map_err(chrysalis_error)?;
     Ok((socket, addresses))
 }
 
@@ -756,7 +744,7 @@ impl PyNode {
     /// nodes dial it there. A `VsockCarrier` node has its listen addresses in
     /// canonical form, or none if it only connects. How another node dials a
     /// vsock listener depends on the deployment: a host reaches a guest's
-    /// `native:` listener through a `hybrid:` address. A pair node has its
+    /// `vsock:native:` listener through a `vsock:hybrid:` address. A pair node has its
     /// first carrier's addresses, then its second's.
     #[getter]
     fn addresses(&self) -> Vec<String> {

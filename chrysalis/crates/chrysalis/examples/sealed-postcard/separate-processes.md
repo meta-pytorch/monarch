@@ -35,7 +35,7 @@ for what each argument means.
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/bob.pem") \
   cargo run --example sealed-postcard -- bob \
     --parent-pid "$relay_pid" \
-    --parent "unix:$sealed_postcard_dir/r" \
+    --parent "vsock:unix:$sealed_postcard_dir/r" \
     --alice-pid "$alice_pid"
 ```
 
@@ -49,7 +49,7 @@ In the Relay pane, run the command below. See the
 ```sh
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/relay.pem") \
   cargo run --example sealed-postcard -- relay \
-    --listen "unix:$sealed_postcard_dir/r"
+    --listen "vsock:unix:$sealed_postcard_dir/r"
 ```
 
 Relay listens for Alice and Bob, and Bob's retrying parent link connects.
@@ -63,7 +63,7 @@ In the Alice pane, run the command below. See the
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/alice.pem") \
   cargo run --example sealed-postcard -- alice \
     --parent-pid "$relay_pid" \
-    --parent "unix:$sealed_postcard_dir/r" \
+    --parent "vsock:unix:$sealed_postcard_dir/r" \
     --bob-pid "$bob_pid"
 ```
 

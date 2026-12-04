@@ -30,7 +30,7 @@
 //!     ├─ unixgram  UnixDatagramAddr      unix:///tmp/bob.sock
 //!     │            bytes: /tmp/bob.sock
 //!     │
-//!     ├─ vsock     VsockDatagramAddr     native:2:5001
+//!     ├─ vsock     VsockDatagramAddr     vsock:native:2:5001
 //!     │            bytes: native:2:5001
 //!     │
 //!     └─ inproc    InprocAddr            assigned within the process
@@ -140,11 +140,39 @@ pub use chrysalis_transport::VMADDR_CID_ANY;
 #[cfg(target_os = "linux")]
 pub use chrysalis_transport::VMADDR_CID_HOST;
 #[cfg(target_os = "linux")]
+pub use chrysalis_transport::VMADDR_PORT_ANY;
+#[cfg(target_os = "linux")]
 pub use chrysalis_transport::VSOCK_SCHEME;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockCid;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockCidError;
 #[cfg(target_os = "linux")]
 pub use chrysalis_transport::VsockDatagramAddr;
 #[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockDatagramAddrError;
+#[cfg(target_os = "linux")]
 pub use chrysalis_transport::VsockDatagramSocket;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockDialAddr;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockDialAddrError;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockFormError;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockListenAddr;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockListenAddrError;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockListenCid;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockNodeName;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockNodeNameError;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockPort;
+#[cfg(target_os = "linux")]
+pub use chrysalis_transport::VsockPortError;
 pub use chrysalis_transport::certificate_pid;
 pub use chrysalis_transport::describe_datagram_addr;
 pub use node::Node;

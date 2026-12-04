@@ -16,10 +16,10 @@ namespace root, and forwards their encrypted datagrams. Alice
 and Bob each dial host vsock port 5001, and Firecracker delivers each
 connection to Relay's Unix listener for that VM:
 
-    VM A                          host                           VM B
-    Alice                         Relay                          Bob
-    dials native:2:5001  --> listens on unix:<uds_A>_5001
-                             listens on unix:<uds_B>_5001 <-- dials native:2:5001
+    VM A                                host                                 VM B
+    Alice                               Relay                                Bob
+    dials vsock:native:2:5001  --> listens on vsock:unix:<uds_A>_5001
+                                   listens on vsock:unix:<uds_B>_5001 <-- dials vsock:native:2:5001
 
 Build inputs
 ------------
@@ -453,8 +453,8 @@ async def _start_roles(
     _say("starting Relay on the host")
     # Relay is the namespace root. Listen where Firecracker A and B will
     # connect Alice's and Bob's guest-to-host traffic.
-    relay_args = ["--listen", f"unix:{alice_vm.uds}_{RELAY_PORT}"]
-    relay_args += ["--listen", f"unix:{bob_vm.uds}_{RELAY_PORT}"]
+    relay_args = ["--listen", f"vsock:unix:{alice_vm.uds}_{RELAY_PORT}"]
+    relay_args += ["--listen", f"vsock:unix:{bob_vm.uds}_{RELAY_PORT}"]
     relay = await _Relay.start(
         _host_program(inputs.roles),
         relay_args,
@@ -472,7 +472,7 @@ async def _start_roles(
         "--parent-pid",
         pids["relay"],
         "--parent",
-        f"native:2:{RELAY_PORT}",
+        f"vsock:native:2:{RELAY_PORT}",
     ]
     # Tell Alice which Chrysalis identity belongs to Bob.
     alice += ["--bob-pid", pids["bob"]]
@@ -487,7 +487,13 @@ async def _start_roles(
     owners.append(bob_vm)
     # CID 2 means the host. Firecracker B bridges this connection to Relay's
     # Unix listener above; Bob requires that peer to authenticate as Relay.
-    bob = ["bob", "--parent-pid", pids["relay"], "--parent", f"native:2:{RELAY_PORT}"]
+    bob = [
+        "bob",
+        "--parent-pid",
+        pids["relay"],
+        "--parent",
+        f"vsock:native:2:{RELAY_PORT}",
+    ]
     # Alice is the end-to-end peer; Relay forwards their encrypted traffic.
     bob += ["--alice-pid", pids["alice"]]
     await bob_vm.boot(

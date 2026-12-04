@@ -118,10 +118,11 @@ impl fmt::Debug for DatagramAddr {
 ///
 /// A UDP address prints as `udp://<ip>:<port>` and a Unix datagram address as
 /// `unix://<path>`, whatever their role, so a wildcard, port 0 or a received
-/// source prints as it is. An address that does not decode, or one of another
-/// scheme, prints as `<scheme>://` followed by its bytes in hexadecimal. The
-/// output is for people: it drops IPv6 flow information and replaces path
-/// bytes that are not UTF-8, and nothing parses it back.
+/// source prints as it is. A vsock address prints in its `vsock:` text. An
+/// address that does not decode, or one of another scheme, prints as
+/// `<scheme>://` followed by its bytes in hexadecimal. The output is for
+/// people: it drops IPv6 flow information and replaces path bytes that are
+/// not UTF-8, and nothing parses it back.
 pub fn describe_datagram_addr(address: &DatagramAddr) -> String {
     match address.scheme() {
         "udp" => match crate::udp::decode_udp_addr(address) {
@@ -138,6 +139,11 @@ pub fn describe_datagram_addr(address: &DatagramAddr) -> String {
                 std::path::Path::new(std::ffi::OsStr::from_bytes(address.opaque())).display()
             )
         }
+        #[cfg(target_os = "linux")]
+        crate::VSOCK_SCHEME => crate::VsockDatagramAddr::try_from(address).map_or_else(
+            |_| describe_opaque_addr(address),
+            |address| address.to_string(),
+        ),
         _ => describe_opaque_addr(address),
     }
 }
@@ -341,5 +347,22 @@ mod tests {
         ] {
             assert_eq!(describe_datagram_addr(&address), expected);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn describes_vsock_addresses_in_their_text() {
+        assert_eq!(
+            describe_datagram_addr(&DatagramAddr::new("vsock", &b"node:a"[..])),
+            "vsock:node:a"
+        );
+        assert_eq!(
+            describe_datagram_addr(&DatagramAddr::new("vsock", &b"native:2:5001"[..])),
+            "vsock:native:2:5001"
+        );
+        assert_eq!(
+            describe_datagram_addr(&DatagramAddr::new("vsock", &b"native:4294967295:5000"[..])),
+            "vsock://6e61746976653a343239343936373239353a35303030"
+        );
     }
 }

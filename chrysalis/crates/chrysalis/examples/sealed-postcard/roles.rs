@@ -62,6 +62,9 @@ use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
 use chrysalis::VsockDatagramAddr;
 use chrysalis::VsockDatagramSocket;
+use chrysalis::VsockDialAddr;
+use chrysalis::VsockListenAddr;
+use chrysalis::VsockNodeName;
 use tokio::io::AsyncWriteExt as _;
 
 use super::ACKNOWLEDGEMENT;
@@ -147,13 +150,14 @@ pub(crate) struct NamedIdentity {
 /// carrier replies and authenticated process identity aligned.
 pub(crate) fn carrier(
     identity: &QuicIdentity,
-    listen: &[VsockDatagramAddr],
+    listen: &[VsockListenAddr],
 ) -> io::Result<Arc<VsockDatagramSocket>> {
     // VsockDatagramSocket takes the name without the `node:` prefix.
-    let name = PidPrefix::from(identity.pid()).to_string();
+    let name = VsockNodeName::try_from(PidPrefix::from(identity.pid()).to_string())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     // Alice and Bob pass this shared socket directly to their Node. Relay first
     // wraps it in ObservedSocket so the Node's traffic can also be inspected.
-    Ok(Arc::new(VsockDatagramSocket::bind(&name, listen)?))
+    Ok(Arc::new(VsockDatagramSocket::bind(name, listen)?))
 }
 
 /// Creates Alice, Relay, and Bob's identity-bundle files.
@@ -196,7 +200,7 @@ struct ParentLink {
     /// PID the child requires the parent to authenticate as.
     pid: Pid,
     /// Carrier destination the child uses to reach the parent.
-    address: VsockDatagramAddr,
+    address: VsockDialAddr,
 }
 
 /// Creates Alice's or Bob's Chrysalis node as Relay's child.
@@ -209,10 +213,10 @@ fn create_node(identity: QuicIdentity, parent: ParentLink) -> io::Result<(Node, 
     let socket = carrier(&identity, &[])?;
     // Retain the logical address for reports before the socket moves into Node.
     let advertised = socket.local_addr().clone();
-    // VsockDatagramAddr is the structured, vsock-specific form used by the CLI.
+    // VsockDialAddr is the structured, vsock-specific form used by the CLI.
     // Nameserver configuration is carrier-neutral, so encode it as a
     // DatagramAddr with scheme `vsock` and the corresponding address bytes.
-    let parent_address = DatagramAddr::try_from(&parent.address)?;
+    let parent_address = DatagramAddr::from(&VsockDatagramAddr::Dial(parent.address));
     // One ParentEndpoint is one possible path for both control traffic and
     // application traffic to the parent. The API accepts several fallback
     // paths; this example supplies one.
@@ -300,7 +304,7 @@ async fn wait_until_pooled(node: &Node, pid: Pid) -> io::Result<()> {
 pub(crate) async fn run_alice(
     identity: QuicIdentity,
     parent_pid: Pid,
-    parent: VsockDatagramAddr,
+    parent: VsockDialAddr,
     bob: Pid,
 ) -> io::Result<AliceReport> {
     let (node, advertised) = create_node(
@@ -469,10 +473,7 @@ impl Relay {
     ///
     /// Returning means Relay's node is running and Alice and Bob can connect.
     /// [`Self::serve`] owns the later serving and shutdown phase.
-    pub(crate) fn start(
-        identity: QuicIdentity,
-        listen: Vec<VsockDatagramAddr>,
-    ) -> io::Result<Self> {
+    pub(crate) fn start(identity: QuicIdentity, listen: Vec<VsockListenAddr>) -> io::Result<Self> {
         // Bind every address where Alice and Bob may connect. Name the logical
         // carrier from Relay's certificate-derived PID.
         let carrier = carrier(&identity, &listen)?;
@@ -574,7 +575,7 @@ impl Bob {
     pub(crate) fn start(
         identity: QuicIdentity,
         parent_pid: Pid,
-        parent: VsockDatagramAddr,
+        parent: VsockDialAddr,
         alice: Pid,
     ) -> io::Result<Self> {
         // ParentLink pins Relay's authenticated PID to the address Bob dials.
@@ -738,6 +739,7 @@ mod tests {
     use std::sync::atomic::AtomicU64;
     use std::sync::atomic::Ordering;
 
+    use chrysalis::UnixSocketPath;
     use tokio::sync::oneshot;
 
     use super::*;
@@ -756,8 +758,13 @@ mod tests {
     }
 
     fn node_address(pid: Pid) -> DatagramAddr {
-        DatagramAddr::try_from(&VsockDatagramAddr::Node(PidPrefix::from(pid).to_string()))
-            .expect("node address")
+        DatagramAddr::from(&VsockDatagramAddr::Node(
+            VsockNodeName::try_from(PidPrefix::from(pid).to_string()).expect("node name"),
+        ))
+    }
+
+    fn unix_stream(path: &std::path::Path) -> UnixSocketPath {
+        UnixSocketPath::try_from(path).expect("socket path")
     }
 
     #[test]
@@ -801,7 +808,7 @@ mod tests {
         let bob = Bob::start(
             bob_identity,
             relay_pid,
-            VsockDatagramAddr::Unix(relay_path.clone()),
+            VsockDialAddr::UnixStream(unix_stream(&relay_path)),
             alice_pid,
         )
         .expect("start Bob");
@@ -811,13 +818,16 @@ mod tests {
         let alice_task = tokio::spawn(run_alice(
             alice_identity,
             relay_pid,
-            VsockDatagramAddr::Unix(relay_path.clone()),
+            VsockDialAddr::UnixStream(unix_stream(&relay_path)),
             bob_pid,
         ));
         assert!(!relay_path.exists(), "Relay must not be listening yet");
 
-        let relay = Relay::start(relay_identity, vec![VsockDatagramAddr::Unix(relay_path)])
-            .expect("start Relay");
+        let relay = Relay::start(
+            relay_identity,
+            vec![VsockListenAddr::UnixStream(unix_stream(&relay_path))],
+        )
+        .expect("start Relay");
         let (stop_relay, relay_stop) = oneshot::channel();
         let relay_task = tokio::spawn(relay.serve(stop(relay_stop)));
 

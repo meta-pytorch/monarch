@@ -23,7 +23,7 @@ use tokio::io::unix::AsyncFd;
 
 /// The reserved AF_VSOCK context ID for a guest's host.
 ///
-/// A guest connects to `native:2:<port>` to reach a service on its host.
+/// A guest connects to `vsock:native:2:<port>` to reach a service on its host.
 pub const VMADDR_CID_HOST: u32 = 2;
 
 /// The AF_VSOCK wildcard context ID used when binding a listener.
@@ -31,6 +31,12 @@ pub const VMADDR_CID_HOST: u32 = 2;
 /// It lets a guest listen without knowing the CID assigned to it by the VMM.
 /// It is a bind address, not a peer to dial.
 pub const VMADDR_CID_ANY: u32 = u32::MAX;
+
+/// The AF_VSOCK wildcard port, which asks the kernel to choose a port.
+///
+/// Nothing reads the chosen port back to advertise it, so no vsock address
+/// admits this port.
+pub const VMADDR_PORT_ANY: u32 = u32::MAX;
 
 /// Allocates the native AF_VSOCK descriptor used by [`native_listen`] and
 /// [`native_connect`].

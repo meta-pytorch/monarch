@@ -5,10 +5,10 @@ The [hello-world tutorial](README.md) and its separate-processes sections run Py
 ## What runs where
 
 ```text
-  VM A                         host                                     VM B
-  Alice                        Relay (namespace root)                   Bob
-  dials native:2:5001  ---->   listens on unix:<run>/a/v.sock_5001
-                               listens on unix:<run>/b/v.sock_5001  <----  dials native:2:5001
+  VM A                               host                                           VM B
+  Alice                              Relay (namespace root)                         Bob
+  dials vsock:native:2:5001  ---->   listens on vsock:unix:<run>/a/v.sock_5001
+                                     listens on vsock:unix:<run>/b/v.sock_5001  <----  dials vsock:native:2:5001
 ```
 
 Alice, Relay and Bob are the modes of [`examples/sealed_postcard.py`](examples/sealed_postcard.py), the same program the separate-processes section runs. The VMs have no network interface: their only link is vsock to the host. When Alice or Bob dials the host (CID 2) on port 5001, that VM's Firecracker connects them to `v.sock_5001` beside the VM's `v.sock`, where Relay listens.
@@ -98,21 +98,21 @@ The control pane reports each stage as the demo:
 
    ```sh
    sealed_postcard relay \
-     --listen "unix:$sealed_postcard_dir/a/v.sock_5001" \
-     --listen "unix:$sealed_postcard_dir/b/v.sock_5001"
+     --listen "vsock:unix:$sealed_postcard_dir/a/v.sock_5001" \
+     --listen "vsock:unix:$sealed_postcard_dir/b/v.sock_5001"
    ```
 
    Relay's pane shows the address of each listener:
 
    ```text
-   relay address unix:/tmp/chr-fc-ab12cd/a/v.sock_5001
-   relay address unix:/tmp/chr-fc-ab12cd/b/v.sock_5001
+   relay address vsock:unix:/tmp/chr-fc-ab12cd/a/v.sock_5001
+   relay address vsock:unix:/tmp/chr-fc-ab12cd/b/v.sock_5001
    ```
 
 3. boots VM A, whose agent runs Alice:
 
    ```sh
-   sealed_postcard alice --parent-pid <relay's PID> --parent native:2:5001 \
+   sealed_postcard alice --parent-pid <relay's PID> --parent vsock:native:2:5001 \
      --bob-pid <bob's PID>
    ```
 
@@ -120,7 +120,7 @@ The control pane reports each stage as the demo:
 4. boots VM B, whose agent runs Bob:
 
    ```sh
-   sealed_postcard bob --parent-pid <relay's PID> --parent native:2:5001 \
+   sealed_postcard bob --parent-pid <relay's PID> --parent vsock:native:2:5001 \
      --alice-pid <alice's PID>
    ```
 

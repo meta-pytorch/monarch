@@ -79,6 +79,10 @@ use chrysalis::RecvStream;
 use chrysalis::Resolution;
 use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
+#[cfg(target_os = "linux")]
+use chrysalis::VsockDialAddr;
+#[cfg(target_os = "linux")]
+use chrysalis::VsockListenAddr;
 use clap::Parser;
 use clap::Subcommand;
 use observed_socket::DatagramDirection;
@@ -168,8 +172,8 @@ enum Command {
         #[arg(long)]
         parent_pid: RolePid,
         /// Carrier destination for Alice's parent link to Relay. Locally this
-        /// names Relay's Unix listener; in a VM, `native:2:5001` reaches Relay
-        /// on the host.
+        /// names Relay's Unix listener; in a VM, `vsock:native:2:5001` reaches
+        /// Relay on the host.
         #[arg(long)]
         parent: String,
         /// Bob's certificate-derived PID from the `identities` output. Bob's
@@ -182,7 +186,8 @@ enum Command {
     /// Run Relay, the namespace root, until Ctrl-C or SIGTERM.
     Relay {
         /// Text-form carrier addresses where children can connect, such as
-        /// `unix:/tmp/sealed-postcard/r` or `native:4294967295:5001`.
+        /// `vsock:unix:/tmp/sealed-postcard/r` or
+        /// `vsock:native:4294967295:5001`.
         #[arg(long, required = true)]
         listen: Vec<String>,
     },
@@ -192,8 +197,8 @@ enum Command {
         #[arg(long)]
         parent_pid: RolePid,
         /// Carrier destination for Bob's parent link to Relay. Locally this
-        /// names Relay's Unix listener; in a VM, `native:2:5001` reaches Relay
-        /// on the host.
+        /// names Relay's Unix listener; in a VM, `vsock:native:2:5001` reaches
+        /// Relay on the host.
         #[arg(long)]
         parent: String,
         /// Alice's PID. Bob checks that every application stream came from her.
@@ -212,7 +217,15 @@ async fn main() {
         }
     };
     if let Err(error) = result {
-        eprintln!("sealed-postcard: {error}");
+        // Name each cause, so an address error says which part was rejected.
+        let mut message = error.to_string();
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            message.push_str(": ");
+            message.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        eprintln!("sealed-postcard: {message}");
         process::exit(1);
     }
 }
@@ -257,12 +270,18 @@ fn run_identities_mode(out: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Wraps an address parse error as an [`io::ErrorKind::InvalidInput`] error.
+#[cfg(target_os = "linux")]
+fn invalid_input(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, error)
+}
+
 /// Runs Alice until the postcard and echo-stream exchange completes.
 ///
 /// Alice connects to Relay at `parent`, requiring Relay's `parent_pid`.
 #[cfg(target_os = "linux")]
 async fn run_alice_mode(parent_pid: RolePid, parent: String, bob_pid: RolePid) -> io::Result<()> {
-    let parent = parent.parse()?;
+    let parent = parent.parse::<VsockDialAddr>().map_err(invalid_input)?;
     let parent_pid = parent_pid.pid();
     let bob = bob_pid.pid();
     // `run_alice` owns Alice's complete lifecycle: it creates her parent link
@@ -286,11 +305,11 @@ async fn run_alice_mode(parent_pid: RolePid, parent: String, bob_pid: RolePid) -
 #[cfg(target_os = "linux")]
 async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
     // Relay may listen on more than one carrier endpoint. The local and VM
-    // demos use Unix addresses here. Parse them as VsockDatagramAddr values;
-    // binding accepts only the Unix and Native variants.
+    // demos use Unix addresses here. Parse them as VsockListenAddr values,
+    // which admit only the Unix and native forms.
     let listen = listen
         .into_iter()
-        .map(|address| address.parse())
+        .map(|address| address.parse::<VsockListenAddr>().map_err(invalid_input))
         .collect::<io::Result<Vec<_>>>()?;
     // Install both signal handlers before starting Relay. If either handler
     // cannot be installed, no node or background task has been created yet.
@@ -332,7 +351,7 @@ async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
 /// reports the streams he served.
 #[cfg(target_os = "linux")]
 async fn run_bob_mode(parent_pid: RolePid, parent: String, alice_pid: RolePid) -> io::Result<()> {
-    let parent = parent.parse()?;
+    let parent = parent.parse::<VsockDialAddr>().map_err(invalid_input)?;
     let parent_pid = parent_pid.pid();
     let alice = alice_pid.pid();
     // Install both signal handlers before starting Bob. If either handler
