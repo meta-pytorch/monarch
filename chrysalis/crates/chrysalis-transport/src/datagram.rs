@@ -133,7 +133,8 @@ pub fn describe_datagram_addr(address: &DatagramAddr) -> String {
             use std::os::unix::ffi::OsStrExt as _;
 
             format!(
-                "unix://{}",
+                "{}{}",
+                crate::UnixDatagramAddr::PREFIX,
                 std::path::Path::new(std::ffi::OsStr::from_bytes(address.opaque())).display()
             )
         }

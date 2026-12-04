@@ -49,7 +49,9 @@ use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
 use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
+use chrysalis::UnixDatagramAddr;
 use chrysalis::UnixDatagramSocket;
+use chrysalis::UnixSocketPath;
 use clap::Args;
 use clap::ValueEnum;
 use futures::StreamExt;
@@ -299,17 +301,17 @@ enum ParentTarget {
 enum CarrierAddr {
     #[display("{_0}")]
     Udp(UdpDatagramAddr),
-    #[display("unix://{}", _0.display())]
-    Unix(PathBuf),
+    #[display("{_0}")]
+    Unix(UnixDatagramAddr),
 }
 
 mod worker_bind {
     use std::net::SocketAddr;
-    use std::path::PathBuf;
     use std::str::FromStr;
 
     use anyhow::Context;
     use chrysalis::UdpDatagramAddr;
+    use chrysalis::UnixDatagramAddr;
 
     /// A worker's UDP bind request.
     ///
@@ -345,8 +347,8 @@ mod worker_bind {
     pub(super) enum WorkerBind {
         #[display("{}{_0}", UdpDatagramAddr::PREFIX)]
         Udp(UdpBind),
-        #[display("unix://{}", _0.display())]
-        Unix(PathBuf),
+        #[display("{_0}")]
+        Unix(UnixDatagramAddr),
     }
 
     impl FromStr for WorkerBind {
@@ -359,13 +361,13 @@ mod worker_bind {
                     .context("invalid UDP address")?;
                 return UdpBind::try_from(address).map(Self::Udp);
             }
-            if let Some(path) = value.strip_prefix("unix://") {
-                anyhow::ensure!(!path.is_empty(), "Unix address requires a path");
-                return Ok(Self::Unix(path.into()));
+            if value.starts_with(UnixDatagramAddr::PREFIX) {
+                return Ok(Self::Unix(value.parse()?));
             }
             anyhow::bail!(
-                "carrier address must use {} or unix://",
-                UdpDatagramAddr::PREFIX
+                "carrier address must use {} or {}",
+                UdpDatagramAddr::PREFIX,
+                UnixDatagramAddr::PREFIX
             )
         }
     }
@@ -417,7 +419,7 @@ impl CarrierAddr {
     fn datagram_addr(&self) -> DatagramAddr {
         match self {
             Self::Udp(address) => DatagramAddr::from(*address),
-            Self::Unix(path) => UnixDatagramSocket::datagram_addr(path),
+            Self::Unix(address) => DatagramAddr::from(address.clone()),
         }
     }
 }
@@ -429,15 +431,13 @@ impl FromStr for CarrierAddr {
         if value.starts_with(UdpDatagramAddr::PREFIX) {
             return Ok(Self::Udp(value.parse()?));
         }
-        if let Some(path) = value.strip_prefix("unix://") {
-            if path.is_empty() {
-                anyhow::bail!("Unix address requires a path");
-            }
-            return Ok(Self::Unix(path.into()));
+        if value.starts_with(UnixDatagramAddr::PREFIX) {
+            return Ok(Self::Unix(value.parse()?));
         }
         anyhow::bail!(
-            "carrier address must use {} or unix://",
-            UdpDatagramAddr::PREFIX
+            "carrier address must use {} or {}",
+            UdpDatagramAddr::PREFIX,
+            UnixDatagramAddr::PREFIX
         )
     }
 }
@@ -545,6 +545,8 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
         ranks.end,
         args.topology.as_str(),
     );
+    let runtime_dir = task_runtime_dir(&std::env::temp_dir(), task_id, std::process::id())?;
+    let sockets = TaskSockets::new(args.topology, &runtime_dir, ranks.clone())?;
 
     let root_socket = if same_hostname(&local_hostname, &hosts[0]) {
         match UdpSocket::bind(root_address.socket_addr()).await {
@@ -566,23 +568,20 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
     } else {
         None
     };
-    let runtime_dir =
-        std::env::temp_dir().join(format!("chrysalis-scale-{task_id}-{}", std::process::id()));
     tokio::fs::create_dir(&runtime_dir)
         .await
         .with_context(|| format!("create task runtime directory {}", runtime_dir.display()))?;
     let root_parent = ParentTarget::Discover(CarrierAddr::Udp(root_address));
-    let head_path = runtime_dir.join("head.sock");
     let local_node = async {
-        match (args.topology, root_socket) {
-            (Topology::TaskHead, Some(socket)) => Ok(Some(
+        match (&sockets, root_socket) {
+            (TaskSockets::TaskHead { head, .. }, Some(socket)) => Ok(Some(
                 create_local_node(LocalNodeArgs {
                     rank: ranks.start,
                     level: 0,
                     role: NodeRole::Root,
                     topology: args.topology,
                     socket,
-                    unix_path: Some(&head_path),
+                    unix_path: Some(head.socket_path().as_path()),
                     parent: None,
                     database_dir: database_dir.as_deref(),
                     task: &task,
@@ -590,7 +589,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                 })
                 .await?,
             )),
-            (Topology::TaskHead, None) => {
+            (TaskSockets::TaskHead { head, .. }, None) => {
                 let socket = UdpSocket::bind(local_bind_address.socket_addr())
                     .await
                     .context("bind task-head UDP carrier")?;
@@ -601,7 +600,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                         role: NodeRole::Head,
                         topology: args.topology,
                         socket,
-                        unix_path: Some(&head_path),
+                        unix_path: Some(head.socket_path().as_path()),
                         parent: Some(&root_parent),
                         database_dir: database_dir.as_deref(),
                         task: &task,
@@ -610,7 +609,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                     .await?,
                 ))
             }
-            (Topology::Flat, Some(socket)) => Ok(Some(
+            (TaskSockets::Flat, Some(socket)) => Ok(Some(
                 create_local_node(LocalNodeArgs {
                     rank: ranks.start,
                     level: 0,
@@ -625,7 +624,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                 })
                 .await?,
             )),
-            (Topology::Flat, None) => Ok(None),
+            (TaskSockets::Flat, None) => Ok(None),
         }
     }
     .await;
@@ -638,31 +637,31 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
             return Err(error);
         }
     };
-    let worker_specs = match args.topology {
-        Topology::TaskHead => {
-            let head = local_node
+    let worker_specs = match sockets {
+        TaskSockets::TaskHead { head, workers } => {
+            let local = local_node
                 .as_ref()
                 .expect("task-head topology always creates a local head");
             let parent = ParentTarget::Pinned {
-                pid: head.node.pid(),
-                address: CarrierAddr::Unix(head_path.clone()),
+                pid: local.node.pid(),
+                address: CarrierAddr::Unix(head),
             };
-            let level = if head.is_root { 1 } else { 2 };
+            let level = if local.is_root { 1 } else { 2 };
             make_worker_specs(
-                ranks.start + 1..ranks.end,
                 level,
                 &runtime_dir,
-                |rank| WorkerBind::Unix(runtime_dir.join(format!("node-{rank}.sock"))),
+                workers
+                    .into_iter()
+                    .map(|(rank, address)| (rank, WorkerBind::Unix(address))),
                 parent,
             )
         }
-        Topology::Flat => {
+        TaskSockets::Flat => {
             let start = ranks.start + usize::from(local_node.is_some());
             make_worker_specs(
-                start..ranks.end,
                 1,
                 &runtime_dir,
-                |_| WorkerBind::Udp(local_bind_address),
+                (start..ranks.end).map(|rank| (rank, WorkerBind::Udp(local_bind_address))),
                 root_parent,
             )
         }
@@ -810,25 +809,60 @@ async fn create_local_node(args: LocalNodeArgs<'_>) -> Result<LocalNode> {
     })
 }
 
-fn make_worker_specs<F>(
-    ranks: Range<usize>,
+fn make_worker_specs(
     level: u8,
     runtime_dir: &Path,
-    mut bind: F,
+    binds: impl IntoIterator<Item = (usize, WorkerBind)>,
     parent: ParentTarget,
-) -> Vec<WorkerSpec>
-where
-    F: FnMut(usize) -> WorkerBind,
-{
-    ranks
-        .map(|rank| WorkerSpec {
+) -> Vec<WorkerSpec> {
+    binds
+        .into_iter()
+        .map(|(rank, bind)| WorkerSpec {
             rank,
             level,
-            bind: bind(rank),
+            bind,
             parent: parent.clone(),
             ready_file: runtime_dir.join(format!("ready-{rank}")),
         })
         .collect()
+}
+
+/// The task's runtime directory under `base`, absolute even when `TMPDIR`
+/// makes `base` relative.
+fn task_runtime_dir(base: &Path, task_id: usize, process_id: u32) -> Result<PathBuf> {
+    Ok(std::path::absolute(base)
+        .context("make the task runtime directory absolute")?
+        .join(format!("chrysalis-scale-{task_id}-{process_id}")))
+}
+
+/// The Unix sockets a task binds for its local nodes, by topology.
+enum TaskSockets {
+    /// The task head's socket and each worker's, in the runtime directory.
+    TaskHead {
+        head: UnixDatagramAddr,
+        workers: Vec<(usize, UnixDatagramAddr)>,
+    },
+    /// Every node binds UDP.
+    Flat,
+}
+
+impl TaskSockets {
+    /// Picks the head and worker paths before the caller creates the task
+    /// directory or binds any sockets.
+    fn new(topology: Topology, runtime_dir: &Path, ranks: Range<usize>) -> Result<Self> {
+        let socket = |name: String| -> Result<UnixDatagramAddr> {
+            Ok(UnixSocketPath::try_from(runtime_dir.join(name).as_path())?.into())
+        };
+        match topology {
+            Topology::TaskHead => Ok(Self::TaskHead {
+                head: socket("head.sock".to_owned())?,
+                workers: (ranks.start + 1..ranks.end)
+                    .map(|rank| Ok((rank, socket(format!("node-{rank}.sock"))?)))
+                    .collect::<Result<_>>()?,
+            }),
+            Topology::Flat => Ok(Self::Flat),
+        }
+    }
 }
 
 pub(crate) async fn worker(args: WorkerArgs) -> Result<()> {
@@ -1014,18 +1048,19 @@ async fn bind_worker_socket(
                 None,
             ))
         }
-        WorkerBind::Unix(path) => {
+        WorkerBind::Unix(address) => {
+            let path = address.socket_path().as_path();
             let socket: Arc<dyn DatagramSocket> = Arc::new(
                 UnixDatagramSocket::bind(path)
-                    .with_context(|| format!("bind worker Unix carrier {}", path.display()))?,
+                    .with_context(|| format!("bind worker Unix carrier {address}"))?,
             );
             let sockets = Arc::new(
                 DatagramSocketSet::new(socket, Vec::new()).context("create worker socket set")?,
             );
             Ok((
                 WorkerBinding::Carrier(sockets),
-                CarrierAddr::Unix(path.clone()),
-                Some(path.clone()),
+                CarrierAddr::Unix(address.clone()),
+                Some(path.to_owned()),
             ))
         }
     }
@@ -2336,18 +2371,31 @@ mod tests {
         assert_eq!(NodeRole::Head.as_str(), "head");
     }
 
+    fn unix_endpoint(path: &Path) -> UnixDatagramAddr {
+        UnixSocketPath::try_from(path)
+            .expect("test socket path is an endpoint")
+            .into()
+    }
+
     #[test]
     fn task_head_workers_use_distinct_unix_carriers() {
         let runtime_dir = Path::new("/tmp/chrysalis-scale-test");
+        let TaskSockets::TaskHead { head, workers } =
+            TaskSockets::new(Topology::TaskHead, runtime_dir, 0..4).expect("build task sockets")
+        else {
+            panic!("task-head topology has Unix sockets");
+        };
+        assert_eq!(head, unix_endpoint(&runtime_dir.join("head.sock")));
         let parent = ParentTarget::Pinned {
             pid: Pid::from_bytes([0x42; 16]),
-            address: CarrierAddr::Unix(runtime_dir.join("head.sock")),
+            address: CarrierAddr::Unix(head),
         };
         let specs = make_worker_specs(
-            1..4,
             1,
             runtime_dir,
-            |rank| WorkerBind::Unix(runtime_dir.join(format!("node-{rank}.sock"))),
+            workers
+                .into_iter()
+                .map(|(rank, address)| (rank, WorkerBind::Unix(address))),
             parent.clone(),
         );
 
@@ -2357,11 +2405,53 @@ mod tests {
             assert_eq!(spec.level, 1);
             assert_eq!(
                 spec.bind,
-                WorkerBind::Unix(runtime_dir.join(format!("node-{rank}.sock")))
+                WorkerBind::Unix(unix_endpoint(
+                    &runtime_dir.join(format!("node-{rank}.sock"))
+                ))
             );
             assert_eq!(spec.parent, parent);
             assert_eq!(spec.ready_file, runtime_dir.join(format!("ready-{rank}")));
         }
+    }
+
+    #[test]
+    fn task_runtime_dir_is_absolute_under_a_relative_temp_dir() {
+        let runtime_dir =
+            task_runtime_dir(Path::new("relative-tmp"), 7, 42).expect("resolve runtime directory");
+        assert!(runtime_dir.is_absolute(), "{}", runtime_dir.display());
+        assert!(runtime_dir.ends_with("relative-tmp/chrysalis-scale-7-42"));
+    }
+
+    #[test]
+    fn task_sockets_name_each_task_head_socket() {
+        let runtime_dir = Path::new("/tmp/chrysalis-scale-7-42");
+        let TaskSockets::TaskHead { head, workers } =
+            TaskSockets::new(Topology::TaskHead, runtime_dir, 0..2).expect("build task sockets")
+        else {
+            panic!("task-head topology has Unix sockets");
+        };
+        assert_eq!(head, unix_endpoint(&runtime_dir.join("head.sock")));
+        assert_eq!(
+            workers,
+            vec![(1, unix_endpoint(&runtime_dir.join("node-1.sock")))]
+        );
+        assert!(matches!(
+            TaskSockets::new(Topology::Flat, runtime_dir, 0..2),
+            Ok(TaskSockets::Flat)
+        ));
+    }
+
+    #[test]
+    fn task_sockets_reject_a_path_too_long_for_a_socket_address() {
+        let runtime_dir = Path::new("/").join("d".repeat(200));
+        let error = TaskSockets::new(Topology::TaskHead, &runtime_dir, 0..2)
+            .err()
+            .expect("a socket path no socket address can carry is rejected");
+        assert!(error.to_string().contains("too long"), "{error:#}");
+        assert!(matches!(
+            TaskSockets::new(Topology::Flat, &runtime_dir, 0..2),
+            Ok(TaskSockets::Flat)
+        ));
     }
 
     #[test]
@@ -2379,7 +2469,7 @@ mod tests {
 
         let pinned = ParentTarget::Pinned {
             pid: Pid::from_bytes([0x42; 16]),
-            address: CarrierAddr::Unix("/tmp/chrysalis-head.sock".into()),
+            address: CarrierAddr::Unix(unix_endpoint(Path::new("/tmp/chrysalis-head.sock"))),
         };
         assert_eq!(
             pinned
@@ -2406,7 +2496,12 @@ mod tests {
         let parent = ParentTarget::Discover(CarrierAddr::Udp(
             "udp://[::1]:26600".parse().expect("parse root endpoint"),
         ));
-        let specs = make_worker_specs(1..3, 1, runtime_dir, |_| WorkerBind::Udp(bind), parent);
+        let specs = make_worker_specs(
+            1,
+            runtime_dir,
+            (1..3).map(|rank| (rank, WorkerBind::Udp(bind))),
+            parent,
+        );
         for spec in specs {
             assert_eq!(spec.bind.to_string(), "udp://[::1]:0");
             assert_eq!(
@@ -2481,7 +2576,9 @@ mod tests {
 
     #[tokio::test]
     async fn unix_leaves_exchange_streams_across_udp_heads() {
-        let directory = tempfile::tempdir().expect("create carrier directory");
+        let directory = tempfile::Builder::new()
+            .tempdir_in("/tmp")
+            .expect("create carrier directory");
         let head_a_path = directory.path().join("head-a.sock");
         let leaf_a_path = directory.path().join("leaf-a.sock");
         let head_b_path = directory.path().join("head-b.sock");
@@ -2548,9 +2645,9 @@ mod tests {
                 .with_parent(
                     NamespaceConfig::try_new(
                         head_a.pid(),
-                        vec![ParentEndpoint::new(UnixDatagramSocket::datagram_addr(
+                        vec![ParentEndpoint::new(DatagramAddr::from(unix_endpoint(
                             &head_a_path,
-                        ))],
+                        )))],
                     )
                     .expect("create head A parent config"),
                 ),
@@ -2579,9 +2676,9 @@ mod tests {
                 .with_parent(
                     NamespaceConfig::try_new(
                         head_b.pid(),
-                        vec![ParentEndpoint::new(UnixDatagramSocket::datagram_addr(
+                        vec![ParentEndpoint::new(DatagramAddr::from(unix_endpoint(
                             &head_b_path,
-                        ))],
+                        )))],
                     )
                     .expect("create head B parent config"),
                 ),

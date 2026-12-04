@@ -6,6 +6,44 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+//! A Chrysalis carrier that sends datagrams through filesystem-named Unix
+//! sockets.
+//!
+//! Alice and Bob use the same filesystem view. Bob binds `/tmp/bob.sock`
+//! with [`UnixDatagramSocket::bind`] and hands Alice `unix:///tmp/bob.sock`.
+//! Alice parses it as a [`UnixDatagramAddr`] and converts it to a
+//! [`DatagramAddr`] for her send.
+//!
+//! ```text
+//! Bob binds            /tmp/bob.sock
+//! Text Bob hands Alice unix:///tmp/bob.sock
+//!
+//! Alice's DatagramAddr:
+//!   scheme             unixgram
+//!   bytes              2f 74 6d 70 2f 62 6f 62 2e 73 6f 63 6b
+//!                      /  t  m  p  /  b  o  b  .  s  o  c  k
+//! ```
+//!
+//! Alice's socket reads the path bytes and passes the path to the kernel.
+//! When Bob receives a datagram from Alice's named socket, he gets her
+//! source path, as she bound it, in the same format. If she bound an absolute
+//! path, he can pass that address to [`DatagramSocket::try_send_to`] to reply.
+//!
+//! ## Unix datagram address invariants
+//!
+//! - **UNA-1 (socket-path).** A [`UnixSocketPath`] starts at the filesystem
+//!   root, contains valid UTF-8 and no NUL, and leaves room for the terminating
+//!   NUL in `sun_path`. Its constructors report the first failed check in
+//!   this order: empty, relative, non-UTF-8, NUL, then too long.
+//! - **UNA-2 (one-spelling).** [`UnixDatagramAddr::PREFIX`] defines `unix://`
+//!   for the endpoint parser, formatter, and Unix datagram diagnostic output.
+//! - **UNA-3 (text-round-trip).** Formatting an endpoint and parsing it back
+//!   keeps the path bytes. `/tmp//a.sock` and `/tmp/a.sock` are distinct address
+//!   values even when they resolve to the same socket.
+//! - **UNA-4 (binary-encoding).** A typed endpoint, a socket's own address, and
+//!   a named source all use the `unixgram` scheme and the path's bytes. The
+//!   socket reads that same layout for a send.
+
 use std::ffi::OsStr;
 use std::io;
 use std::io::IoSliceMut;
@@ -14,6 +52,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::io::AsRawFd as _;
 use std::path::Path;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
@@ -29,6 +68,185 @@ use crate::DatagramTransmit;
 use crate::datagram::DATAGRAM_BATCH_SIZE;
 use crate::shutdown::ShutdownState;
 
+/// A filesystem path a Unix socket address can carry.
+///
+/// An absolute path keeps the caller's working directory out of the lookup.
+/// Peers still need a shared filesystem view. The type stores the exact path
+/// spelling, and equality and hashing use that spelling.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, derive_more::Display)]
+pub struct UnixSocketPath(String);
+
+impl UnixSocketPath {
+    /// Returns the path.
+    pub fn as_path(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+impl TryFrom<&Path> for UnixSocketPath {
+    /// The rejected path and the first check it failed.
+    type Error = UnixSocketPathError;
+
+    /// Checks a filesystem path for use as a Unix socket address (UNA-1).
+    ///
+    /// # Errors
+    ///
+    /// Checks, in order, that the path is nonempty, absolute, UTF-8, free of
+    /// NUL bytes and shorter than `sun_path`, and returns the matching
+    /// [`UnixSocketPathError`] for the first that fails.
+    fn try_from(path: &Path) -> Result<Self, Self::Error> {
+        // UNA-1: one check for every constructor, in the documented order.
+        if path.as_os_str().is_empty() {
+            return Err(UnixSocketPathError::Empty);
+        }
+        if !path.is_absolute() {
+            return Err(UnixSocketPathError::Relative(path.to_owned()));
+        }
+        let text = path
+            .to_str()
+            .ok_or_else(|| UnixSocketPathError::NotUtf8(path.to_owned()))?;
+        if text.contains('\0') {
+            return Err(UnixSocketPathError::ContainsNul(text.to_owned()));
+        }
+        if text.len() >= SUN_PATH_CAPACITY {
+            return Err(UnixSocketPathError::TooLong(text.to_owned()));
+        }
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for UnixSocketPath {
+    /// The rejected path and the first check it failed.
+    type Error = UnixSocketPathError;
+
+    /// Checks a pathname supplied as a `String` (UNA-1).
+    ///
+    /// # Errors
+    ///
+    /// Uses the checks from `TryFrom<&Path>`. The string already supplies
+    /// valid UTF-8.
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::try_from(Path::new(&text))
+    }
+}
+
+impl FromStr for UnixSocketPath {
+    /// The rejected path and the first check it failed.
+    type Err = UnixSocketPathError;
+
+    /// Parses a Unix socket path from text (UNA-1).
+    ///
+    /// # Errors
+    ///
+    /// Uses the checks from `TryFrom<&Path>`. The input text already supplies
+    /// valid UTF-8.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::try_from(Path::new(text))
+    }
+}
+
+/// Why a path is not a [`UnixSocketPath`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum UnixSocketPathError {
+    /// The path is empty.
+    #[error("Unix socket path is empty")]
+    Empty,
+    /// The path is relative, so its meaning depends on the caller's working
+    /// directory.
+    #[error("Unix socket path {} is relative", .0.display())]
+    Relative(PathBuf),
+    /// The path has bytes that cannot be preserved in UTF-8 endpoint text.
+    #[error("Unix socket path {} is not UTF-8", .0.display())]
+    NotUtf8(PathBuf),
+    /// The path contains a NUL byte, which a socket address cannot carry.
+    #[error("Unix socket path {0:?} contains a NUL byte")]
+    ContainsNul(String),
+    /// The path leaves no room for a terminating NUL in `sun_path`.
+    #[error("Unix socket path {0} is too long for a socket address")]
+    TooLong(String),
+}
+
+/// The address of a Unix datagram peer.
+///
+/// Write `unix://` followed by the absolute path. For example,
+/// `unix:///tmp/bob.sock` names `/tmp/bob.sock`. The CLI uses `unix://*`
+/// to ask for a local socket path.
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    PartialEq,
+    Hash,
+    derive_more::Display,
+    derive_more::From
+)]
+#[display("{}{_0}", Self::PREFIX)]
+pub struct UnixDatagramAddr(UnixSocketPath);
+
+impl UnixDatagramAddr {
+    /// The prefix of a Unix datagram endpoint's text form (UNA-2).
+    pub const PREFIX: &str = "unix://";
+
+    /// Returns the endpoint's socket path.
+    pub fn socket_path(&self) -> &UnixSocketPath {
+        &self.0
+    }
+}
+
+impl FromStr for UnixDatagramAddr {
+    /// The rejected text and why it is not a Unix datagram endpoint.
+    type Err = ParseUnixDatagramAddrError;
+
+    /// Parses a Unix datagram endpoint such as `unix:///tmp/chrysalis.sock`
+    /// (UNA-1, UNA-2).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseUnixDatagramAddrError::MissingPrefix`] if the text does
+    /// not start with `unix://`. If the rest is not a [`UnixSocketPath`],
+    /// [`ParseUnixDatagramAddrError::Rejected`] carries the path's error.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let path = text.strip_prefix(Self::PREFIX).ok_or_else(|| {
+            ParseUnixDatagramAddrError::MissingPrefix {
+                text: text.to_owned(),
+            }
+        })?;
+        UnixSocketPath::from_str(path).map(Self).map_err(|source| {
+            ParseUnixDatagramAddrError::Rejected {
+                text: text.to_owned(),
+                source,
+            }
+        })
+    }
+}
+
+/// Encodes the endpoint in the `unixgram` scheme (UNA-4).
+impl From<UnixDatagramAddr> for DatagramAddr {
+    fn from(address: UnixDatagramAddr) -> Self {
+        unix_addr(address.0.as_path())
+    }
+}
+
+/// Why text is not a [`UnixDatagramAddr`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ParseUnixDatagramAddrError {
+    /// The text does not start with [`UnixDatagramAddr::PREFIX`].
+    #[error("Unix datagram endpoint {text:?} does not start with {prefix}", prefix = UnixDatagramAddr::PREFIX)]
+    MissingPrefix {
+        /// The rejected text.
+        text: String,
+    },
+    /// The path after the prefix is not a [`UnixSocketPath`].
+    #[error("Unix datagram endpoint {text:?} is not a peer endpoint")]
+    Rejected {
+        /// The rejected text.
+        text: String,
+        /// Which check the path failed.
+        #[source]
+        source: UnixSocketPathError,
+    },
+}
+
 /// A filesystem-named Unix datagram binding.
 #[derive(Debug)]
 pub struct UnixDatagramSocket {
@@ -40,6 +258,9 @@ pub struct UnixDatagramSocket {
 
 impl UnixDatagramSocket {
     /// Binds a Unix datagram socket at `path`.
+    ///
+    /// This takes an OS path. To share it as endpoint text, first validate
+    /// it as a [`UnixSocketPath`] and format it through [`UnixDatagramAddr`].
     ///
     /// The caller owns removal of the socket path after this binding is dropped.
     pub fn bind(path: impl AsRef<Path>) -> io::Result<Self> {
@@ -68,11 +289,6 @@ impl UnixDatagramSocket {
     /// Returns the bound filesystem path.
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// Encodes a filesystem path for use with [`DatagramSocket::try_send_to`].
-    pub fn datagram_addr(path: impl AsRef<Path>) -> DatagramAddr {
-        unix_addr(path.as_ref())
     }
 }
 
@@ -221,6 +437,13 @@ fn unix_addr(path: &Path) -> DatagramAddr {
     DatagramAddr::new("unixgram", path.as_os_str().as_bytes().to_vec())
 }
 
+/// Extracts an OS path from `unixgram` bytes.
+///
+/// The send path also accepts addresses returned by receive. This step checks
+/// the scheme and preserves the path bytes. On `try_send_transmit`,
+/// `encode_sockaddr` checks for NUL bytes and length before the path goes to
+/// the kernel; `try_send_to` hands the path to Tokio's
+/// `UnixDatagram::try_send_to`, which builds its own socket address.
 fn decode_unix_addr(address: &DatagramAddr) -> io::Result<&Path> {
     if address.scheme() != "unixgram" {
         return Err(io::Error::new(
@@ -275,6 +498,12 @@ fn send_mmsg(
         }
     }
 }
+
+/// The size of `sockaddr_un`'s `sun_path`, which holds a path and its
+/// terminating NUL: the bytes after `sun_path`'s offset, since it is the
+/// struct's last field.
+const SUN_PATH_CAPACITY: usize =
+    mem::size_of::<libc::sockaddr_un>() - mem::offset_of!(libc::sockaddr_un, sun_path);
 
 fn encode_sockaddr(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t)> {
     let bytes = path.as_os_str().as_bytes();
@@ -383,7 +612,193 @@ mod tests {
 
     use super::*;
 
+    // ── Unix datagram address invariant coverage ──
+    // UNA-1: unix_socket_path_rejects_each_invalid_path_in_order,
+    //        unix_socket_path_accepts_the_longest_path_sun_path_holds,
+    //        sun_path_capacity_is_the_field_length,
+    //        unix_datagram_addr_rejects_the_bind_wildcard
+    // UNA-2: unix_datagram_addr_text_round_trips,
+    //        unix_datagram_addr_requires_its_prefix; outside tests,
+    //        `"unix://"` appears in this crate only in `PREFIX`
+    // UNA-3: unix_datagram_addr_text_round_trips,
+    //        unix_socket_path_compares_bytes
+    // UNA-4: unix_datagram_addr_encodes_golden_bytes,
+    //        unix_datagram_addr_reaches_a_bound_socket; own-address side:
+    //        structural, both use `unix_addr`;
+    //        round_trip_preserves_boundaries_and_source_addresses checks
+    //        received sources against `local_addr`
+
     static NEXT_PATH: AtomicU64 = AtomicU64::new(1);
+
+    fn unix_datagram_addr(text: &str) -> crate::UnixDatagramAddr {
+        text.parse().expect("parse Unix datagram endpoint")
+    }
+
+    // UNA-1: each rejection on its own input, and the first failing check
+    // wins.
+    #[test]
+    fn unix_socket_path_rejects_each_invalid_path_in_order() {
+        use crate::UnixSocketPathError;
+
+        let too_long = format!("/{}", "a".repeat(SUN_PATH_CAPACITY - 1));
+        let cases = [
+            (PathBuf::new(), UnixSocketPathError::Empty),
+            (
+                PathBuf::from("relative.sock"),
+                UnixSocketPathError::Relative(PathBuf::from("relative.sock")),
+            ),
+            (
+                PathBuf::from("relative\0.sock"),
+                UnixSocketPathError::Relative(PathBuf::from("relative\0.sock")),
+            ),
+            (
+                PathBuf::from(OsStr::from_bytes(b"/tmp/\xff.sock")),
+                UnixSocketPathError::NotUtf8(PathBuf::from(OsStr::from_bytes(b"/tmp/\xff.sock"))),
+            ),
+            (
+                PathBuf::from("/tmp/a\0b.sock"),
+                UnixSocketPathError::ContainsNul("/tmp/a\0b.sock".to_owned()),
+            ),
+            (
+                PathBuf::from(&too_long),
+                UnixSocketPathError::TooLong(too_long.clone()),
+            ),
+        ];
+        for (path, expected) in cases {
+            let error = crate::UnixSocketPath::try_from(path.as_path())
+                .expect_err("an invalid socket path is rejected");
+            assert_eq!(error, expected, "{}", path.display());
+            if let Some(text) = path.to_str() {
+                assert_eq!(text.parse::<crate::UnixSocketPath>(), Err(expected.clone()));
+                assert_eq!(
+                    crate::UnixSocketPath::try_from(text.to_owned()),
+                    Err(expected)
+                );
+            }
+        }
+    }
+
+    // UNA-1: the constant the type checks against is `sun_path`'s length,
+    // which `encode_sockaddr` bounds its copy by.
+    #[test]
+    fn sun_path_capacity_is_the_field_length() {
+        let (address, _) = encode_sockaddr(Path::new("/")).expect("encode the root path");
+        assert_eq!(SUN_PATH_CAPACITY, address.sun_path.len());
+    }
+
+    // UNA-1: the longest path `sun_path` can hold with its terminator.
+    #[test]
+    fn unix_socket_path_accepts_the_longest_path_sun_path_holds() {
+        let longest = format!("/{}", "a".repeat(SUN_PATH_CAPACITY - 2));
+        let path = longest
+            .parse::<crate::UnixSocketPath>()
+            .expect("the longest path is accepted");
+        assert!(encode_sockaddr(path.as_path()).is_ok());
+    }
+
+    // UNA-1: the command line's bind wildcard is no endpoint.
+    #[test]
+    fn unix_datagram_addr_rejects_the_bind_wildcard() {
+        assert_eq!(
+            "unix://*".parse::<crate::UnixDatagramAddr>(),
+            Err(crate::ParseUnixDatagramAddrError::Rejected {
+                text: "unix://*".to_owned(),
+                source: crate::UnixSocketPathError::Relative(PathBuf::from("*")),
+            })
+        );
+    }
+
+    // UNA-2: the vsock carrier's `unix:` form is not a Unix datagram endpoint.
+    #[test]
+    fn unix_datagram_addr_requires_its_prefix() {
+        let error = "unix:/tmp/a"
+            .parse::<crate::UnixDatagramAddr>()
+            .expect_err("text without the prefix is rejected");
+        assert!(matches!(
+            &error,
+            crate::ParseUnixDatagramAddrError::MissingPrefix { text } if text == "unix:/tmp/a"
+        ));
+        assert!(error.to_string().contains("unix:/tmp/a"), "{error}");
+    }
+
+    // UNA-2, UNA-3: the text form parses back to the same value.
+    #[test]
+    fn unix_datagram_addr_text_round_trips() {
+        let address = unix_datagram_addr("unix:///tmp/chrysalis.sock");
+        assert_eq!(address.to_string(), "unix:///tmp/chrysalis.sock");
+        assert_eq!(unix_datagram_addr(&address.to_string()), address);
+    }
+
+    // UNA-3: equality compares the path's bytes, not its components.
+    #[test]
+    fn unix_socket_path_compares_bytes() {
+        assert_ne!(
+            unix_datagram_addr("unix:///tmp//a.sock"),
+            unix_datagram_addr("unix:///tmp/a.sock")
+        );
+    }
+
+    // UNA-4: the endpoint encodes in the `unixgram` scheme as its path bytes.
+    #[test]
+    fn unix_datagram_addr_encodes_golden_bytes() {
+        let address = DatagramAddr::from(unix_datagram_addr("unix:///tmp/a.sock"));
+        assert_eq!(address.scheme(), "unixgram");
+        assert_eq!(address.opaque(), b"/tmp/a.sock");
+    }
+
+    // UNA-4: a bound socket receives at its endpoint's encoding.
+    #[tokio::test]
+    async fn unix_datagram_addr_reaches_a_bound_socket() {
+        // A fixed absolute base, so the endpoint fits `sun_path` whatever
+        // `TMPDIR` or the working directory is.
+        let endpoint_path = |label: &str| {
+            let id = NEXT_PATH.fetch_add(1, Ordering::Relaxed);
+            PathBuf::from(format!(
+                "/tmp/chrysalis-{label}-{}-{id}.sock",
+                std::process::id()
+            ))
+        };
+        // Unlinks a bound path when this test returns or unwinds.
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let sender_path = endpoint_path("endpoint-sender");
+        let receiver_path = endpoint_path("endpoint-receiver");
+        let sender = UnixDatagramSocket::bind(&sender_path).expect("bind sender Unix socket");
+        let _sender_cleanup = RemoveOnDrop(sender_path);
+        let receiver = UnixDatagramSocket::bind(&receiver_path).expect("bind receiver Unix socket");
+        let _receiver_cleanup = RemoveOnDrop(receiver_path.clone());
+        let destination = DatagramAddr::from(crate::UnixDatagramAddr::from(
+            crate::UnixSocketPath::try_from(receiver_path.as_path())
+                .expect("socket path is an endpoint"),
+        ));
+        let transmit = DatagramTransmit {
+            destination: &destination,
+            contents: b"endpoint",
+            segment_size: None,
+            ecn: None,
+            source_ip: None,
+        };
+        timeout(
+            Duration::from_secs(5),
+            poll_fn(|cx| sender.poll_send_ready(cx, &transmit)),
+        )
+        .await
+        .expect("Unix send readiness timed out")
+        .expect("wait for Unix send readiness");
+        sender
+            .try_send_transmit(&transmit)
+            .expect("send to Unix endpoint");
+        let mut buffer = [0; 64];
+        let (len, _) = timeout(Duration::from_secs(5), receiver.recv_from(&mut buffer))
+            .await
+            .expect("no datagram arrived at the Unix endpoint")
+            .expect("receive at Unix endpoint");
+        assert_eq!(&buffer[..len], b"endpoint");
+    }
 
     fn socket_path(label: &str) -> PathBuf {
         let id = NEXT_PATH.fetch_add(1, Ordering::Relaxed);

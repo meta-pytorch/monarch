@@ -7,7 +7,6 @@
  */
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::str::FromStr;
 
 use anyhow::Result;
@@ -17,7 +16,7 @@ use chrysalis::DatagramAddr;
 use chrysalis::Pid;
 use chrysalis::PidPrefix;
 use chrysalis::UdpDatagramAddr;
-use chrysalis::UnixDatagramSocket;
+use chrysalis::UnixDatagramAddr;
 use chrysalis_resolver::ResolverSpec;
 use derive_more::Display;
 
@@ -26,7 +25,7 @@ use derive_more::Display;
 pub(crate) enum CarrierSpec {
     Udp(String),
     UnixAuto,
-    Unix(PathBuf),
+    Unix(UnixDatagramAddr),
 }
 
 impl FromStr for CarrierSpec {
@@ -39,16 +38,17 @@ impl FromStr for CarrierSpec {
             }
             return Ok(Self::Udp(authority.into()));
         }
-        if let Some(path) = value.strip_prefix("unix://") {
+        if let Some(path) = value.strip_prefix(UnixDatagramAddr::PREFIX) {
             if path == "*" {
                 return Ok(Self::UnixAuto);
             }
-            if path.is_empty() {
-                bail!("Unix carrier requires a path or *");
-            }
-            return Ok(Self::Unix(path.into()));
+            return Ok(Self::Unix(value.parse()?));
         }
-        bail!("carrier must use {} or unix://", UdpDatagramAddr::PREFIX)
+        bail!(
+            "carrier must use {} or {}",
+            UdpDatagramAddr::PREFIX,
+            UnixDatagramAddr::PREFIX
+        )
     }
 }
 
@@ -57,8 +57,8 @@ impl FromStr for CarrierSpec {
 pub(crate) enum CarrierAddr {
     #[display("{_0}")]
     Udp(UdpDatagramAddr),
-    #[display("unix://{}", _0.display())]
-    Unix(PathBuf),
+    #[display("{_0}")]
+    Unix(UnixDatagramAddr),
 }
 
 impl CarrierAddr {
@@ -66,7 +66,7 @@ impl CarrierAddr {
     pub(crate) fn datagram_addr(&self) -> DatagramAddr {
         match self {
             Self::Udp(address) => DatagramAddr::from(*address),
-            Self::Unix(path) => UnixDatagramSocket::datagram_addr(path),
+            Self::Unix(address) => DatagramAddr::from(address.clone()),
         }
     }
 }
@@ -78,13 +78,14 @@ impl FromStr for CarrierAddr {
         if value.starts_with(UdpDatagramAddr::PREFIX) {
             return Ok(Self::Udp(value.parse()?));
         }
-        if let Some(path) = value.strip_prefix("unix://") {
-            if path.is_empty() {
-                bail!("Unix address requires a path");
-            }
-            return Ok(Self::Unix(path.into()));
+        if value.starts_with(UnixDatagramAddr::PREFIX) {
+            return Ok(Self::Unix(value.parse()?));
         }
-        bail!("address must use {} or unix://", UdpDatagramAddr::PREFIX)
+        bail!(
+            "address must use {} or {}",
+            UdpDatagramAddr::PREFIX,
+            UnixDatagramAddr::PREFIX
+        )
     }
 }
 
@@ -137,7 +138,7 @@ impl FromStr for ClusterLocator {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let direct = value.starts_with(UdpDatagramAddr::PREFIX)
-            || value.starts_with("unix://")
+            || value.starts_with(UnixDatagramAddr::PREFIX)
             || !value.contains("://");
         if direct {
             value.parse().map(Self::Direct)
@@ -173,15 +174,16 @@ impl FromStr for Reference {
 }
 
 fn parse_bootstrap(value: &str) -> Result<(CarrierAddr, Option<Pid>)> {
-    let (locator, authority) =
-        if value.starts_with(UdpDatagramAddr::PREFIX) || value.starts_with("unix://") {
-            match value.split_once('?') {
-                Some((locator, query)) => (locator, Some(parse_authority_query(query)?)),
-                None => (value, None),
-            }
-        } else {
-            (value, None)
-        };
+    let (locator, authority) = if value.starts_with(UdpDatagramAddr::PREFIX)
+        || value.starts_with(UnixDatagramAddr::PREFIX)
+    {
+        match value.split_once('?') {
+            Some((locator, query)) => (locator, Some(parse_authority_query(query)?)),
+            None => (value, None),
+        }
+    } else {
+        (value, None)
+    };
     let address = locator.parse()?;
     Ok((address, authority))
 }
@@ -275,7 +277,11 @@ mod tests {
                 .expect("parse authoritative Unix bootstrap"),
             JoinToken::Pinned(NodeAddr {
                 pid: Pid::from_bytes([0x42; 16]),
-                address: CarrierAddr::Unix("/tmp/chrysalis.sock".into()),
+                address: CarrierAddr::Unix(
+                    "unix:///tmp/chrysalis.sock"
+                        .parse()
+                        .expect("parse Unix address")
+                ),
             })
         );
         assert!(
@@ -296,6 +302,28 @@ mod tests {
         ] {
             assert!(text.parse::<JoinToken>().is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn unix_addresses_require_absolute_paths() {
+        assert!("unix://relative.sock".parse::<JoinToken>().is_err());
+        assert!(
+            "unix://relative.sock?authority=42424242424242424242424242424242"
+                .parse::<JoinToken>()
+                .is_err()
+        );
+        assert!("unix://relative.sock".parse::<CarrierSpec>().is_err());
+        assert!("unix://".parse::<CarrierSpec>().is_err());
+        assert_eq!(
+            "unix:///tmp/chrysalis.sock"
+                .parse::<CarrierSpec>()
+                .expect("parse absolute Unix carrier"),
+            CarrierSpec::Unix(
+                "unix:///tmp/chrysalis.sock"
+                    .parse()
+                    .expect("parse Unix address")
+            )
+        );
     }
 
     #[test]
@@ -372,7 +400,11 @@ mod tests {
             "udp://127.0.0.1:1234"
         );
         assert_eq!(
-            describe_datagram_addr(&UnixDatagramSocket::datagram_addr("/tmp/chrysalis.sock")),
+            describe_datagram_addr(&DatagramAddr::from(
+                "unix:///tmp/chrysalis.sock"
+                    .parse::<UnixDatagramAddr>()
+                    .expect("parse Unix address")
+            )),
             "unix:///tmp/chrysalis.sock"
         );
         assert_eq!(

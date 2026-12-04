@@ -64,7 +64,15 @@ pub use udp::UdpDatagramAddr;
 pub use udp::UdpDatagramAddrError;
 pub use udp::UdpSocket;
 #[cfg(unix)]
+pub use unix::ParseUnixDatagramAddrError;
+#[cfg(unix)]
+pub use unix::UnixDatagramAddr;
+#[cfg(unix)]
 pub use unix::UnixDatagramSocket;
+#[cfg(unix)]
+pub use unix::UnixSocketPath;
+#[cfg(unix)]
+pub use unix::UnixSocketPathError;
 #[cfg(target_os = "linux")]
 pub use vsock::VMADDR_CID_ANY;
 #[cfg(target_os = "linux")]

@@ -71,6 +71,8 @@ pub use chrysalis_transport::LinkLocalMux;
 pub use chrysalis_transport::LinkLocalProtocol;
 pub use chrysalis_transport::LinkLocalProtocolId;
 pub use chrysalis_transport::ParseUdpDatagramAddrError;
+#[cfg(unix)]
+pub use chrysalis_transport::ParseUnixDatagramAddrError;
 pub use chrysalis_transport::QuicConfig;
 pub use chrysalis_transport::QuicConnectionStats;
 pub use chrysalis_transport::QuicIdentity;
@@ -91,7 +93,13 @@ pub use chrysalis_transport::UdpDatagramAddr;
 pub use chrysalis_transport::UdpDatagramAddrError;
 pub use chrysalis_transport::UdpSocket;
 #[cfg(unix)]
+pub use chrysalis_transport::UnixDatagramAddr;
+#[cfg(unix)]
 pub use chrysalis_transport::UnixDatagramSocket;
+#[cfg(unix)]
+pub use chrysalis_transport::UnixSocketPath;
+#[cfg(unix)]
+pub use chrysalis_transport::UnixSocketPathError;
 #[cfg(target_os = "linux")]
 pub use chrysalis_transport::VMADDR_CID_ANY;
 #[cfg(target_os = "linux")]
