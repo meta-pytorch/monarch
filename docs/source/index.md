@@ -97,8 +97,27 @@ We welcome contributions from the community! If you're interested in contributin
 3. Discuss your proposed changes before starting work
 4. Submit a pull request with your changes
 
-## Examples and blogs
-- [Pytorch blog](https://pytorch.org/blog/introducing-pytorch-monarch/)
+## Talks, blogs, and tutorials
+
+### Talks
+
+- [Monarch: Single-Machine DevX at Distributed Scale](https://www.youtube.com/watch?v=sg_9q7jjquw), PyTorch Conference North America 2026
+- [Monarch: An API to Your Supercomputer](https://www.youtube.com/watch?v=-HTfoNvqUiM) (lightning talk), PyTorch Conference Europe 2026
+- [Bringing PyTorch Monarch to AMD GPUs](https://www.youtube.com/watch?v=c1NfpLF8PcM), PyTorch Conference Europe 2026
+- [TorchStore: Distributed Storage for Async RL](https://www.youtube.com/watch?v=9F6hyfrAQq0), PyTorch Conference Europe 2026
+- [Monarch: A Distributed Execution Engine for PyTorch](https://www.youtube.com/watch?v=rX1ar5lcZy4), PyTorch Conference 2025
+- [PyTorch-Native Stack for Agents (TorchForge)](https://www.youtube.com/watch?v=oiAK4f3_o_0), PyTorch Conference 2025
+
+### Blog posts
+
+- [Monarch: An API to Your Supercomputer](https://pytorch.org/blog/monarch-an-api-to-your-supercomputer/), PyTorch blog, April 2026
+- [Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm](https://pytorch.org/blog/bringing-pytorch-monarch-to-amd-gpus-single-controller-distributed-training-on-rocm/), PyTorch blog
+- [Introducing PyTorch Monarch](https://pytorch.org/blog/introducing-pytorch-monarch/), PyTorch blog, October 2025
+- [Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training](https://pytorch.org/blog/integration-idea-monarch/), PyTorch blog, October 2025
+
+### Tutorials and notebooks
+
+- [Interactive Distributed Applications with Monarch](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html), PyTorch tutorials
+- [Monarch for GPU Mode](https://allenwang28.github.io/monarch-gpu-mode/), a hands-on walkthrough
+- [Large-scale interactive training with Monarch](https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch), Lightning AI Studio
 - [Demo notebook](https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb)
-- [DevX Pytorch tutorial](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html)
-- [Lightning Monarch blog](https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch)
