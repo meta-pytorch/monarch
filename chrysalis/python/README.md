@@ -136,7 +136,7 @@ node = Node(identity, carrier=VsockCarrier(listen=listen))  # Relay
 node = Node(identity, carrier=VsockCarrier(), parent=parent)  # Alice and Bob
 ```
 
-Here every address is `unix:<path>`, the carrier's Unix-stream mode on one host. Inside a Firecracker microVM, the same carrier takes vsock addresses, `native:<cid>:<port>`.
+Here every address is `vsock:unix:<path>`, the carrier's Unix-stream mode on one host. Inside a Firecracker microVM, the same carrier takes native vsock addresses, `vsock:native:<cid>:<port>`.
 
 From `~/fbsource`, build the program, create a short run directory so its socket path fits the operating system's limit, and write one identity bundle per role:
 
@@ -156,17 +156,17 @@ Each bundle file is readable only by its owner. Start Relay and Bob in the backg
 
 ```sh
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/relay.pem") \
-  "$sealed_postcard" relay --listen "unix:$sealed_postcard_dir/r" &
+  "$sealed_postcard" relay --listen "vsock:unix:$sealed_postcard_dir/r" &
 relay_process=$!
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/bob.pem") \
   "$sealed_postcard" bob --parent-pid "$relay_pid" \
-  --parent "unix:$sealed_postcard_dir/r" --alice-pid "$alice_pid" &
+  --parent "vsock:unix:$sealed_postcard_dir/r" --alice-pid "$alice_pid" &
 bob_process=$!
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/alice.pem") \
   "$sealed_postcard" alice --parent-pid "$relay_pid" \
-  --parent "unix:$sealed_postcard_dir/r" --bob-pid "$bob_pid" && echo "alice: done"
+  --parent "vsock:unix:$sealed_postcard_dir/r" --bob-pid "$bob_pid" && echo "alice: done"
 ```
 
 Alice exits successfully after both exchanges. Stop Bob, who prints his report and exits successfully only if he served all 33 streams and Alice opened every one:
@@ -193,11 +193,11 @@ rm -rf "$sealed_postcard_dir"
 Alice can serve a child of her own. With `--carol`, she starts Carol, a second node in her process, and Carol joins her over loopback UDP:
 
 ```text
-        relay
-       /     \
-   unix:     unix:
-     /         \
-  alice        bob
+          relay
+         /     \
+  vsock:unix: vsock:unix:
+       /         \
+    alice        bob
     |
    udp
     |
@@ -211,7 +211,7 @@ node = Node(identity, carrier=(VsockCarrier(), UdpCarrier()), parent=parent)  # 
 child = Node(carol, parent=(identity.pid, address))  # Carol, at Alice's UDP address
 ```
 
-After Alice's exchanges, Carol sends Bob her own postcard. It travels from Carol to Alice to Relay to Bob. Alice forwards it but can't read it: Carol's connection to Bob is encrypted end to end, as Alice's is through Relay. Bob checks that it came from Carol's PID. Inside a Firecracker microVM, Alice and Carol would share Alice's VM, Alice's `unix:` link to Relay would be vsock, and Carol's UDP would be the VM's own loopback.
+After Alice's exchanges, Carol sends Bob her own postcard. It travels from Carol to Alice to Relay to Bob. Alice forwards it but can't read it: Carol's connection to Bob is encrypted end to end, as Alice's is through Relay. Bob checks that it came from Carol's PID. Inside a Firecracker microVM, Alice and Carol would share Alice's VM, Alice's `vsock:unix:` link to Relay would be native vsock, and Carol's UDP would be the VM's own loopback.
 
 Continuing from the commands above, with a new run directory, write the identities with Carol's, then start Relay, Bob with Carol's PID, and Alice with Carol's bundle:
 
@@ -225,19 +225,19 @@ bob_pid=$(awk '$1 == "bob" { print $2 }' "$sealed_postcard_dir/pids")
 carol_pid=$(awk '$1 == "carol" { print $2 }' "$sealed_postcard_dir/pids")
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/relay.pem") \
-  "$sealed_postcard" relay --listen "unix:$sealed_postcard_dir/r" &
+  "$sealed_postcard" relay --listen "vsock:unix:$sealed_postcard_dir/r" &
 relay_process=$!
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/bob.pem") \
   "$sealed_postcard" bob --parent-pid "$relay_pid" \
-  --parent "unix:$sealed_postcard_dir/r" --alice-pid "$alice_pid" \
+  --parent "vsock:unix:$sealed_postcard_dir/r" --alice-pid "$alice_pid" \
   --carol-pid "$carol_pid" &
 bob_process=$!
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/alice.pem") \
 SEALED_POSTCARD_CAROL_IDENTITY=$(cat "$sealed_postcard_dir/ids/carol.pem") \
   "$sealed_postcard" alice --parent-pid "$relay_pid" \
-  --parent "unix:$sealed_postcard_dir/r" --bob-pid "$bob_pid" --carol && echo "alice: done"
+  --parent "vsock:unix:$sealed_postcard_dir/r" --bob-pid "$bob_pid" --carol && echo "alice: done"
 ```
 
 Stop Bob. He reports Alice's streams as before, then Carol's postcard, and exits successfully only if both are right:
@@ -265,12 +265,12 @@ A second Relay can join the first over UDP. Alice joins Relay 1 and Bob joins Re
 ```text
 relay 1 ---  udp  --- relay 2
   |                      |
-  |        unix:         |
+  |     vsock:unix:      |
   |                      |
  alice                  bob
 ```
 
-With `--udp`, Relay's carrier is a pair, a `UdpCarrier` and a `VsockCarrier`. UDP comes first, so it faces Relay's parent and is the address Relay advertises. Children may join over either: Relay 2 joins Relay 1 over UDP, and Alice and Bob join their Relays over `unix:` as before:
+With `--udp`, Relay's carrier is a pair, a `UdpCarrier` and a `VsockCarrier`. UDP comes first, so it faces Relay's parent and is the address Relay advertises. Children may join over either: Relay 2 joins Relay 1 over UDP, and Alice and Bob join their Relays over `vsock:unix:` as before:
 
 ```python
 node = Node(identity, carrier=(UdpCarrier(bind=udp), VsockCarrier(listen=listen)), parent=parent)  # Relay
@@ -290,7 +290,7 @@ relay2_pid=$(awk '$1 == "relay2" { print $2 }' "$sealed_postcard_dir/pids")
 bob_pid=$(awk '$1 == "bob" { print $2 }' "$sealed_postcard_dir/pids")
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/relay.pem") \
-  "$sealed_postcard" relay --udp 127.0.0.1:0 --listen "unix:$sealed_postcard_dir/r1" \
+  "$sealed_postcard" relay --udp 127.0.0.1:0 --listen "vsock:unix:$sealed_postcard_dir/r1" \
   > "$sealed_postcard_dir/relay1.out" &
 relay1_process=$!
 until grep -qs '^relay address udp://' "$sealed_postcard_dir/relay1.out"; do sleep 0.1; done
@@ -301,18 +301,18 @@ Start Relay 2 joined to Relay 1, then Bob on Relay 2, then Alice on Relay 1:
 
 ```sh
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/relay2.pem") \
-  "$sealed_postcard" relay --udp 127.0.0.1:0 --listen "unix:$sealed_postcard_dir/r2" \
+  "$sealed_postcard" relay --udp 127.0.0.1:0 --listen "vsock:unix:$sealed_postcard_dir/r2" \
   --parent-pid "$relay_pid" --parent "$relay1_address" &
 relay2_process=$!
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/bob.pem") \
   "$sealed_postcard" bob --parent-pid "$relay2_pid" \
-  --parent "unix:$sealed_postcard_dir/r2" --alice-pid "$alice_pid" &
+  --parent "vsock:unix:$sealed_postcard_dir/r2" --alice-pid "$alice_pid" &
 bob_process=$!
 
 SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/alice.pem") \
   "$sealed_postcard" alice --parent-pid "$relay_pid" \
-  --parent "unix:$sealed_postcard_dir/r1" --bob-pid "$bob_pid" && echo "alice: done"
+  --parent "vsock:unix:$sealed_postcard_dir/r1" --bob-pid "$bob_pid" && echo "alice: done"
 ```
 
 Stop Bob, who prints the same report as with one Relay:
@@ -339,7 +339,7 @@ rm -rf "$sealed_postcard_dir"
 - `Identity.from_pem(bundle)` loads one node's certificate, private key, and trust roots. `Identity.pid` is the `Pid` derived from its certificate.
 - `Pid(value)` parses a complete 32-digit hexadecimal process ID. PIDs compare and hash by value.
 - `UdpCarrier(bind="127.0.0.1:0")` describes a UDP binding. The default address limits it to loopback, and port `0` asks the operating system to choose an available port. `Node` creates this carrier when none is supplied.
-- `VsockCarrier(listen=...)` frames datagrams onto byte streams. It listens at each `unix:<path>` or `native:<cid>:<port>` address in `listen`; with none, the node only connects to its parent.
+- `VsockCarrier(listen=...)` frames datagrams onto byte streams. It listens at each `vsock:unix:<path>` or `vsock:native:<cid>:<port>` address in `listen`; with none, the node only connects to its parent.
 - `Node(identity, carrier=..., parent=...)` starts a namespace root or joins one parent. `carrier` is one carrier, or a pair of one `UdpCarrier` and one `VsockCarrier` in either order, whose first carrier faces the parent. `addresses` reports its bound UDP address or its vsock listen addresses, a pair's first carrier's addresses coming first, `dial(pid)` opens a stream to a visible PID, `accept()` waits for a peer to open one, and `close()` shuts the node down.
 - `Stream.write(data)` sends all the bytes, `finish()` closes the send side, and `read(max_bytes)` reads the next available bytes or returns `b""` after the peer finishes.
 - `ChrysalisError` reports node and transport failures. Invalid input raises `ValueError`, and a wrong type or out-of-range integer raises `TypeError` or `OverflowError`.

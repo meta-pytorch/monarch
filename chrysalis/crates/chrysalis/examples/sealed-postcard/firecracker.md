@@ -14,10 +14,10 @@ see [`python/firecracker.md`](../../../../python/firecracker.md).
 ## What Runs Where
 
 ```text
-  VM A                         host                                     VM B
-  Alice                        Relay (namespace root)                   Bob
-  dials native:2:5001  ---->   listens on unix:<run>/a/v.sock_5001
-                               listens on unix:<run>/b/v.sock_5001  <----  dials native:2:5001
+  VM A                               host                                           VM B
+  Alice                              Relay (namespace root)                         Bob
+  dials vsock:native:2:5001  ---->   listens on vsock:unix:<run>/a/v.sock_5001
+                                     listens on vsock:unix:<run>/b/v.sock_5001  <----  dials vsock:native:2:5001
 ```
 
 The VMs have no network interface: their only link is vsock to the host.
@@ -114,14 +114,14 @@ The control pane reports each stage as the demo:
 
    ```sh
    sealed-postcard relay \
-     --listen "unix:$sealed_postcard_dir/a/v.sock_5001" \
-     --listen "unix:$sealed_postcard_dir/b/v.sock_5001"
+     --listen "vsock:unix:$sealed_postcard_dir/a/v.sock_5001" \
+     --listen "vsock:unix:$sealed_postcard_dir/b/v.sock_5001"
    ```
 
 3. boots VM A, whose agent runs Alice:
 
    ```sh
-   sealed-postcard alice --parent-pid <relay's PID> --parent native:2:5001 \
+   sealed-postcard alice --parent-pid <relay's PID> --parent vsock:native:2:5001 \
      --bob-pid <bob's PID>
    ```
 
@@ -129,7 +129,7 @@ The control pane reports each stage as the demo:
 4. boots VM B, whose agent runs Bob:
 
    ```sh
-   sealed-postcard bob --parent-pid <relay's PID> --parent native:2:5001 \
+   sealed-postcard bob --parent-pid <relay's PID> --parent vsock:native:2:5001 \
      --alice-pid <alice's PID>
    ```
 

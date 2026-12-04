@@ -6,7 +6,7 @@
 
 """Runs Relay, Alice with her child Carol, and Bob as processes.
 
-Alice and Bob join Relay at a `unix:` address, as in
+Alice and Bob join Relay at a `vsock:unix:` address, as in
 `test_sealed_postcard_python_processes.py`. Carol is a second node in Alice's
 process, joined to Alice over loopback UDP. She sends Bob her own postcard,
 which reaches him through Alice and Relay.
@@ -37,7 +37,7 @@ def test_sealed_postcard_with_carol() -> None:
             timeout=30,
         )
         pids = parse_pids(identities.stdout, {"alice", "relay", "bob", "carol"})
-        relay_address = f"unix:{directory / 'r'}"
+        relay_address = f"vsock:unix:{directory / 'r'}"
 
         relay = Role(
             [binary(), "relay", "--listen", relay_address],

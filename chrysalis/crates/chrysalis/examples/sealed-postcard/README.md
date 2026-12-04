@@ -179,7 +179,7 @@ bob 33333333333333333333333333333333
 ```sh
 SEALED_POSTCARD_IDENTITY=$(cat /tmp/sealed-postcard.ab12cd/ids/relay.pem) \
   cargo run --example sealed-postcard -- relay \
-    --listen unix:/tmp/sealed-postcard.ab12cd/r
+    --listen vsock:unix:/tmp/sealed-postcard.ab12cd/r
 ```
 
 `SEALED_POSTCARD_IDENTITY` is the text of Relay's own bundle, not its path.
@@ -192,7 +192,7 @@ as `--parent`. Relay has no parent: it is the namespace root.
 SEALED_POSTCARD_IDENTITY=$(cat /tmp/sealed-postcard.ab12cd/ids/alice.pem) \
   cargo run --example sealed-postcard -- alice \
     --parent-pid 22222222222222222222222222222222 \
-    --parent unix:/tmp/sealed-postcard.ab12cd/r \
+    --parent vsock:unix:/tmp/sealed-postcard.ab12cd/r \
     --bob-pid 33333333333333333333333333333333
 ```
 
@@ -209,7 +209,7 @@ streams complete.
 SEALED_POSTCARD_IDENTITY=$(cat /tmp/sealed-postcard.ab12cd/ids/bob.pem) \
   cargo run --example sealed-postcard -- bob \
     --parent-pid 22222222222222222222222222222222 \
-    --parent unix:/tmp/sealed-postcard.ab12cd/r \
+    --parent vsock:unix:/tmp/sealed-postcard.ab12cd/r \
     --alice-pid 11111111111111111111111111111111
 ```
 

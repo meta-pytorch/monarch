@@ -7,13 +7,13 @@
 """Runs the Rust Alice, Relay, and Bob as three processes over Unix sockets.
 
 This step has no VM. Each process uses `VsockDatagramSocket` with a
-`unix:<path>` address, so the byte streams are ordinary Unix-domain stream
+`vsock:unix:<path>` address, so the byte streams are ordinary Unix-domain stream
 sockets. The carrier still frames and reconstructs datagrams, exchanges its
 HELLO with each `node:` name, reuses connections, manages its queues, and shuts
 down its tasks.
 
 The later VM test uses the same carrier. Only the way it opens the byte stream
-changes: a guest dials `native:<cid>:<port>`, and Firecracker delivers that
+changes: a guest dials `vsock:native:<cid>:<port>`, and Firecracker delivers that
 connection to a Unix socket on its host.
 """
 
@@ -168,7 +168,7 @@ def test_sealed_postcard_as_three_processes() -> None:
         relay_path = directory / "r"
 
         relay = _Role(
-            [_binary(), "relay", "--listen", f"unix:{relay_path}"],
+            [_binary(), "relay", "--listen", f"vsock:unix:{relay_path}"],
             env=_identity_env(directory / "ids" / "relay.pem"),
             log=directory / "relay.log",
         )
@@ -180,7 +180,7 @@ def test_sealed_postcard_as_three_processes() -> None:
                 "--parent-pid",
                 pids["relay"],
                 "--parent",
-                f"unix:{relay_path}",
+                f"vsock:unix:{relay_path}",
                 "--bob-pid",
                 pids["bob"],
             ],
@@ -195,7 +195,7 @@ def test_sealed_postcard_as_three_processes() -> None:
                 "--parent-pid",
                 pids["relay"],
                 "--parent",
-                f"unix:{relay_path}",
+                f"vsock:unix:{relay_path}",
                 "--alice-pid",
                 pids["alice"],
             ],

@@ -6,9 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::ffi::OsStr;
 use std::future::poll_fn;
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,6 +31,8 @@ use crate::DatagramAddr;
 use crate::DatagramSocket;
 use crate::DatagramSocketSet;
 use crate::UdpSocket;
+use crate::UnixSocketPath;
+use crate::UnixSocketPathError;
 
 const WAIT: Duration = Duration::from_secs(5);
 /// The CID of the local host's vsock loopback transport.
@@ -40,28 +40,47 @@ const VMADDR_CID_LOCAL: u32 = 1;
 
 static NEXT_PATH: AtomicU64 = AtomicU64::new(1);
 
+/// A socket path under a fixed absolute base, so it is a [`UnixSocketPath`]
+/// whatever `TMPDIR` or the working directory is.
 fn socket_path(label: &str) -> PathBuf {
     let id = NEXT_PATH.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "chrysalis-vsock-{label}-{}-{id}.sock",
+    PathBuf::from(format!(
+        "/tmp/chrysalis-vsock-{label}-{}-{id}.sock",
         std::process::id()
     ))
 }
 
+fn name(name: &str) -> VsockNodeName {
+    name.parse().expect("node name")
+}
+
+fn socket_unix_path(path: &Path) -> UnixSocketPath {
+    UnixSocketPath::try_from(path).expect("socket path")
+}
+
+fn port(port: u32) -> VsockPort {
+    VsockPort::try_from(port).expect("specific port")
+}
+
+fn listen_unix(path: &Path) -> VsockListenAddr {
+    VsockListenAddr::UnixStream(socket_unix_path(path))
+}
+
 fn node(name: &str) -> DatagramAddr {
-    DatagramAddr::try_from(&VsockDatagramAddr::Node(name.to_owned())).expect("node address")
+    DatagramAddr::from(&VsockDatagramAddr::Node(self::name(name)))
 }
 
 fn unix(path: &Path) -> DatagramAddr {
-    DatagramAddr::try_from(&VsockDatagramAddr::Unix(path.to_owned())).expect("unix address")
+    DatagramAddr::from(&VsockDatagramAddr::Dial(VsockDialAddr::UnixStream(
+        socket_unix_path(path),
+    )))
 }
 
-fn hybrid(port: u32, uds: &Path) -> DatagramAddr {
-    DatagramAddr::try_from(&VsockDatagramAddr::Hybrid {
-        port,
-        uds: uds.to_owned(),
-    })
-    .expect("hybrid address")
+fn hybrid(guest_port: u32, uds: &Path) -> DatagramAddr {
+    DatagramAddr::from(&VsockDatagramAddr::Dial(VsockDialAddr::Hybrid {
+        port: port(guest_port),
+        uds: socket_unix_path(uds),
+    }))
 }
 
 async fn recv(socket: &VsockDatagramSocket) -> (Vec<u8>, DatagramAddr) {
@@ -216,29 +235,46 @@ fn fake_vmm(replies: Vec<Option<&'static str>>, target: Option<PathBuf>) -> Fake
     FakeVmm { path, lines }
 }
 
-#[tokio::test]
-async fn addresses_round_trip() {
-    for address in [
-        VsockDatagramAddr::Node("a".to_owned()),
-        VsockDatagramAddr::Native {
-            cid: VMADDR_CID_HOST,
-            port: 5001,
-        },
-        VsockDatagramAddr::Native {
-            cid: VMADDR_CID_ANY,
-            port: 5000,
-        },
-        VsockDatagramAddr::Hybrid {
-            port: 5000,
-            uds: PathBuf::from("/tmp/a:b/v.sock"),
-        },
-        VsockDatagramAddr::Unix(PathBuf::from("/tmp/v.sock_5001")),
-    ] {
-        let addr = DatagramAddr::try_from(&address).expect("encode address");
-        assert_eq!(addr.scheme(), VSOCK_SCHEME);
-        assert_eq!(VsockDatagramAddr::try_from(&addr).expect("decode"), address);
-    }
+// ── Vsock address invariant coverage ──
+// VSA-1: role_types_admit_exactly_their_forms
+// VSA-2: components_reject_invalid_values, wire_rejects_values_no_role_admits;
+//        encoding is total by construction (`From<&VsockDatagramAddr>`)
+// VSA-3: every_form_requires_the_prefix; outside tests, `"vsock:"` appears
+//        in this crate only in `VsockDatagramAddr::PREFIX`
+// VSA-4: every_form_round_trips_through_text
+// VSA-5: wire_bytes_are_unchanged_literals, malformed_wire_is_rejected
 
+// VSA-5: the wire bytes are the literal forms the encoder wrote before the
+// role types, written out here rather than produced by the new codec, and the
+// prefixed text is a different spelling of the same value.
+#[test]
+fn wire_bytes_are_unchanged_literals() {
+    let cases: [(&str, &[u8]); 4] = [
+        ("vsock:native:2:5001", b"native:2:5001"),
+        (
+            "vsock:hybrid:5000:/tmp/a:b/v.sock",
+            b"hybrid:5000:/tmp/a:b/v.sock",
+        ),
+        ("vsock:unix:/tmp/v.sock_5001", b"unix:/tmp/v.sock_5001"),
+        ("vsock:node:a", b"node:a"),
+    ];
+    for (text, wire) in cases {
+        let address = text.parse::<VsockDatagramAddr>().expect("parse address");
+        let encoded = DatagramAddr::from(&address);
+        assert_eq!(encoded.scheme(), VSOCK_SCHEME);
+        assert_eq!(encoded.opaque(), wire, "{text}");
+        assert_eq!(
+            VsockDatagramAddr::try_from(&DatagramAddr::new(VSOCK_SCHEME, wire))
+                .expect("decode literal wire bytes"),
+            address
+        );
+        assert!(!wire.starts_with(VsockDatagramAddr::PREFIX.as_bytes()));
+    }
+}
+
+// VSA-5: malformed wire bytes stay rejected.
+#[test]
+fn malformed_wire_is_rejected() {
     for opaque in [
         &b"native:x:1"[..],
         b"native:1",
@@ -246,99 +282,257 @@ async fn addresses_round_trip() {
         b"unix:",
         b"node:",
         b"bogus:1",
-        b"\xff",
     ] {
-        let error = VsockDatagramAddr::try_from(&DatagramAddr::new(VSOCK_SCHEME, opaque))
-            .expect_err("malformed address must be rejected");
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{opaque:?}");
-    }
-    assert_eq!(
-        VsockDatagramAddr::try_from(&DatagramAddr::new("udp", &b"node:a"[..]))
-            .expect_err("another scheme must be rejected")
-            .kind(),
-        io::ErrorKind::InvalidInput
-    );
-
-    let non_utf8 = PathBuf::from(OsStr::from_bytes(b"/tmp/\xff"));
-    assert_eq!(
-        DatagramAddr::try_from(&VsockDatagramAddr::Unix(non_utf8))
-            .expect_err("a non-UTF-8 path has no address")
-            .kind(),
-        io::ErrorKind::InvalidInput
-    );
-    assert_eq!(
-        DatagramAddr::try_from(&VsockDatagramAddr::Node(String::new()))
-            .expect_err("an empty name has no address")
-            .kind(),
-        io::ErrorKind::InvalidInput
-    );
-    assert_eq!(
-        VsockDatagramSocket::bind("", &[])
-            .expect_err("an empty name cannot be bound")
-            .kind(),
-        io::ErrorKind::InvalidInput
-    );
-
-    let longest = "n".repeat(65_530);
-    VsockDatagramSocket::bind(&longest, &[]).expect("a 65,530-byte name fits in a HELLO");
-    assert_eq!(
-        VsockDatagramSocket::bind(&format!("{longest}n"), &[])
-            .expect_err("a 65,531-byte name does not fit in a HELLO")
-            .kind(),
-        io::ErrorKind::InvalidInput
-    );
-}
-
-#[test]
-fn addresses_parse_from_text() {
-    for (text, expected) in [
-        ("node:a", VsockDatagramAddr::Node("a".to_owned())),
-        (
-            "native:2:5001",
-            VsockDatagramAddr::Native {
-                cid: VMADDR_CID_HOST,
-                port: 5001,
-            },
-        ),
-        (
-            "hybrid:5000:/tmp/a.sock",
-            VsockDatagramAddr::Hybrid {
-                port: 5000,
-                uds: PathBuf::from("/tmp/a.sock"),
-            },
-        ),
-        (
-            "unix:/tmp/v.sock",
-            VsockDatagramAddr::Unix(PathBuf::from("/tmp/v.sock")),
-        ),
-    ] {
-        assert_eq!(
-            text.parse::<VsockDatagramAddr>().expect("parse address"),
-            expected
+        assert!(
+            matches!(
+                VsockDatagramAddr::try_from(&DatagramAddr::new(VSOCK_SCHEME, opaque)),
+                Err(VsockDatagramAddrError::Form(_))
+            ),
+            "{opaque:?}"
         );
     }
+    assert!(matches!(
+        VsockDatagramAddr::try_from(&DatagramAddr::new(VSOCK_SCHEME, &b"\xff"[..])),
+        Err(VsockDatagramAddrError::NotUtf8 { .. })
+    ));
+    assert!(matches!(
+        VsockDatagramAddr::try_from(&DatagramAddr::new("udp", &b"node:a"[..])),
+        Err(VsockDatagramAddrError::NotVsock { scheme }) if scheme == "udp"
+    ));
+}
 
-    for text in [
-        "native:x:1",
-        "native:1",
-        "hybrid:1:",
-        "unix:",
-        "node:",
-        "bogus:1",
+// VSA-2: wire bytes that no valid value encodes no longer decode.
+#[test]
+fn wire_rejects_values_no_role_admits() {
+    let decode = |wire: &[u8]| VsockDatagramAddr::try_from(&DatagramAddr::new(VSOCK_SCHEME, wire));
+    assert!(matches!(
+        decode(b"native:4294967295:5000"),
+        Err(VsockDatagramAddrError::CidWildcard { .. })
+    ));
+    assert!(matches!(
+        decode(b"native:2:4294967295"),
+        Err(VsockDatagramAddrError::Form(VsockFormError::Port {
+            source: VsockPortError::Wildcard,
+            ..
+        }))
+    ));
+    let too_long = format!("unix:/{}", "a".repeat(200));
+    let too_long_hybrid = format!("hybrid:5000:/{}", "a".repeat(200));
+    for (wire, expected) in [
+        ("unix:relative.sock", "relative"),
+        ("hybrid:5000:relative.sock", "relative"),
+        ("unix:/tmp/a\0b.sock", "nul"),
+        ("hybrid:5000:/tmp/a\0b.sock", "nul"),
+        (too_long.as_str(), "long"),
+        (too_long_hybrid.as_str(), "long"),
     ] {
-        let error = text
-            .parse::<VsockDatagramAddr>()
-            .expect_err("malformed address must be rejected");
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{text}");
+        let source = match decode(wire.as_bytes()) {
+            Err(VsockDatagramAddrError::Form(VsockFormError::Path { source, .. })) => source,
+            other => panic!("{wire:?} decoded to {other:?}"),
+        };
+        let matched = match expected {
+            "relative" => matches!(source, UnixSocketPathError::Relative(_)),
+            "nul" => matches!(source, UnixSocketPathError::ContainsNul(_)),
+            _ => matches!(source, UnixSocketPathError::TooLong(_)),
+        };
+        assert!(matched, "{wire:?}: {source:?}");
     }
+}
+
+// VSA-4: every form each role admits parses back to the same value.
+#[test]
+fn every_form_round_trips_through_text() {
+    for text in [
+        "vsock:native:2:5001",
+        "vsock:native:4294967295:5000",
+        "vsock:unix:/tmp/v.sock",
+    ] {
+        let address = text
+            .parse::<VsockListenAddr>()
+            .expect("parse listen address");
+        assert_eq!(address.to_string(), text);
+    }
+    assert!(matches!(
+        "vsock:native:4294967295:5000".parse::<VsockListenAddr>(),
+        Ok(VsockListenAddr::Native {
+            cid: VsockListenCid::Any,
+            ..
+        })
+    ));
+    for text in [
+        "vsock:native:2:5001",
+        "vsock:hybrid:5000:/tmp/a.sock",
+        "vsock:unix:/tmp/v.sock",
+    ] {
+        let address = text.parse::<VsockDialAddr>().expect("parse dial address");
+        assert_eq!(address.to_string(), text);
+        assert_eq!(
+            text.parse::<VsockDatagramAddr>()
+                .expect("parse send destination"),
+            VsockDatagramAddr::Dial(address)
+        );
+    }
+    let node = "vsock:node:a"
+        .parse::<VsockDatagramAddr>()
+        .expect("parse node destination");
+    assert_eq!(node, VsockDatagramAddr::Node(name("a")));
+    assert_eq!(node.to_string(), "vsock:node:a");
+}
+
+// VSA-1: each role rejects the forms it does not admit, with its own error.
+#[test]
+fn role_types_admit_exactly_their_forms() {
+    for text in ["vsock:node:a", "vsock:hybrid:5000:/tmp/v.sock"] {
+        assert!(
+            matches!(
+                text.parse::<VsockListenAddr>(),
+                Err(VsockListenAddrError::NotListenable { .. })
+            ),
+            "{text}"
+        );
+    }
+    assert!(matches!(
+        "vsock:node:a".parse::<VsockDialAddr>(),
+        Err(VsockDialAddrError::NotDialable { .. })
+    ));
+    assert!(matches!(
+        "vsock:native:4294967295:5000".parse::<VsockDialAddr>(),
+        Err(VsockDialAddrError::CidWildcard { .. })
+    ));
+    assert!(matches!(
+        "vsock:native:4294967295:5000".parse::<VsockDatagramAddr>(),
+        Err(VsockDatagramAddrError::CidWildcard { .. })
+    ));
+    for text in [
+        "vsock:native:2:4294967295",
+        "vsock:native:4294967295:4294967295",
+    ] {
+        assert!(
+            matches!(
+                text.parse::<VsockListenAddr>(),
+                Err(VsockListenAddrError::Form(VsockFormError::Port {
+                    source: VsockPortError::Wildcard,
+                    ..
+                }))
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "vsock:native:2:4294967295",
+        "vsock:hybrid:4294967295:/tmp/a.sock",
+    ] {
+        assert!(
+            matches!(
+                text.parse::<VsockDialAddr>(),
+                Err(VsockDialAddrError::Form(VsockFormError::Port {
+                    source: VsockPortError::Wildcard,
+                    ..
+                }))
+            ),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                text.parse::<VsockDatagramAddr>(),
+                Err(VsockDatagramAddrError::Form(VsockFormError::Port {
+                    source: VsockPortError::Wildcard,
+                    ..
+                }))
+            ),
+            "{text}"
+        );
+    }
+}
+
+// VSA-3: no role parses a form without `vsock:`.
+#[test]
+fn every_form_requires_the_prefix() {
+    for text in [
+        "native:2:5001",
+        "hybrid:5000:/tmp/a.sock",
+        "unix:/tmp/v.sock",
+        "node:a",
+    ] {
+        assert!(
+            matches!(
+                text.parse::<VsockListenAddr>(),
+                Err(VsockListenAddrError::MissingPrefix { .. })
+            ),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                text.parse::<VsockDialAddr>(),
+                Err(VsockDialAddrError::MissingPrefix { .. })
+            ),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                text.parse::<VsockDatagramAddr>(),
+                Err(VsockDatagramAddrError::MissingPrefix { .. })
+            ),
+            "{text}"
+        );
+    }
+}
+
+// VSA-2: each component rejects its invalid values.
+#[tokio::test]
+async fn components_reject_invalid_values() {
+    assert_eq!("".parse::<VsockNodeName>(), Err(VsockNodeNameError::Empty));
+    let longest = "n".repeat(65_530);
+    VsockDatagramSocket::bind(name(&longest), &[]).expect("a 65,530-byte name fits in a HELLO");
+    assert!(matches!(
+        format!("{longest}n").parse::<VsockNodeName>(),
+        Err(VsockNodeNameError::TooLong(_))
+    ));
+    assert_eq!(
+        VsockCid::try_from(VMADDR_CID_ANY),
+        Err(VsockCidError::Wildcard)
+    );
+    assert_eq!(
+        VsockPort::try_from(VMADDR_PORT_ANY),
+        Err(VsockPortError::Wildcard)
+    );
+    for (text, expected) in [
+        ("vsock:unix:", "empty"),
+        ("vsock:unix:relative.sock", "relative"),
+        ("vsock:hybrid:5000:/tmp/a\0b.sock", "nul"),
+    ] {
+        let source = match text.parse::<VsockDialAddr>() {
+            Err(VsockDialAddrError::Form(VsockFormError::Path { source, .. })) => source,
+            other => panic!("{text:?} parsed to {other:?}"),
+        };
+        let matched = match expected {
+            "empty" => source == UnixSocketPathError::Empty,
+            "relative" => matches!(source, UnixSocketPathError::Relative(_)),
+            _ => matches!(source, UnixSocketPathError::ContainsNul(_)),
+        };
+        assert!(matched, "{text:?}: {source:?}");
+    }
+    assert!(matches!(
+        format!("vsock:unix:/{}", "a".repeat(200)).parse::<VsockListenAddr>(),
+        Err(VsockListenAddrError::Form(VsockFormError::Path {
+            source: UnixSocketPathError::TooLong(_),
+            ..
+        }))
+    ));
+    assert!(matches!(
+        "vsock:node:".parse::<VsockDatagramAddr>(),
+        Err(VsockDatagramAddrError::Form(VsockFormError::Name {
+            source: VsockNodeNameError::Empty,
+            ..
+        }))
+    ));
 }
 
 #[tokio::test]
 async fn unix_dial_reply_uses_symmetric_labels() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
 
     for round in 0..2 {
         b.try_send_to(b"ping", &unix(&path)).expect("b sends ping");
@@ -360,10 +554,8 @@ async fn unix_dial_reply_uses_symmetric_labels() {
 #[tokio::test]
 async fn sends_from_a_thread_without_a_runtime() {
     let path = socket_path("a");
-    let a = Arc::new(
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a"),
-    );
-    let b = Arc::new(VsockDatagramSocket::bind("b", &[]).expect("bind b"));
+    let a = Arc::new(VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a"));
+    let b = Arc::new(VsockDatagramSocket::bind(name("b"), &[]).expect("bind b"));
     let destination = unix(&path);
 
     let sender = b.clone();
@@ -380,10 +572,9 @@ async fn sends_from_a_thread_without_a_runtime() {
 #[tokio::test]
 async fn hybrid_dial_speaks_connect_handshake() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
     let mut vmm = fake_vmm(vec![Some("OK 1\n")], Some(path.clone()));
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
 
     b.try_send_to(b"ping", &hybrid(5000, &vmm.path))
         .expect("b sends ping");
@@ -396,10 +587,9 @@ async fn hybrid_dial_speaks_connect_handshake() {
 #[tokio::test]
 async fn refused_hybrid_dial_redials_on_next_send() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
     let mut vmm = fake_vmm(vec![Some("NO\n"), Some("OK 1\n")], Some(path.clone()));
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
     let destination = hybrid(5000, &vmm.path);
 
     b.try_send_to(b"dropped", &destination)
@@ -426,7 +616,7 @@ async fn refused_hybrid_dial_redials_on_next_send() {
 
 #[tokio::test]
 async fn send_to_unconnected_node_is_host_unreachable() {
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
     assert_eq!(
         b.try_send_to(b"x", &node("nobody"))
             .expect_err("no connection announced that name")
@@ -455,8 +645,7 @@ async fn send_to_unconnected_node_is_host_unreachable() {
 #[tokio::test]
 async fn malformed_frames_close_only_that_connection() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
 
     let mut datagram_first = UnixStream::connect(&path).await.expect("connect");
     write_frame(&mut datagram_first, 1, b"no hello").await;
@@ -473,7 +662,7 @@ async fn malformed_frames_close_only_that_connection() {
     write_frame(&mut unknown, 7, b"?").await;
     assert_closed(&mut unknown).await;
 
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
     b.try_send_to(b"ping", &unix(&path)).expect("b sends ping");
     assert_eq!(recv(&a).await, (b"ping".to_vec(), node("b")));
 }
@@ -481,8 +670,7 @@ async fn malformed_frames_close_only_that_connection() {
 #[tokio::test]
 async fn newer_connection_with_same_name_replaces_older() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
     let mut first = UnixStream::connect(&path).await.expect("connect first");
     write_frame(&mut first, 0, b"node:x").await;
     // The first incarnation holds node:x before the second connects.
@@ -525,9 +713,8 @@ async fn newer_connection_with_same_name_replaces_older() {
 #[tokio::test]
 async fn shutdown_releases_every_task() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
 
     // Fill a's receive queue until one of its readers is blocked on it.
     let backpressure = a.inner.backpressure.clone();
@@ -600,7 +787,7 @@ impl Drop for CountOnDrop {
 #[tokio::test]
 async fn task_resources_are_released_before_join_completes() {
     // A task refused because the socket already shut down.
-    let refused = VsockDatagramSocket::bind("refused", &[]).expect("bind");
+    let refused = VsockDatagramSocket::bind(name("refused"), &[]).expect("bind");
     refused.shutdown();
     let seen = Arc::new(AtomicUsize::new(usize::MAX));
     let witness = CountOnDrop {
@@ -620,7 +807,7 @@ async fn task_resources_are_released_before_join_completes() {
     );
 
     // A running task cancelled by shutdown.
-    let running = VsockDatagramSocket::bind("running", &[]).expect("bind");
+    let running = VsockDatagramSocket::bind(name("running"), &[]).expect("bind");
     let seen = Arc::new(AtomicUsize::new(usize::MAX));
     let witness = CountOnDrop {
         engine: running.inner.clone(),
@@ -645,8 +832,7 @@ async fn task_resources_are_released_before_join_completes() {
 #[tokio::test]
 async fn dropping_the_socket_releases_its_tasks() {
     let path = socket_path("a");
-    let a =
-        VsockDatagramSocket::bind("a", &[VsockDatagramAddr::Unix(path.clone())]).expect("bind a");
+    let a = VsockDatagramSocket::bind(name("a"), &[listen_unix(&path)]).expect("bind a");
     let mut client = UnixStream::connect(&path).await.expect("connect");
     write_frame(&mut client, 0, b"node:client").await;
     // The client is registered once a send to its name reaches it.
@@ -668,7 +854,7 @@ async fn dropping_the_socket_releases_its_tasks() {
 
 #[tokio::test]
 async fn composes_with_udp_in_a_socket_set() {
-    let vsock = Arc::new(VsockDatagramSocket::bind("set", &[]).expect("bind vsock"));
+    let vsock = Arc::new(VsockDatagramSocket::bind(name("set"), &[]).expect("bind vsock"));
     let udp = Arc::new(
         UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
             .await
@@ -680,9 +866,8 @@ async fn composes_with_udp_in_a_socket_set() {
         .await
         .expect("bind UDP peer");
     let peer_path = socket_path("peer");
-    let vsock_peer =
-        VsockDatagramSocket::bind("peer", &[VsockDatagramAddr::Unix(peer_path.clone())])
-            .expect("bind vsock peer");
+    let vsock_peer = VsockDatagramSocket::bind(name("peer"), &[listen_unix(&peer_path)])
+        .expect("bind vsock peer");
 
     send_when_ready(&set, b"to udp", udp_peer.local_addr()).await;
     let mut buffer = [0; 64];
@@ -740,10 +925,10 @@ async fn native_loopback_round_trips() {
     let mut bound = None;
     for port in first_port..first_port + 16 {
         match VsockDatagramSocket::bind(
-            "a",
-            &[VsockDatagramAddr::Native {
-                cid: VMADDR_CID_ANY,
-                port,
+            name("a"),
+            &[VsockListenAddr::Native {
+                cid: VsockListenCid::Any,
+                port: self::port(port),
             }],
         ) {
             Ok(a) => {
@@ -771,12 +956,11 @@ async fn native_loopback_round_trips() {
         Err(error) => panic!("connecting over vsock loopback failed: {error}"),
     }
 
-    let b = VsockDatagramSocket::bind("b", &[]).expect("bind b");
-    let destination = DatagramAddr::try_from(&VsockDatagramAddr::Native {
-        cid: VMADDR_CID_LOCAL,
-        port,
-    })
-    .expect("native address");
+    let b = VsockDatagramSocket::bind(name("b"), &[]).expect("bind b");
+    let destination = DatagramAddr::from(&VsockDatagramAddr::Dial(VsockDialAddr::Native {
+        cid: VsockCid::try_from(VMADDR_CID_LOCAL).expect("specific CID"),
+        port: self::port(port),
+    }));
     b.try_send_to(b"ping", &destination).expect("b sends ping");
     assert_eq!(recv(&a).await, (b"ping".to_vec(), node("b")));
     a.try_send_to(b"pong", &node("b")).expect("a replies");

@@ -19,7 +19,7 @@ use super::Cancel;
 use super::ConnectionResources;
 use super::VsockDatagramEngine;
 use crate::DatagramAddr;
-use crate::vsock::address::VsockDatagramAddr;
+use crate::vsock::address::VsockDialAddr;
 use crate::vsock::hybrid::hybrid_connect;
 use crate::vsock::native::native_connect;
 
@@ -86,7 +86,7 @@ impl Dial {
     ///
     /// For Relay 1 connecting to Alice:
     ///
-    /// - `stream_addr` is Alice's `hybrid:` address;
+    /// - `stream_addr` is Alice's `vsock:hybrid:` address;
     /// - `send_rx` is the receiving half of Relay 1's send queue for this
     ///   connection. It holds datagram frames whose next carrier hop is Alice.
     ///   `try_send_to` writes those frames through the matching `send_tx`, and
@@ -108,40 +108,40 @@ impl Dial {
     /// → Alice's native-vsock endpoint
     /// ```
     ///
-    /// `Native`, `Hybrid`, and `Unix` each perform one connection attempt. For
-    /// the Relay 1 example, `Hybrid` connects to Firecracker's Unix socket and
-    /// returns Relay 1's local `UnixStream` endpoint.
+    /// `Native`, `Hybrid`, and `UnixStream` each perform one connection
+    /// attempt. For the Relay 1 example, `Hybrid` connects to Firecracker's
+    /// Unix socket and returns Relay 1's local `UnixStream` endpoint.
     ///
     /// On success, the endpoint, cancellation signal, and `send_rx` are passed
     /// to [`Self::established`]. On failure, this method returns without
     /// disabling cleanup, so `Drop` removes the reserved map entry and drops
     /// `send_rx`, discarding its queued datagrams.
     ///
-    /// `Node` cannot be dialed and is rejected before a `Dial` is created; that
-    /// arm is defensive.
+    /// A peer's `node:` name cannot be dialed, so the type admits only dial
+    /// addresses; `queue_or_dial` answers a name with no live connection
+    /// before a `Dial` is created.
     pub(super) async fn run(
         mut self,
-        stream_addr: VsockDatagramAddr,
+        stream_addr: VsockDialAddr,
         cancel: Arc<Cancel>,
         send_rx: mpsc::Receiver<Bytes>,
     ) {
         match stream_addr {
-            VsockDatagramAddr::Native { cid, port } => {
-                if let Ok(endpoint) = native_connect(cid, port).await {
+            VsockDialAddr::Native { cid, port } => {
+                if let Ok(endpoint) = native_connect(cid.get(), port.get()).await {
                     self.established(endpoint, cancel, send_rx).await;
                 }
             }
-            VsockDatagramAddr::Hybrid { port, uds } => {
-                if let Ok(endpoint) = hybrid_connect(&uds, port).await {
+            VsockDialAddr::Hybrid { port, uds } => {
+                if let Ok(endpoint) = hybrid_connect(uds.as_path(), port.get()).await {
                     self.established(endpoint, cancel, send_rx).await;
                 }
             }
-            VsockDatagramAddr::Unix(path) => {
-                if let Ok(endpoint) = UnixStream::connect(&path).await {
+            VsockDialAddr::UnixStream(path) => {
+                if let Ok(endpoint) = UnixStream::connect(path.as_path()).await {
                     self.established(endpoint, cancel, send_rx).await;
                 }
             }
-            VsockDatagramAddr::Node(_) => {}
         }
     }
 

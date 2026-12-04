@@ -105,9 +105,9 @@ class VsockCarrier:
     def __init__(self, listen: Sequence[str] = ()) -> None:
         """Describe a carrier that accepts connections at `listen`.
 
-        Each address is `unix:<path>` or `native:<cid>:<port>`. With no
-        addresses, the node only connects to its parent. Any other address
-        raises `ValueError`.
+        Each address is `vsock:unix:<path>`, with an absolute path, or
+        `vsock:native:<cid>:<port>`. With no addresses, the node only connects
+        to its parent. Any other address raises `ValueError`.
         """
         ...
 
@@ -140,9 +140,10 @@ class Node:
         `parent`, when present, gives the PID and address of the parent this
         node joins. Without a parent, this node is the root of its namespace.
         A UDP node's parent address is `udp://<ip>:<port>`, with a specific IP
-        and a non-zero port. A `VsockCarrier` node's parent address is `unix:`,
-        `native:`, or `hybrid:<port>:<uds>`. A pair node's parent address takes
-        its primary carrier's form.
+        and a non-zero port. A `VsockCarrier` node's parent address is
+        `vsock:unix:<path>`, `vsock:native:<cid>:<port>`, or
+        `vsock:hybrid:<port>:<uds>`, with absolute paths. A pair node's parent
+        address takes its primary carrier's form.
 
         An invalid address raises `ValueError`, and a pair of two carriers of
         one kind raises `TypeError`. A failure to bind a carrier or start the
@@ -158,8 +159,8 @@ class Node:
         nodes dial it there. A `VsockCarrier` node has its `listen` addresses
         in canonical form, or none if it only connects. How another node dials
         a vsock listener depends on the deployment: a host reaches a guest's
-        `native:` listener through a `hybrid:` address. A pair node has its
-        primary carrier's addresses, then the other carrier's.
+        `vsock:native:` listener through a `vsock:hybrid:` address. A pair node
+        has its primary carrier's addresses, then the other carrier's.
         """
         ...
 

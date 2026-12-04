@@ -277,12 +277,15 @@ impl VsockDatagramEngine {
         // `node:<name>` is usable only when a peer's HELLO has installed a live
         // connection under that name. The lookup above found none, and the
         // name contains no physical address to dial.
-        if matches!(&destination.stream_addr, VsockDatagramAddr::Node(_)) {
-            return Err(io::Error::new(
-                io::ErrorKind::HostUnreachable,
-                "no live connection announced this vsock name",
-            ));
-        }
+        let dial_addr = match destination.stream_addr {
+            VsockDatagramAddr::Node(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::HostUnreachable,
+                    "no live connection announced this vsock name",
+                ));
+            }
+            VsockDatagramAddr::Dial(address) => address,
+        };
 
         // Reserve the destination before releasing the lock, so another sender
         // sees this dial instead of starting a second one.
@@ -307,7 +310,7 @@ impl VsockDatagramEngine {
         // reservation and drops the datagrams queued behind it.
         let dial = Dial::new(self.clone(), destination.datagram_addr.clone(), id);
         // `Dial::run` creates the asynchronous connection attempt:
-        // `stream_addr` selects how to connect, `cancel` continues into the
+        // `dial_addr` selects how to connect, `cancel` continues into the
         // established connection's reader and writer, and `send_rx` holds
         // datagrams queued during setup. Successful setup connects the stream,
         // sends HELLO, starts those reader and writer tasks, hands the queue to
@@ -318,7 +321,7 @@ impl VsockDatagramEngine {
         // queued datagrams.
         self.spawn(
             TaskCancellation::Connection(cancel.clone()),
-            dial.run(destination.stream_addr, cancel, send_rx),
+            dial.run(dial_addr, cancel, send_rx),
         );
         Ok(())
     }

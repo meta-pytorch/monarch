@@ -8,12 +8,13 @@
 
     Relay 1 (root) ───── UDP ───── Relay 2
           │                              │
-        unix:                          unix:
+      vsock:unix:                    vsock:unix:
           │                              │
         Alice                           Bob
 
 Both Relays bind `(UdpCarrier, VsockCarrier)`. Relay 2 joins Relay 1 through
-UDP; each Relay reaches its endpoint through the vsock carrier's `unix:` mode.
+UDP; each Relay reaches its endpoint through the vsock carrier's `vsock:unix:`
+mode.
 
 Running all four roles on one host models the later topology with one Relay
 per host and a guest beneath each Relay.
@@ -78,7 +79,7 @@ def test_sealed_postcard_through_two_relays() -> None:
         pids = process_roles.parse_pids(
             identities.stdout, {"alice", "relay", "relay2", "bob"}
         )
-        r1, r2 = f"unix:{directory / 'r1'}", f"unix:{directory / 'r2'}"
+        r1, r2 = f"vsock:unix:{directory / 'r1'}", f"vsock:unix:{directory / 'r2'}"
 
         relay1 = process_roles.Role(
             [

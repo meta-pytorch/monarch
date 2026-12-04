@@ -95,10 +95,15 @@
 //!
 //! `VsockDatagramSocket` obtains its underlying byte stream in three ways:
 //!
-//! - `unix:` connects to or listens on a Unix stream socket;
-//! - `native:` connects to or listens on an `AF_VSOCK` CID and port;
-//! - `hybrid:` reaches a guest from the host by connecting to Firecracker's
-//!   Unix socket and requesting a guest port with `CONNECT <port>\n`.
+//! - `vsock:unix:<path>` connects to or listens on a Unix stream socket;
+//! - `vsock:native:<cid>:<port>` connects to or listens on an `AF_VSOCK` CID
+//!   and port;
+//! - `vsock:hybrid:<port>:<uds>` reaches a guest from the host by connecting to
+//!   Firecracker's Unix socket and requesting a guest port with
+//!   `CONNECT <port>\n`.
+//!
+//! [`VsockListenAddr`], [`VsockDialAddr`] and [`VsockDatagramAddr`] say which
+//! of these each role admits.
 //!
 //! Each stream connection is bidirectional. Both local stream endpoints can
 //! send framed datagrams over that same connection.
@@ -126,11 +131,11 @@
 //! ```text
 //! Bob · guest                               Relay · host
 //!
-//! dials native:2:5001 ──────────────► accepts the stream
+//! dials vsock:native:2:5001 ──────────────► accepts the stream
 //! sends HELLO "node:bob"    ──────────────► stores the reply address
 //!
 //! receives from                             receives from
-//! native:2:5001       ◄═════════════► node:bob
+//! vsock:native:2:5001       ◄═════════════► vsock:node:bob
 //!                          same connection
 //! ```
 //!
@@ -169,13 +174,27 @@ mod tests;
 
 use address::ParsedDestination;
 pub use address::VSOCK_SCHEME;
+pub use address::VsockCid;
+pub use address::VsockCidError;
 pub use address::VsockDatagramAddr;
+pub use address::VsockDatagramAddrError;
+pub use address::VsockDialAddr;
+pub use address::VsockDialAddrError;
+pub use address::VsockFormError;
+pub use address::VsockListenAddr;
+pub use address::VsockListenAddrError;
+pub use address::VsockListenCid;
+pub use address::VsockNodeName;
+pub use address::VsockNodeNameError;
+pub use address::VsockPort;
+pub use address::VsockPortError;
 use engine::VsockDatagramEngine;
 use frame::FrameKind;
 use frame::MAX_PAYLOAD;
 use frame::encode_frame;
 pub use native::VMADDR_CID_ANY;
 pub use native::VMADDR_CID_HOST;
+pub use native::VMADDR_PORT_ANY;
 use native::native_listen;
 
 /// Creates an [`io::ErrorKind::InvalidInput`] error with `message`.
@@ -233,11 +252,10 @@ fn shutdown_error() -> io::Error {
 /// their engines; they are not part of the stream connection.
 ///
 /// [`VsockDatagramSocket::bind`] gives the socket its `node:<name>` address and
-/// optionally opens `native:` or `unix:` listeners. The first send to a
-/// `native:`, `hybrid:`, or `unix:` address opens a connection; later sends
-/// reuse it. Sending to a `node:` address reuses the live connection that
-/// announced that name and fails with [`io::ErrorKind::HostUnreachable`] when
-/// no such connection exists.
+/// optionally opens native or Unix listeners. The first send to a dial
+/// address opens a connection; later sends reuse it. Sending to a `node:`
+/// address reuses the live connection that announced that name and fails with
+/// [`io::ErrorKind::HostUnreachable`] when no such connection exists.
 ///
 /// Datagrams received on a connection opened by this socket are reported as
 /// coming from the address it dialed. Datagrams received on an accepted
@@ -260,9 +278,8 @@ impl VsockDatagramSocket {
     /// `node:<name>`. If the socket later opens a connection, its HELLO frame
     /// tells the peer to use that address for replies over the same connection.
     ///
-    /// Each `Native` or `Unix` address in `listen` is bound immediately so
-    /// peers can connect to it. An empty slice creates a socket with no
-    /// listeners. `Node` and `Hybrid` are not valid listening addresses.
+    /// Each address in `listen` is bound immediately so peers can connect to
+    /// it. An empty slice creates a socket with no listeners.
     ///
     /// This function does not open any peer connections. `try_send_to` opens
     /// one later when needed.
@@ -270,9 +287,9 @@ impl VsockDatagramSocket {
     /// This function starts listener tasks and must be called inside a Tokio
     /// runtime. The socket keeps that runtime for work started by later sends,
     /// which may come from threads without a runtime of their own.
-    pub fn bind(name: &str, listen: &[VsockDatagramAddr]) -> io::Result<Self> {
-        // Validate the logical address and runtime before acquiring listeners.
-        let local_addr = DatagramAddr::try_from(&VsockDatagramAddr::Node(name.to_owned()))?;
+    pub fn bind(name: VsockNodeName, listen: &[VsockListenAddr]) -> io::Result<Self> {
+        // Check the runtime before acquiring listeners.
+        let local_addr = DatagramAddr::from(&VsockDatagramAddr::Node(name));
         let runtime = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
 
         // Bind every listener before starting tasks. If any bind fails, release
@@ -282,17 +299,12 @@ impl VsockDatagramSocket {
         let mut listener_paths = Vec::new();
         let bound = listen.iter().try_for_each(|address| {
             match address {
-                VsockDatagramAddr::Unix(path) => {
-                    unix_listeners.push(UnixListener::bind(path)?);
-                    listener_paths.push(path.clone());
+                VsockListenAddr::UnixStream(path) => {
+                    unix_listeners.push(UnixListener::bind(path.as_path())?);
+                    listener_paths.push(path.as_path().to_owned());
                 }
-                VsockDatagramAddr::Native { cid, port } => {
-                    native_listeners.push(native_listen(*cid, *port)?);
-                }
-                VsockDatagramAddr::Node(_) | VsockDatagramAddr::Hybrid { .. } => {
-                    return Err(invalid_input(
-                        "a vsock socket listens only on native and unix addresses",
-                    ));
+                VsockListenAddr::Native { cid, port } => {
+                    native_listeners.push(native_listen(cid.get(), port.get())?);
                 }
             }
             Ok(())
