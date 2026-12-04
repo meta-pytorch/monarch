@@ -322,7 +322,7 @@ class KubernetesJob(JobTrait):
                 pods of attach-only meshes need the same environment
                 variables (``HYPERACTOR_FORCE_FILE_LOG=true`` and
                 ``HYPERACTOR_MESH_ENABLE_FILE_CAPTURE=true``) from whoever
-                creates them. Example::
+                creates them. See :doc:`/gather-mount`. Example::
 
                     job = KubernetesJob("ns", capture_worker_logs=True)
                     job.add_mesh("workers", 2, image_spec=ImageSpec("img"))

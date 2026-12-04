@@ -43,7 +43,7 @@ Here are some suggested steps to get started with Monarch:
 
 1. **Installation**: Check out the [Install guide](installation) for getting monarch installed.
 2. **Getting Started**: The [getting started](./generated/examples/getting_started) provides an introduction to Monarch's core API
-3. **DevX**: [DevX features](devx) help agents and users iterate on solutions faster and more easily. A [remote mount](remote-mount) serves a local directory, such as your code and virtual environment, on every host of a job.
+3. **DevX**: [DevX features](devx) help agents and users iterate on solutions faster and more easily. A [remote mount](remote-mount) serves a local directory, such as your code and virtual environment, on every host of a job. A [gather mount](gather-mount) shows every host's files, such as logs, in one directory on the client.
 4. **Observe and Diagnose**: Start with the [Observability guide](observability), then query [Distributed Telemetry](distributed-telemetry), [profile actor activity](profiling), open the [Monarch Dashboard](monarch-dashboard), or diagnose a live mesh with the [Admin TUI](admin-tui).
 5. **Explore Examples**: Review the [Examples](./generated/examples/index) to see Monarch in action
 6. **Cookbook**: Browse the [Cookbook](cookbook) for short, task-oriented recipes.
