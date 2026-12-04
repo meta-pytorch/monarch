@@ -77,6 +77,14 @@ directly:
    :members: open, refresh, close
    :exclude-members: __init__
 
+:meth:`JobTrait.gather_mount` does the reverse: it shows a directory from every
+worker in one local directory, with one subdirectory per host. The job's sidecar
+keeps it mounted between runs. See the :doc:`../gather-mount` guide, which also
+covers reading Kubernetes worker logs and ``monarch exec`` output. Without a
+job, use ``gather_mount``:
+
+.. autofunction:: monarch.gather_mount.gather_mount
+
 
 Job Base Class
 ==============

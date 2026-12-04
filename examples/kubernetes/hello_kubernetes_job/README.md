@@ -84,7 +84,9 @@ Output still reaches `kubectl logs`. Each pod gets one stdout and one stderr
 file, `monarch_log_<pod>_*.stdout` and `.stderr`, in `/tmp/<user>` (`/tmp/root`
 in the stock images), with each line prefixed by its rank. On the client, they
 appear as `./worker_logs/hosts_<N>/`. The files are not rotated, so very
-verbose jobs should watch the pods' ephemeral storage.
+verbose jobs should watch the pods' ephemeral storage. See the
+[gather mount guide](https://meta-pytorch.org/monarch/stable/gather-mount.html) for
+details.
 
 ### Expected Output
 
