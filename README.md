@@ -48,7 +48,7 @@ provides an introduction to using these features.
 View Monarch's hosted documentation
 [at this link](https://meta-pytorch.org/monarch/). The
 [DevX guides](https://meta-pytorch.org/monarch/stable/devx.html) cover features
-that help agents and users iterate faster, such as remote mounts.
+that help agents and users iterate faster, such as remote and gather mounts.
 
 ## Installation
 

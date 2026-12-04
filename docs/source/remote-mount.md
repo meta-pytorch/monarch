@@ -10,6 +10,9 @@ Distribution stays efficient however many hosts the job has: your machine sends
 each piece of data once, and the hosts pass it along a chain, each forwarding it
 to the next as it arrives. See [Chain broadcast](#chain-broadcast) for details.
 
+A remote mount moves files from you to the workers. For the opposite direction,
+reading every host's files locally, see [Gather mount](gather-mount).
+
 ## Quick start
 
 Declare the mount on the job before calling `state()`:
@@ -222,5 +225,6 @@ Other files in the same block are not affected.
 ## Related documentation
 
 - [DevX](devx)
+- [Gather mount](gather-mount)
 - [`monarch.job` API reference](api/monarch.job)
 - [Observability](observability)
