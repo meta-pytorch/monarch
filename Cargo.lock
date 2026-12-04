@@ -3951,7 +3951,7 @@ dependencies = [
  "local-ip-address",
  "maplit",
  "ndslice",
- "nix 0.31.3",
+ "nix 0.32.0",
  "opentelemetry",
  "paste",
  "proptest",
@@ -4167,7 +4167,7 @@ dependencies = [
  "hyperactor",
  "hyperactor_config",
  "libc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "serde",
  "serde_bytes",
  "serde_json",
@@ -5359,7 +5359,7 @@ dependencies = [
  "monarch_gil",
  "monarch_types",
  "ndslice",
- "nix 0.31.3",
+ "nix 0.32.0",
  "opentelemetry",
  "pyo3",
  "pyo3-async-runtimes",
@@ -5710,6 +5710,19 @@ name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+ "memoffset",
+]
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",

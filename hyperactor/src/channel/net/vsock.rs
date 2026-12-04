@@ -195,7 +195,6 @@ pub(crate) use native::native_link;
 mod native {
     use std::io;
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
     use std::os::fd::OwnedFd;
 
     use async_trait::async_trait;
@@ -339,12 +338,8 @@ mod native {
     fn accept(
         listener: &vsock::VsockListener,
     ) -> io::Result<Option<(tokio_vsock::VsockStream, ChannelAddr)>> {
-        let raw = nix::sys::socket::accept4(
-            listener.as_raw_fd(),
-            SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK,
-        )?;
-        // SAFETY: `accept4` returned a new descriptor that nothing else owns.
-        let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+        let socket =
+            nix::sys::socket::accept4(listener, SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK)?;
         let Ok(peer) =
             nix::sys::socket::getpeername::<nix::sys::socket::VsockAddr>(socket.as_raw_fd())
         else {
