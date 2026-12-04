@@ -1,0 +1,22 @@
+[tool.black]
+# ufmt passes this to ruff-api. Arc leaves Ruff's target version unset.
+line-length = 88
+
+[tool.usort]
+categories = ["future", "cinder_top_of_file", "standard_library", "third_party", "first_party"]
+side_effect_modules = [
+    "aim.fbje.handlers.nowa.nowa_core.tests.nowa_workflow_test_base",
+    "common.thread_safe_fork",
+    "ctrlr_bindings_embedded",
+    "dba.lib.tests_lib.block_network",
+    "fblearner.flow.tests.utilities",
+    "libfb.py.mkl",
+    "nettools.fbnet.crud_api.query_handler.tests.crud_test_helper",
+    "nettools.fbnet.fbmodels",
+    "nettools.fbnet.tests.base_fbnet_unittest",
+    "nettools.fbnet.tests.utils.testhelper",
+]
+
+[tool.usort.known]
+cinder_top_of_file = ["__strict__", "__static__"]
+standard_library = ["cinder", "cinderjit", "compiler"]

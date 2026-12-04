@@ -1,0 +1,6 @@
+black==25.11.0
+libcst==1.9.0
+ruff-api==0.2.1
+stdlibs==2025.10.28
+ufmt==2.9.1
+usort==1.1.0

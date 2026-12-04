@@ -48,6 +48,12 @@ provides an introduction to using these features.
 View Monarch's hosted documentation
 [at this link](https://meta-pytorch.org/monarch/).
 
+## Contributing
+
+Before opening a pull request, run `bash scripts/lint.sh` from the repository
+root. See [Checking formatting and license headers](#checking-formatting-and-license-headers)
+for options to check individual files or apply fixes.
+
 ## Installation
 
 ### Installing from Pre-built Wheels
@@ -309,6 +315,25 @@ Check out the `examples/` directory for demonstrations of how to use Monarch's
 APIs.
 
 We'll be adding more examples as we stabilize and polish functionality!
+
+## Checking formatting and license headers
+
+Run this command from the repository root to use the same lint check as GitHub Actions.
+
+```bash
+bash scripts/lint.sh
+```
+
+The script checks files changed since the common ancestor with `origin/main`,
+including local edits and untracked files. Pass `--base <ref>` for a different
+PR base, or pass repository-relative file paths to check only those files.
+It requires Python 3.11 or newer with `venv` support and `rustup`. It installs
+the pinned tools as needed and prints formatting diffs and license errors.
+
+Pass `-a` or `--apply-patches` to apply Rust and Python formatting fixes and add
+missing BSD headers. The check skips empty and whitespace-only Python files.
+Existing license notices flagged by the check need manual review. The script
+exits nonzero if any issue remains.
 
 ## Running tests
 
