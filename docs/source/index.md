@@ -43,13 +43,14 @@ Here are some suggested steps to get started with Monarch:
 
 1. **Installation**: Check out the [Install guide](installation) for getting monarch installed.
 2. **Getting Started**: The [getting started](./generated/examples/getting_started) provides an introduction to Monarch's core API
-3. **Observe and Diagnose**: Start with the [Observability guide](observability), then query [Distributed Telemetry](distributed-telemetry), [profile actor activity](profiling), open the [Monarch Dashboard](monarch-dashboard), or diagnose a live mesh with the [Admin TUI](admin-tui).
-4. **Explore Examples**: Review the [Examples](./generated/examples/index) to see Monarch in action
-5. **Cookbook**: Browse the [Cookbook](cookbook) for short, task-oriented recipes.
-6. **Dive Deeper**: Explore the API Documentation for more detailed information:
+3. **DevX**: [DevX features](devx) help agents and users iterate on solutions faster and more easily. A [remote mount](remote-mount) serves a local directory, such as your code and virtual environment, on every host of a job.
+4. **Observe and Diagnose**: Start with the [Observability guide](observability), then query [Distributed Telemetry](distributed-telemetry), [profile actor activity](profiling), open the [Monarch Dashboard](monarch-dashboard), or diagnose a live mesh with the [Admin TUI](admin-tui).
+5. **Explore Examples**: Review the [Examples](./generated/examples/index) to see Monarch in action
+6. **Cookbook**: Browse the [Cookbook](cookbook) for short, task-oriented recipes.
+7. **Dive Deeper**: Explore the API Documentation for more detailed information:
     - [Python API](api/index)
     - [Rust API](rust-api)
-7. **Deep Understanding of Actors**: Gain comprehensive knowledge of [Actors](actors), the foundational building blocks of Monarch.
+8. **Deep Understanding of Actors**: Gain comprehensive knowledge of [Actors](actors), the foundational building blocks of Monarch.
 
 ```{toctree}
 :maxdepth: 2
@@ -57,6 +58,7 @@ Here are some suggested steps to get started with Monarch:
 :hidden:
 installation
 ./generated/examples/getting_started
+devx
 observability
 ./generated/examples/index
 cookbook

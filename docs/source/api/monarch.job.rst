@@ -60,6 +60,24 @@ Port Forwarding
    :members:
 
 
+File Mounts
+===========
+
+:meth:`JobTrait.remote_mount` serves a local directory on every worker of a
+job. Declare it before calling ``state()``; the job's sidecar keeps the mount
+open between runs, and each ``state()`` call refreshes it. See the
+:doc:`../remote-mount` guide for how it works and what workers need.
+
+To mount a directory on a host mesh without a job, use ``remotemount``
+directly:
+
+.. autofunction:: monarch.remotemount.remotemount
+
+.. autoclass:: monarch.remotemount.remotemount.MountHandler
+   :members: open, refresh, close
+   :exclude-members: __init__
+
+
 Job Base Class
 ==============
 
