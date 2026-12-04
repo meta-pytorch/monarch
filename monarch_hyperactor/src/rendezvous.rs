@@ -96,7 +96,6 @@ use self::exchange::Offered;
 use self::exchange::Opened;
 use self::exchange::RegionPredicate;
 use self::exchange::ServeArgs;
-pub(crate) use self::exchange::with_owner_accepting_children;
 use crate::actor_mesh::PythonActorMesh;
 use crate::context::PyInstance;
 use crate::shape::PyRegion;

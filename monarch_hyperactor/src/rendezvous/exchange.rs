@@ -159,14 +159,14 @@ impl RendezvousProtocol for PythonMeshExchange {
 /// children. `owner` is the actor that will own the rendezvous, not
 /// necessarily an actor in the mesh it offers.
 ///
-/// Reject publication if the owner is stopping or has ended. Otherwise,
+/// Reject the open if the owner is stopping or has ended. Otherwise,
 /// hold its status read lock until the new child is linked to it. This
 /// prevents the owner from stopping between the check and child creation,
-/// which could leave the token running after its owner has stopped.
+/// which could leave the rendezvous running after its owner has stopped.
 ///
 /// `before_create` lets tests request a stop inside that protected interval.
 /// Production callers pass a no-op.
-pub(crate) fn with_owner_accepting_children<A, T>(
+fn with_owner_accepting_children<A, T>(
     owner: &Instance<A>,
     before_create: impl FnOnce(),
     create: impl FnOnce() -> anyhow::Result<T>,
@@ -177,12 +177,12 @@ where
     let status_receiver = owner.status();
     // Read the current status and hold its read lock until this function returns.
     let status_guard = status_receiver.borrow();
-    // TJ-4 (PYTK-4): hold this status guard until the rendezvous is linked as a child.
+    // TJ-4: hold this status guard until the rendezvous is linked as a child.
     // A stopping owner gets no new rendezvous. Hyperactor still lets cleanup
     // spawn children, so this is the rendezvous's rule, not the status's.
     anyhow::ensure!(
         !status_guard.is_stopping() && !status_guard.is_terminal(),
-        "the token owner {} is {}",
+        "the rendezvous owner {} is {}",
         owner.self_addr(),
         *status_guard
     );
