@@ -998,6 +998,6 @@ def remotemount(
     them. Each block is delivered down a pipelined broadcast chain sourced by the
     client (client -> w[0] -> ... -> w[N-1]), so the venv crosses the DC boundary once
     and the source egresses ~one copy regardless of worker count.
-    ``refresh()`` advances the freshness fence.
+    ``refresh()`` advances the freshness fence. See :doc:`/remote-mount` for a guide.
     """
     return MountHandler(host_mesh, sourcepath, mntpoint)
