@@ -6,15 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::net::Ipv4Addr;
-use std::net::Ipv6Addr;
-use std::net::SocketAddr;
-use std::net::SocketAddrV4;
-use std::net::SocketAddrV6;
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -24,7 +16,7 @@ use anyhow::bail;
 use chrysalis::DatagramAddr;
 use chrysalis::Pid;
 use chrysalis::PidPrefix;
-use chrysalis::UdpSocket;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UnixDatagramSocket;
 use chrysalis_resolver::ResolverSpec;
 use derive_more::Display;
@@ -41,7 +33,7 @@ impl FromStr for CarrierSpec {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if let Some(authority) = value.strip_prefix("udp://") {
+        if let Some(authority) = value.strip_prefix(UdpDatagramAddr::PREFIX) {
             if authority.is_empty() {
                 bail!("UDP carrier requires host:port");
             }
@@ -56,15 +48,15 @@ impl FromStr for CarrierSpec {
             }
             return Ok(Self::Unix(path.into()));
         }
-        bail!("carrier must use udp:// or unix://")
+        bail!("carrier must use {} or unix://", UdpDatagramAddr::PREFIX)
     }
 }
 
 /// One concrete, printable carrier address.
 #[derive(Clone, Debug, Display, Eq, PartialEq)]
 pub(crate) enum CarrierAddr {
-    #[display("udp://{_0}")]
-    Udp(SocketAddr),
+    #[display("{_0}")]
+    Udp(UdpDatagramAddr),
     #[display("unix://{}", _0.display())]
     Unix(PathBuf),
 }
@@ -73,7 +65,7 @@ impl CarrierAddr {
     /// Converts this address to its transport representation.
     pub(crate) fn datagram_addr(&self) -> DatagramAddr {
         match self {
-            Self::Udp(address) => UdpSocket::datagram_addr(*address),
+            Self::Udp(address) => DatagramAddr::from(*address),
             Self::Unix(path) => UnixDatagramSocket::datagram_addr(path),
         }
     }
@@ -83,8 +75,8 @@ impl FromStr for CarrierAddr {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if let Some(address) = value.strip_prefix("udp://") {
-            return Ok(Self::Udp(address.parse()?));
+        if value.starts_with(UdpDatagramAddr::PREFIX) {
+            return Ok(Self::Udp(value.parse()?));
         }
         if let Some(path) = value.strip_prefix("unix://") {
             if path.is_empty() {
@@ -92,7 +84,7 @@ impl FromStr for CarrierAddr {
             }
             return Ok(Self::Unix(path.into()));
         }
-        bail!("address must use udp:// or unix://")
+        bail!("address must use {} or unix://", UdpDatagramAddr::PREFIX)
     }
 }
 
@@ -144,12 +136,16 @@ impl FromStr for ClusterLocator {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.split_once("://").map(|(scheme, _)| scheme) {
-            Some("udp" | "unix") | None => value.parse().map(Self::Direct),
-            Some(_) => value
+        let direct = value.starts_with(UdpDatagramAddr::PREFIX)
+            || value.starts_with("unix://")
+            || !value.contains("://");
+        if direct {
+            value.parse().map(Self::Direct)
+        } else {
+            value
                 .parse()
                 .map(Self::Resolver)
-                .map_err(anyhow::Error::new),
+                .map_err(anyhow::Error::new)
         }
     }
 }
@@ -177,14 +173,15 @@ impl FromStr for Reference {
 }
 
 fn parse_bootstrap(value: &str) -> Result<(CarrierAddr, Option<Pid>)> {
-    let (locator, authority) = if value.starts_with("udp://") || value.starts_with("unix://") {
-        match value.split_once('?') {
-            Some((locator, query)) => (locator, Some(parse_authority_query(query)?)),
-            None => (value, None),
-        }
-    } else {
-        (value, None)
-    };
+    let (locator, authority) =
+        if value.starts_with(UdpDatagramAddr::PREFIX) || value.starts_with("unix://") {
+            match value.split_once('?') {
+                Some((locator, query)) => (locator, Some(parse_authority_query(query)?)),
+                None => (value, None),
+            }
+        } else {
+            (value, None)
+        };
     let address = locator.parse()?;
     Ok((address, authority))
 }
@@ -208,49 +205,6 @@ pub(crate) fn format_pid(pid: Pid) -> String {
     output
 }
 
-/// Formats a transport-qualified datagram address for terminal output.
-pub(crate) fn format_datagram_addr(address: &DatagramAddr) -> String {
-    match address.scheme() {
-        "udp" => decode_udp_addr(address)
-            .map(|address| format!("udp://{address}"))
-            .unwrap_or_else(|| format_opaque_addr(address)),
-        "unixgram" => format!(
-            "unix://{}",
-            Path::new(OsStr::from_bytes(address.opaque())).display()
-        ),
-        _ => format_opaque_addr(address),
-    }
-}
-
-fn decode_udp_addr(address: &DatagramAddr) -> Option<SocketAddr> {
-    let bytes = address.opaque();
-    match (bytes.first().copied(), bytes.len()) {
-        (Some(4), 7) => {
-            let ip = Ipv4Addr::from(<[u8; 4]>::try_from(&bytes[1..5]).ok()?);
-            let port = u16::from_be_bytes(<[u8; 2]>::try_from(&bytes[5..7]).ok()?);
-            Some(SocketAddr::V4(SocketAddrV4::new(ip, port)))
-        }
-        (Some(6), 27) => {
-            let ip = Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[1..17]).ok()?);
-            let port = u16::from_be_bytes(<[u8; 2]>::try_from(&bytes[17..19]).ok()?);
-            let flowinfo = u32::from_be_bytes(<[u8; 4]>::try_from(&bytes[19..23]).ok()?);
-            let scope_id = u32::from_be_bytes(<[u8; 4]>::try_from(&bytes[23..27]).ok()?);
-            Some(SocketAddr::V6(SocketAddrV6::new(
-                ip, port, flowinfo, scope_id,
-            )))
-        }
-        _ => None,
-    }
-}
-
-fn format_opaque_addr(address: &DatagramAddr) -> String {
-    let mut output = format!("{}://", address.scheme());
-    for byte in address.opaque() {
-        write!(&mut output, "{byte:02x}").expect("writing to a string cannot fail");
-    }
-    output
-}
-
 fn parse_pid(value: &str) -> Result<Pid> {
     if value.len() != 32 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         bail!("PID must contain 32 hexadecimal digits");
@@ -269,13 +223,16 @@ fn parse_pid(value: &str) -> Result<Pid> {
 
 #[cfg(test)]
 mod tests {
+    use chrysalis::UdpSocket;
+    use chrysalis::describe_datagram_addr;
+
     use super::*;
 
     #[test]
     fn node_address_round_trips() {
         let address = NodeAddr {
             pid: Pid::from_bytes([0x42; 16]),
-            address: CarrierAddr::Udp("127.0.0.1:1234".parse().unwrap()),
+            address: CarrierAddr::Udp("udp://127.0.0.1:1234".parse().unwrap()),
         };
 
         assert_eq!(
@@ -289,7 +246,7 @@ mod tests {
 
     #[test]
     fn bootstrap_accepts_authority_query_and_address_only_forms() {
-        let address = CarrierAddr::Udp("127.0.0.1:1234".parse().unwrap());
+        let address = CarrierAddr::Udp("udp://127.0.0.1:1234".parse().unwrap());
         assert!("127.0.0.1:1234".parse::<JoinToken>().is_err());
         assert_eq!(
             "udp://127.0.0.1:1234"
@@ -329,6 +286,19 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_rejects_wildcard_and_port_zero_udp_addresses() {
+        for text in [
+            "udp://0.0.0.0:1234",
+            "udp://[::]:1234",
+            "udp://[::ffff:0.0.0.0]:1234",
+            "udp://127.0.0.1:0",
+            "udp://0.0.0.0:1234?authority=42424242424242424242424242424242",
+        ] {
+            assert!(text.parse::<JoinToken>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
     fn pid_parser_rejects_non_ascii_input_without_panicking() {
         let value = format!("aé{}", "a".repeat(29));
 
@@ -342,7 +312,7 @@ mod tests {
                 .parse::<ClusterLocator>()
                 .expect("parse direct cluster"),
             ClusterLocator::Direct(JoinToken::Discover(CarrierAddr::Udp(
-                "127.0.0.1:1234".parse().expect("parse UDP address")
+                "udp://127.0.0.1:1234".parse().expect("parse UDP address")
             )))
         );
         assert_eq!(
@@ -398,15 +368,15 @@ mod tests {
     #[test]
     fn formats_known_and_opaque_datagram_addresses() {
         assert_eq!(
-            format_datagram_addr(&UdpSocket::datagram_addr("127.0.0.1:1234".parse().unwrap())),
+            describe_datagram_addr(&UdpSocket::datagram_addr("127.0.0.1:1234".parse().unwrap())),
             "udp://127.0.0.1:1234"
         );
         assert_eq!(
-            format_datagram_addr(&UnixDatagramSocket::datagram_addr("/tmp/chrysalis.sock")),
+            describe_datagram_addr(&UnixDatagramSocket::datagram_addr("/tmp/chrysalis.sock")),
             "unix:///tmp/chrysalis.sock"
         );
         assert_eq!(
-            format_datagram_addr(&DatagramAddr::new("test", [0xab, 0xcd])),
+            describe_datagram_addr(&DatagramAddr::new("test", [0xab, 0xcd])),
             "test://abcd"
         );
     }

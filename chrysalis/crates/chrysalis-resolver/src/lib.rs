@@ -12,17 +12,19 @@ use std::net::IpAddr;
 use std::net::Ipv4Addr;
 use std::net::Ipv6Addr;
 use std::net::SocketAddr;
+use std::num::NonZeroU16;
 use std::process::ExitStatus;
 use std::str::FromStr;
 use std::time::Duration;
 
+use chrysalis_transport::UdpDatagramAddr;
 use serde_json::Value;
 use serde_json::json;
 use thiserror::Error;
 use tokio::process::Command;
 
 const MAST_READ_TIER: &str = "mast.api.read";
-const DEFAULT_MAST_PORT: u16 = 26600;
+const DEFAULT_MAST_PORT: NonZeroU16 = NonZeroU16::new(26600).expect("26600 is not zero");
 const MAST_QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A deployment reference that can produce a complete CLI connection policy.
@@ -42,14 +44,14 @@ pub enum IdentityProvider {
 /// CLI connection values returned by a deployment resolver.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resolution {
-    join: SocketAddr,
+    join: UdpDatagramAddr,
     carrier: SocketAddr,
     identity: IdentityProvider,
 }
 
 impl Resolution {
     /// Returns the root UDP address used to join the deployment.
-    pub const fn join(&self) -> SocketAddr {
+    pub const fn join(&self) -> UdpDatagramAddr {
         self.join
     }
 
@@ -211,7 +213,11 @@ async fn query_mast_status(job: &str) -> Result<Value, ResolveError> {
         })
 }
 
-fn resolve_mast_status(job: &str, status: &Value, port: u16) -> Result<Resolution, ResolveError> {
+fn resolve_mast_status(
+    job: &str,
+    status: &Value,
+    port: NonZeroU16,
+) -> Result<Resolution, ResolveError> {
     let status = status
         .as_object()
         .ok_or_else(|| ResolveError::InvalidTopLevel {
@@ -272,11 +278,14 @@ fn resolve_mast_status(job: &str, status: &Value, port: u16) -> Result<Resolutio
         .ok_or_else(|| ResolveError::MissingPlacement {
             job: job.to_owned(),
         })?;
-    let ip: IpAddr = root_ip.parse().map_err(|_| ResolveError::InvalidAddress {
+    let invalid_address = || ResolveError::InvalidAddress {
         job: job.to_owned(),
         address: (*root_ip).to_owned(),
-    })?;
-    let join = SocketAddr::new(ip, port);
+    };
+    let ip: IpAddr = root_ip.parse().map_err(|_| invalid_address())?;
+    // The port is not zero, so only an unspecified IP is rejected here.
+    let join = UdpDatagramAddr::try_from(SocketAddr::new(ip, port.get()))
+        .map_err(|_| invalid_address())?;
     let carrier = SocketAddr::new(
         match ip {
             IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
@@ -298,6 +307,10 @@ fn mast_state_is_terminal(state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn port(port: u16) -> NonZeroU16 {
+        NonZeroU16::new(port).expect("test port is not zero")
+    }
 
     #[test]
     fn parses_supported_resolver_urls() {
@@ -342,9 +355,11 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_mast_status("job", &status, 26600).expect("resolve MAST status"),
+            resolve_mast_status("job", &status, DEFAULT_MAST_PORT).expect("resolve MAST status"),
             Resolution {
-                join: "[2401:db00::1]:26600".parse().expect("parse join address"),
+                join: "udp://[2401:db00::1]:26600"
+                    .parse()
+                    .expect("parse join address"),
                 carrier: "[::]:0".parse().expect("parse carrier address"),
                 identity: IdentityProvider::Meta,
             }
@@ -362,9 +377,9 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_mast_status("job", &status, 1234).expect("resolve MAST status"),
+            resolve_mast_status("job", &status, port(1234)).expect("resolve MAST status"),
             Resolution {
-                join: "10.0.0.1:1234".parse().expect("parse join address"),
+                join: "udp://10.0.0.1:1234".parse().expect("parse join address"),
                 carrier: "0.0.0.0:0".parse().expect("parse carrier address"),
                 identity: IdentityProvider::Meta,
             }
@@ -372,10 +387,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unspecified_task_ips() {
+        for ip in ["0.0.0.0", "::", "::ffff:0.0.0.0"] {
+            let status = json!({
+                "state": "RUNNING",
+                "taskGroups": [{
+                    "name": "nodes",
+                    "tasks": [{"taskIndex": 0, "hostname": "host-a", "taskIp": ip}],
+                }],
+            });
+            assert!(matches!(
+                resolve_mast_status("job", &status, DEFAULT_MAST_PORT),
+                Err(ResolveError::InvalidAddress { address, .. }) if address == ip
+            ));
+        }
+    }
+
+    #[test]
     fn rejects_terminal_or_unplaced_jobs() {
         for state in ["DEAD", "FAILED", "COMPLETE", "STOPPED"] {
             assert!(matches!(
-                resolve_mast_status("job", &json!({"state": state}), 26600),
+                resolve_mast_status("job", &json!({"state": state}), DEFAULT_MAST_PORT),
                 Err(ResolveError::Terminal { .. })
             ));
         }
@@ -385,20 +417,20 @@ mod tests {
             "taskGroups": [{"name": "nodes", "tasks": []}],
         });
         assert!(matches!(
-            resolve_mast_status("job", &unplaced, 26600),
+            resolve_mast_status("job", &unplaced, DEFAULT_MAST_PORT),
             Err(ResolveError::MissingPlacement { .. })
         ));
 
         assert!(matches!(
-            resolve_mast_status("job", &json!([]), 26600),
+            resolve_mast_status("job", &json!([]), DEFAULT_MAST_PORT),
             Err(ResolveError::InvalidTopLevel { .. })
         ));
         assert!(matches!(
-            resolve_mast_status("job", &json!({"state": "RUNNING"}), 26600),
+            resolve_mast_status("job", &json!({"state": "RUNNING"}), DEFAULT_MAST_PORT),
             Err(ResolveError::MissingTaskGroups { .. })
         ));
         assert!(matches!(
-            resolve_mast_status("job", &json!({"taskGroups": []}), 26600),
+            resolve_mast_status("job", &json!({"taskGroups": []}), DEFAULT_MAST_PORT),
             Err(ResolveError::MissingState { .. })
         ));
 
@@ -413,9 +445,10 @@ mod tests {
             }],
         });
         assert_eq!(
-            resolve_mast_status("job", &incomplete_task, 26600).expect("skip incomplete task"),
+            resolve_mast_status("job", &incomplete_task, DEFAULT_MAST_PORT)
+                .expect("skip incomplete task"),
             Resolution {
-                join: "10.0.0.2:26600".parse().expect("parse join address"),
+                join: "udp://10.0.0.2:26600".parse().expect("parse join address"),
                 carrier: "0.0.0.0:0".parse().expect("parse carrier address"),
                 identity: IdentityProvider::Meta,
             }

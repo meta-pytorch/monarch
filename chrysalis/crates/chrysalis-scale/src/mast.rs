@@ -9,6 +9,7 @@
 use std::fs;
 use std::net::IpAddr;
 use std::net::SocketAddr;
+use std::num::NonZeroU16;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
 use anyhow::Result;
+use chrysalis::UdpDatagramAddr;
 use clap::Args;
 use clap::ValueEnum;
 use serde_json::Value;
@@ -38,6 +40,7 @@ const RESOURCE_LOCATOR_TIER: &str = "mast.lookup.prod";
 const PACKAGE_BINARY: &str = "chrysalis-scale";
 const MAST_READ_TIER: &str = "mast.api.read";
 const PLACEMENT_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const DEFAULT_PORT: NonZeroU16 = NonZeroU16::new(26600).expect("26600 is not zero");
 const MONARCH_CICD_TENANT: &str = "root/gen_ai/msl/msl_infra/cicd/monarch_cicd";
 const MONARCH_TRAINING_TENANT: &str =
     "root/cfp/ai_rnd/ai_systems_rnd/ai_infra_training_rnd_tc/monarch_training";
@@ -142,8 +145,8 @@ pub(crate) struct MastArgs {
     server_subtype: Option<u64>,
 
     /// Fixed UDP port used to locate the root node.
-    #[arg(long, default_value_t = 26600)]
-    port: u16,
+    #[arg(long, default_value_t = DEFAULT_PORT)]
+    port: NonZeroU16,
 
     /// Memory reserved for each MAST task.
     #[arg(long, default_value_t = 2048)]
@@ -250,11 +253,12 @@ pub(crate) fn run(args: MastArgs) -> Result<()> {
         )?;
         if network_baseline {
             println!(
-                "[mast] baseline: {}://{address}",
-                args.baseline_protocol.as_str()
+                "[mast] baseline: {}://{}",
+                args.baseline_protocol.as_str(),
+                address.socket_addr()
             );
         } else {
-            println!("[mast] connect: udp://{address}");
+            println!("[mast] connect: {address}");
             println!("[mast] resolver: mast://{job_name}");
         }
     }
@@ -264,9 +268,9 @@ pub(crate) fn run(args: MastArgs) -> Result<()> {
 fn wait_for_root_address(
     job_name: &str,
     expected_tasks: usize,
-    port: u16,
+    port: NonZeroU16,
     timeout: Duration,
-) -> Result<SocketAddr> {
+) -> Result<UdpDatagramAddr> {
     let started = Instant::now();
     loop {
         let query_error = match query_job_status(job_name) {
@@ -310,7 +314,11 @@ fn query_job_status(job_name: &str) -> Result<Value> {
         .context("MAST status returned no JSON response")
 }
 
-fn root_address(status: &Value, expected_tasks: usize, port: u16) -> Result<Option<SocketAddr>> {
+fn root_address(
+    status: &Value,
+    expected_tasks: usize,
+    port: NonZeroU16,
+) -> Result<Option<UdpDatagramAddr>> {
     let Some(tasks) = status["taskGroups"]
         .as_array()
         .and_then(|groups| groups.iter().find(|group| group["name"] == "nodes"))
@@ -339,7 +347,9 @@ fn root_address(status: &Value, expected_tasks: usize, port: u16) -> Result<Opti
     let ip: IpAddr = root_ip
         .parse()
         .with_context(|| format!("MAST supplied invalid task IP {root_ip}"))?;
-    Ok(Some(SocketAddr::new(ip, port)))
+    let address = UdpDatagramAddr::try_from(SocketAddr::new(ip, port.get()))
+        .with_context(|| format!("MAST supplied invalid task IP {root_ip}"))?;
+    Ok(Some(address))
 }
 
 fn build_package(expire: &str) -> Result<String> {
@@ -457,7 +467,7 @@ fn make_job_spec(
                 }],
                 "packages": [],
                 "ports": {
-                    "chrysalis_root": args.port,
+                    "chrysalis_root": args.port.get(),
                 },
                 "env": {
                     "CHRYSALIS_SCALE_NODES": nodes.to_string(),
@@ -604,7 +614,7 @@ mod tests {
             opec_tag: None,
             region: Some("atn".into()),
             server_subtype: None,
-            port: 26600,
+            port: DEFAULT_PORT,
             ram_mb: 2048,
             cpus: 4,
             concurrency: 1024,
@@ -744,11 +754,11 @@ mod tests {
         });
 
         assert_eq!(
-            root_address(&status, 2, 26600).expect("read root placement"),
-            Some("[2401:db00::1]:26600".parse().expect("parse address"))
+            root_address(&status, 2, DEFAULT_PORT).expect("read root placement"),
+            Some("udp://[2401:db00::1]:26600".parse().expect("parse address"))
         );
         assert_eq!(
-            root_address(&status, 3, 26600).expect("wait for full placement"),
+            root_address(&status, 3, DEFAULT_PORT).expect("wait for full placement"),
             None
         );
     }
@@ -765,7 +775,33 @@ mod tests {
             }],
         });
 
-        assert!(root_address(&status, 2, 26600).is_err());
+        assert!(root_address(&status, 2, DEFAULT_PORT).is_err());
+    }
+
+    #[test]
+    fn root_address_rejects_an_unspecified_task_ip() {
+        let status = json!({
+            "taskGroups": [{
+                "name": "nodes",
+                "tasks": [{"hostname": "host-a", "taskIp": "::"}],
+            }],
+        });
+
+        assert!(root_address(&status, 1, DEFAULT_PORT).is_err());
+    }
+
+    #[test]
+    fn launcher_rejects_port_zero_before_packaging() {
+        #[derive(clap::Parser)]
+        struct Launcher {
+            #[command(flatten)]
+            args: MastArgs,
+        }
+
+        assert!(<Launcher as clap::Parser>::try_parse_from(["mast", "--port", "0"]).is_err());
+        let launcher = <Launcher as clap::Parser>::try_parse_from(["mast", "--port", "26601"])
+            .expect("parse a non-zero port");
+        assert_eq!(launcher.args.port.get(), 26601);
     }
 
     #[test]

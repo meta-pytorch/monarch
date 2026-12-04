@@ -1336,6 +1336,7 @@ dependencies = [
 name = "chrysalis-resolver"
 version = "0.0.0"
 dependencies = [
+ "chrysalis-transport",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1352,6 +1353,7 @@ dependencies = [
  "chrysalis-resolver",
  "chrysalis-sqlite",
  "clap",
+ "derive_more",
  "futures 0.3.34",
  "hostname",
  "libc",
@@ -1386,6 +1388,7 @@ dependencies = [
  "chrysalis-transport-quiche",
  "chrysalis-transport-tokio",
  "chrysalis-transport-uring",
+ "derive_more",
  "libc",
  "pem",
  "quiche",

@@ -45,6 +45,7 @@ use chrysalis_transport::QuicTransportError;
 use chrysalis_transport::Router;
 use chrysalis_transport::Stream;
 use chrysalis_transport::SwitchSocket;
+use chrysalis_transport::UdpDatagramAddr;
 use chrysalis_transport::UdpSocket;
 use thiserror::Error;
 use tokio::sync::watch;
@@ -95,17 +96,28 @@ impl TransportConfig {
 
     /// Constructs a transport that drives a bound UDP socket directly with io_uring.
     pub fn direct_udp(socket: std::net::UdpSocket, identity: QuicIdentity) -> io::Result<Self> {
-        let advertised = socket.local_addr()?;
-        Ok(Self::direct_udp_advertised(socket, advertised, identity))
+        let local_addr = UdpSocket::datagram_addr(socket.local_addr()?);
+        Ok(Self::direct_udp_at(socket, local_addr, identity))
     }
 
     /// Constructs a direct UDP transport with an externally reachable advertised address.
     pub fn direct_udp_advertised(
         socket: std::net::UdpSocket,
-        advertised: std::net::SocketAddr,
+        advertised: UdpDatagramAddr,
         identity: QuicIdentity,
     ) -> Self {
-        let local_addr = UdpSocket::datagram_addr(advertised);
+        Self::direct_udp_at(
+            socket,
+            chrysalis_transport::DatagramAddr::from(advertised),
+            identity,
+        )
+    }
+
+    fn direct_udp_at(
+        socket: std::net::UdpSocket,
+        local_addr: chrysalis_transport::DatagramAddr,
+        identity: QuicIdentity,
+    ) -> Self {
         Self {
             binding: TransportBinding::DirectUdp { socket, local_addr },
             identity,
@@ -1028,9 +1040,13 @@ mod tests {
     #[tokio::test]
     async fn direct_udp_nodes_publish_and_exchange_streams() {
         let parent_socket = loopback_socket();
-        let parent_address = parent_socket.local_addr().expect("read parent UDP address");
+        let parent_address =
+            UdpDatagramAddr::try_from(parent_socket.local_addr().expect("read parent UDP address"))
+                .expect("loopback UDP address is an endpoint");
         let child_socket = loopback_socket();
-        let child_address = child_socket.local_addr().expect("read child UDP address");
+        let child_address =
+            UdpDatagramAddr::try_from(child_socket.local_addr().expect("read child UDP address"))
+                .expect("loopback UDP address is an endpoint");
         let mut identities = test_node_identities(2).into_iter();
         let parent = Arc::new(
             Node::create(NodeConfig::new(TransportConfig::direct_udp_advertised(
@@ -1051,7 +1067,7 @@ mod tests {
                     NamespaceConfig::try_new(
                         parent.pid(),
                         vec![chrysalis_nameserver::ParentEndpoint::new(
-                            UdpSocket::datagram_addr(parent_address),
+                            chrysalis_transport::DatagramAddr::from(parent_address),
                         )],
                     )
                     .expect("construct parent config")

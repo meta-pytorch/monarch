@@ -1129,11 +1129,16 @@ mod tests {
 
     use super::*;
     use crate::QuicConfig;
-    use crate::UdpSocket;
 
     const TARGET: Pid = Pid::from_bytes([0x42; chrysalis_core::PID_LEN]);
     const SOURCE: Pid = Pid::from_bytes([0x24; chrysalis_core::PID_LEN]);
     const SEGMENT_SIZE: usize = 1_200;
+
+    fn peer(address: SocketAddr) -> DatagramAddr {
+        DatagramAddr::from(
+            crate::UdpDatagramAddr::try_from(address).expect("loopback UDP address is an endpoint"),
+        )
+    }
 
     fn config() -> QuicConfig {
         QuicConfig::default()
@@ -1176,10 +1181,7 @@ mod tests {
             .local_addr()
             .expect("read destination address");
         let router = Arc::new(Router::new());
-        router.insert(
-            TARGET,
-            Route::permanent(UdpSocket::datagram_addr(destination_address)),
-        );
+        router.insert(TARGET, Route::permanent(peer(destination_address)));
         let driver =
             UdpDriver::new(socket(), config().udp_driver_config()).expect("create forwarder");
         let (mut forwarder, _, _) = RoutedUdpPacketIo::new(driver, SOURCE, router, None);
@@ -1206,10 +1208,7 @@ mod tests {
             RoutedUdpPacketIo::new(receiver_driver, TARGET, Arc::new(Router::new()), None);
 
         let sender_router = Arc::new(Router::new());
-        sender_router.insert(
-            TARGET,
-            Route::permanent(UdpSocket::datagram_addr(receiver_address)),
-        );
+        sender_router.insert(TARGET, Route::permanent(peer(receiver_address)));
         let sender_driver =
             UdpDriver::new(socket(), config.udp_driver_config()).expect("create sender");
         let (mut sender, _, sender_stats) =
@@ -1275,20 +1274,14 @@ mod tests {
             .local_addr()
             .expect("read forwarder address");
         let forwarder_router = Arc::new(Router::new());
-        forwarder_router.insert(
-            TARGET,
-            Route::permanent(UdpSocket::datagram_addr(destination_address)),
-        );
+        forwarder_router.insert(TARGET, Route::permanent(peer(destination_address)));
         let forwarder_driver =
             UdpDriver::new(forwarder_socket, config.udp_driver_config()).expect("create forwarder");
         let (mut forwarder, _, forwarder_stats) =
             RoutedUdpPacketIo::new(forwarder_driver, SOURCE, forwarder_router, None);
 
         let source_router = Arc::new(Router::new());
-        source_router.insert(
-            TARGET,
-            Route::permanent(UdpSocket::datagram_addr(forwarder_address)),
-        );
+        source_router.insert(TARGET, Route::permanent(peer(forwarder_address)));
         let source_driver =
             UdpDriver::new(socket(), config.udp_driver_config()).expect("create source");
         let (mut source, _, _) = RoutedUdpPacketIo::new(

@@ -114,6 +114,44 @@ impl fmt::Debug for DatagramAddr {
     }
 }
 
+/// Describes any datagram address for diagnostic output.
+///
+/// A UDP address prints as `udp://<ip>:<port>` and a Unix datagram address as
+/// `unix://<path>`, whatever their role, so a wildcard, port 0 or a received
+/// source prints as it is. An address that does not decode, or one of another
+/// scheme, prints as `<scheme>://` followed by its bytes in hexadecimal. The
+/// output is for people: it drops IPv6 flow information and replaces path
+/// bytes that are not UTF-8, and nothing parses it back.
+pub fn describe_datagram_addr(address: &DatagramAddr) -> String {
+    match address.scheme() {
+        "udp" => match crate::udp::decode_udp_addr(address) {
+            Ok(socket) => format!("{}{socket}", crate::UdpDatagramAddr::PREFIX),
+            Err(_) => describe_opaque_addr(address),
+        },
+        #[cfg(unix)]
+        "unixgram" => {
+            use std::os::unix::ffi::OsStrExt as _;
+
+            format!(
+                "unix://{}",
+                std::path::Path::new(std::ffi::OsStr::from_bytes(address.opaque())).display()
+            )
+        }
+        _ => describe_opaque_addr(address),
+    }
+}
+
+/// Preserves the scheme and raw bytes when carrier-specific formatting is unavailable.
+fn describe_opaque_addr(address: &DatagramAddr) -> String {
+    use std::fmt::Write as _;
+
+    let mut output = format!("{}://", address.scheme());
+    for byte in address.opaque() {
+        write!(&mut output, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    output
+}
+
 /// A bound, nonblocking datagram socket.
 ///
 /// At most one receive operation may be pending on a socket across
@@ -268,6 +306,39 @@ impl<T: DatagramSocket + ?Sized> Future for RecvFrom<'_, T> {
             Poll::Ready(Ok(source)) => Poll::Ready(Ok((buffer.filled().len(), source))),
             Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
             Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describes_valid_and_raw_addresses() {
+        for (address, expected) in [
+            (
+                crate::UdpSocket::datagram_addr("0.0.0.0:0".parse().expect("parse wildcard")),
+                "udp://0.0.0.0:0",
+            ),
+            (
+                crate::UdpSocket::datagram_addr(
+                    "[fe80::1%7]:5001".parse().expect("parse scoped IPv6"),
+                ),
+                "udp://[fe80::1%7]:5001",
+            ),
+            (DatagramAddr::new("udp", [4, 1, 2]), "udp://040102"),
+            (
+                DatagramAddr::new("unixgram", &b"relative.sock"[..]),
+                "unix://relative.sock",
+            ),
+            (
+                DatagramAddr::new("unixgram", &b"/tmp/\xff.sock"[..]),
+                "unix:///tmp/\u{fffd}.sock",
+            ),
+            (DatagramAddr::new("test", [0xab, 0xcd]), "test://abcd"),
+        ] {
+            assert_eq!(describe_datagram_addr(&address), expected);
         }
     }
 }

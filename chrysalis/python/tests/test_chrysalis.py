@@ -476,12 +476,13 @@ def test_bad_arguments() -> None:
             Node(alice_id, carrier=VsockCarrier(), parent=(bob_id.pid, "node:b"))
         with pytest.raises(ValueError):
             UdpCarrier(bind="bogus")
-        for unspecified in ("0.0.0.0:0", "[::]:0"):
+        for unspecified in ("0.0.0.0:0", "[::]:0", "[::ffff:0.0.0.0]:0"):
             with pytest.raises(ValueError, match="specific IP"):
                 UdpCarrier(bind=unspecified)
         for unreachable in (
             "udp://0.0.0.0:5000",
             "udp://[::]:5000",
+            "udp://[::ffff:0.0.0.0]:5000",
             "udp://127.0.0.1:0",
         ):
             with pytest.raises(ValueError, match="specific IP and a non-zero port"):

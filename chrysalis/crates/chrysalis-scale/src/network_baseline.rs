@@ -18,6 +18,7 @@ use std::time::Instant;
 use anyhow::Context;
 use anyhow::Result;
 use bytes::Bytes;
+use chrysalis::DatagramAddr;
 use chrysalis::DatagramSocket;
 use chrysalis::Pid;
 use chrysalis::QuicConnectionStats;
@@ -26,6 +27,7 @@ use chrysalis::QuicTransport;
 use chrysalis::ReceiveStatus;
 use chrysalis::Route;
 use chrysalis::Router;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use clap::Args;
 use clap::ValueEnum;
@@ -416,9 +418,11 @@ pub(crate) async fn run(args: NetworkBaselineArgs) -> Result<()> {
                 args.connections == 1,
                 "direct QUIC baseline requires exactly one connection"
             );
+            let peer = UdpDatagramAddr::try_from(receiver)
+                .context("qualify the direct QUIC receiver endpoint")?;
             let local = resolve_ipv6(&local_hostname, args.port).await?;
             send_direct_quic(
-                receiver,
+                peer,
                 local,
                 args.bytes,
                 timeout,
@@ -693,8 +697,10 @@ async fn receive_direct_quic(
         QuicFollowup::None => {}
         QuicFollowup::Switch => {
             let local = followup_address(address)?;
-            let peer_address =
-                followup_address(SocketAddr::new(control.peer_addr()?.ip(), address.port()))?;
+            let peer_address = UdpDatagramAddr::try_from(followup_address(SocketAddr::new(
+                control.peer_addr()?.ip(),
+                address.port(),
+            ))?)?;
             receive_switched_quic(
                 &mut control,
                 local,
@@ -732,14 +738,14 @@ async fn receive_direct_quic(
 }
 
 async fn send_direct_quic(
-    address: SocketAddr,
+    address: UdpDatagramAddr,
     local: SocketAddr,
     bytes: u64,
     timeout: Duration,
     followup: QuicFollowup,
     profile: NetworkBaselineProfile,
 ) -> Result<()> {
-    let mut control = connect_with_timeout(address, timeout).await?;
+    let mut control = connect_with_timeout(address.socket_addr(), timeout).await?;
     let mut encoded_pid = [0; chrysalis::core::PID_LEN];
     control.read_exact(&mut encoded_pid).await?;
     let target = Pid::from_bytes(encoded_pid);
@@ -760,7 +766,7 @@ async fn send_direct_quic(
         QuicTransport::spawn_direct_udp_with_config(socket, identity.clone(), quic_config)
             .context("start direct QUIC sender")?;
     control.write_all(identity.pid().as_bytes()).await?;
-    let destination = UdpSocket::datagram_addr(address);
+    let destination = DatagramAddr::from(address);
 
     let initial_mode = initial_quic_io_mode(followup);
     let connection_before = send_quic_stream(
@@ -794,7 +800,7 @@ async fn send_direct_quic(
     print_result(
         protocol,
         "sender",
-        address,
+        address.socket_addr(),
         bytes,
         1,
         elapsed,
@@ -811,7 +817,7 @@ async fn send_direct_quic(
         QuicFollowup::Switch => {
             send_switched_quic(
                 &mut control,
-                followup_address(address)?,
+                UdpDatagramAddr::try_from(followup_address(address.socket_addr())?)?,
                 followup_address(local)?,
                 identity,
                 target,
@@ -909,7 +915,7 @@ async fn receive_direct_io_phase(
 
 async fn send_direct_io_phase(
     control: &mut TcpStream,
-    peer_address: SocketAddr,
+    peer_address: UdpDatagramAddr,
     local: SocketAddr,
     identity: chrysalis::QuicIdentity,
     target: Pid,
@@ -938,7 +944,7 @@ async fn send_direct_io_phase(
         )?,
     )
     .with_context(|| format!("start {protocol} sender"))?;
-    let destination = UdpSocket::datagram_addr(peer_address);
+    let destination = DatagramAddr::from(peer_address);
 
     let connection_before = send_quic_stream(
         &transport,
@@ -963,7 +969,7 @@ async fn send_direct_io_phase(
     print_result(
         protocol,
         "sender",
-        peer_address,
+        peer_address.socket_addr(),
         bytes,
         1,
         elapsed,
@@ -980,7 +986,7 @@ async fn send_direct_io_phase(
 async fn receive_switched_quic(
     control: &mut TcpStream,
     local: SocketAddr,
-    peer_address: SocketAddr,
+    peer_address: UdpDatagramAddr,
     identity: chrysalis::QuicIdentity,
     peer: Pid,
     expected: u64,
@@ -989,10 +995,7 @@ async fn receive_switched_quic(
 ) -> Result<()> {
     let quic_config = scale_quic_config()?;
     let router = Arc::new(Router::new());
-    router.insert(
-        peer,
-        Route::permanent(UdpSocket::datagram_addr(peer_address)),
-    );
+    router.insert(peer, Route::permanent(DatagramAddr::from(peer_address)));
     let transport = QuicTransport::spawn_routed_udp_with_config(
         UdpSocket::bind(local)
             .await
@@ -1045,7 +1048,7 @@ async fn receive_switched_quic(
 
 async fn send_switched_quic(
     control: &mut TcpStream,
-    peer_address: SocketAddr,
+    peer_address: UdpDatagramAddr,
     local: SocketAddr,
     identity: chrysalis::QuicIdentity,
     target: Pid,
@@ -1058,10 +1061,7 @@ async fn send_switched_quic(
     anyhow::ensure!(ready == [PHASE_READY], "invalid switched QUIC start marker");
     let quic_config = scale_quic_config()?;
     let router = Arc::new(Router::new());
-    router.insert(
-        target,
-        Route::permanent(UdpSocket::datagram_addr(peer_address)),
-    );
+    router.insert(target, Route::permanent(DatagramAddr::from(peer_address)));
     let transport = QuicTransport::spawn_routed_udp_with_config(
         UdpSocket::bind(local)
             .await
@@ -1073,7 +1073,7 @@ async fn send_switched_quic(
         quic_config,
     )
     .context("start switched QUIC sender")?;
-    let destination = UdpSocket::datagram_addr(peer_address);
+    let destination = DatagramAddr::from(peer_address);
 
     let connection_before = send_quic_stream(
         &transport,
@@ -1105,7 +1105,7 @@ async fn send_switched_quic(
     print_result(
         "switched-quic",
         "sender",
-        peer_address,
+        peer_address.socket_addr(),
         bytes,
         1,
         elapsed,

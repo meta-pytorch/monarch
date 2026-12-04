@@ -17,6 +17,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
+use chrysalis::DatagramAddr;
 use chrysalis::Locator;
 use chrysalis::NamespaceConfig;
 use chrysalis::Node;
@@ -26,6 +27,7 @@ use chrysalis::ParentManagerStatus;
 use chrysalis::Pid;
 use chrysalis::PidPrefix;
 use chrysalis::TransportConfig;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use chrysalis_sqlite::Replica;
 use chrysalis_sqlite::ReplicationTopology;
@@ -35,14 +37,14 @@ use crate::development_identity;
 #[derive(Clone, Debug)]
 pub(crate) struct JoinToken {
     pid: Pid,
-    address: SocketAddr,
+    address: UdpDatagramAddr,
 }
 
 impl fmt::Display for JoinToken {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "udp://{}?authority={}",
+            "{}?authority={}",
             self.address,
             format_pid(self.pid)
         )
@@ -53,9 +55,6 @@ impl FromStr for JoinToken {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        let value = value
-            .strip_prefix("udp://")
-            .context("join token must start with udp://")?;
         let (address, pid) = value
             .split_once("?authority=")
             .context("join token must contain ?authority=PID")?;
@@ -84,18 +83,16 @@ pub(crate) async fn run(replica: Replica, parent: Option<JoinToken>) -> Result<(
             .await
             .context("bind loopback UDP carrier")?,
     );
-    let address = socket.address();
+    let address = UdpDatagramAddr::try_from(socket.address())?;
     let mut config =
         NodeConfig::new(TransportConfig::new(socket, identity)).with_locators(vec![Locator {
-            address: UdpSocket::datagram_addr(address),
+            address: DatagramAddr::from(address),
             priority: 0,
         }]);
     if let Some(parent) = parent {
         config = config.with_parent(NamespaceConfig::try_new(
             parent.pid,
-            vec![ParentEndpoint::new(UdpSocket::datagram_addr(
-                parent.address,
-            ))],
+            vec![ParentEndpoint::new(DatagramAddr::from(parent.address))],
         )?);
     }
     let config = ReplicationTopology::new(replica).configure(config);

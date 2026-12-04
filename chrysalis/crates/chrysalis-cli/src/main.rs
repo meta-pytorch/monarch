@@ -35,6 +35,7 @@ use chrysalis::ProcEntry;
 use chrysalis::Resolution;
 use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
+use chrysalis::describe_datagram_addr;
 use chrysalis_resolver::IdentityProvider;
 use clap::Parser;
 use clap::Subcommand;
@@ -55,7 +56,6 @@ use crate::address::ClusterLocator;
 use crate::address::JoinToken;
 use crate::address::NodeAddr;
 use crate::address::Reference;
-use crate::address::format_datagram_addr;
 use crate::address::format_pid;
 use crate::socket::BoundSockets;
 
@@ -399,7 +399,7 @@ async fn wait_until_ready(node: &Node) -> Result<()> {
             ParentManagerStatus::Connected { peer, address, .. } => {
                 info!(
                     peer = %format_pid(peer),
-                    address = %format_datagram_addr(&address),
+                    address = %describe_datagram_addr(&address),
                     "joined parent"
                 );
                 return Ok(());
@@ -578,7 +578,7 @@ fn format_process_table(mut entries: Vec<ProcEntry>, full: bool) -> String {
                 pid.clone(),
                 locator.priority.to_string(),
                 labels.clone(),
-                format_datagram_addr(&locator.address),
+                describe_datagram_addr(&locator.address),
             ));
         }
     }
@@ -646,7 +646,7 @@ fn format_process_entry(mut entry: ProcEntry) -> String {
             writeln!(
                 &mut output,
                 "    address: {}",
-                format_datagram_addr(&locator.address)
+                describe_datagram_addr(&locator.address)
             )
             .expect("writing to a string cannot fail");
         }
