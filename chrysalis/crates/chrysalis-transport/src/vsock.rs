@@ -119,17 +119,25 @@
 //! datagram. The length tells the receiver exactly where the payload ends and
 //! the next frame begins.
 //!
-//! A dialer starts the connection with one HELLO frame containing its
-//! `node:<name>` address. `<name>` is the caller-supplied socket name; it is a
-//! carrier routing label, not an authenticated identity. The acceptor stores
-//! the connection under that label and reports its datagrams as coming from
-//! that `node:` address.
+//! Bob opens a connection from his VM to Relay on the host. The first frame
+//! is HELLO, with `node:bob` as its payload. Here `bob` is the name Bob gave
+//! his socket. Relay stores the connection under that name.
 //!
-//! On the side that opened the connection, datagrams read from the stream are
-//! reported as coming from the endpoint it originally dialed. On either side,
-//! the address returned by `recv_from` can therefore be passed to `try_send_to`
-//! to reply on the same connection. QUIC/TLS above this carrier authenticates
-//! the peer.
+//! ```text
+//! Bob · guest                               Relay · host
+//!
+//! dials native:2:5001 ──────────────► accepts the stream
+//! sends HELLO "node:bob"    ──────────────► stores the reply address
+//!
+//! receives from                             receives from
+//! native:2:5001       ◄═════════════► node:bob
+//!                          same connection
+//! ```
+//!
+//! Bob's `recv_from` reports the address he dialed. Relay's reports the name
+//! Bob announced. Either can pass the reported source to `try_send_to` to
+//! reply on the live connection. The name is a carrier routing label.
+//! QUIC/TLS above the carrier authenticates the end-to-end peer's PID.
 //!
 //! [`UnixStream`]: tokio::net::UnixStream
 
