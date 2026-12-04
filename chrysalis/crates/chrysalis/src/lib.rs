@@ -70,6 +70,7 @@ pub use chrysalis_transport::LinkLocalError;
 pub use chrysalis_transport::LinkLocalMux;
 pub use chrysalis_transport::LinkLocalProtocol;
 pub use chrysalis_transport::LinkLocalProtocolId;
+pub use chrysalis_transport::ParseUdpDatagramAddrError;
 pub use chrysalis_transport::QuicConfig;
 pub use chrysalis_transport::QuicConnectionStats;
 pub use chrysalis_transport::QuicIdentity;
@@ -86,6 +87,8 @@ pub use chrysalis_transport::Router;
 pub use chrysalis_transport::SendStream;
 pub use chrysalis_transport::Stream;
 pub use chrysalis_transport::SwitchSocket;
+pub use chrysalis_transport::UdpDatagramAddr;
+pub use chrysalis_transport::UdpDatagramAddrError;
 pub use chrysalis_transport::UdpSocket;
 #[cfg(unix)]
 pub use chrysalis_transport::UnixDatagramSocket;
@@ -100,6 +103,7 @@ pub use chrysalis_transport::VsockDatagramAddr;
 #[cfg(target_os = "linux")]
 pub use chrysalis_transport::VsockDatagramSocket;
 pub use chrysalis_transport::certificate_pid;
+pub use chrysalis_transport::describe_datagram_addr;
 pub use node::Node;
 pub use node::NodeConfig;
 pub use node::NodeError;

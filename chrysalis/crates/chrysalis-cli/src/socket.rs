@@ -20,6 +20,7 @@ use anyhow::Context;
 use anyhow::Result;
 use chrysalis::DatagramSocketSet;
 use chrysalis::Pid;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use chrysalis::UnixDatagramSocket;
 use tempfile::TempDir;
@@ -105,9 +106,11 @@ impl BoundSockets {
 fn advertised_udp_address(
     bound: SocketAddr,
     advertise_to: Option<&CarrierAddr>,
-) -> io::Result<SocketAddr> {
+) -> io::Result<UdpDatagramAddr> {
     if !bound.ip().is_unspecified() {
-        return Ok(bound);
+        // A bound IPv4-mapped wildcard is not unspecified as an IPv6 address,
+        // but it is no endpoint either, so it is rejected here.
+        return UdpDatagramAddr::try_from(bound).map_err(invalid_input);
     }
     let Some(CarrierAddr::Udp(peer)) = advertise_to else {
         return Err(io::Error::new(
@@ -115,6 +118,7 @@ fn advertised_udp_address(
             "wildcard UDP carrier requires a UDP peer to derive its advertised address",
         ));
     };
+    let peer = peer.socket_addr();
     if bound.is_ipv4() != peer.is_ipv4() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -127,7 +131,12 @@ fn advertised_udp_address(
     };
     let probe = StdUdpSocket::bind(unspecified)?;
     probe.connect(peer)?;
-    Ok(SocketAddr::new(probe.local_addr()?.ip(), bound.port()))
+    UdpDatagramAddr::try_from(SocketAddr::new(probe.local_addr()?.ip(), bound.port()))
+        .map_err(invalid_input)
+}
+
+fn invalid_input(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
 impl Drop for BoundSockets {
@@ -198,29 +207,41 @@ mod tests {
     #[test]
     fn preserves_explicit_udp_advertisement() {
         let bound = "127.0.0.1:1234".parse().expect("parse bound address");
-        let peer = CarrierAddr::Udp("127.0.0.1:26600".parse().expect("parse peer address"));
+        let peer = CarrierAddr::Udp("udp://127.0.0.1:26600".parse().expect("parse peer address"));
 
         assert_eq!(
             advertised_udp_address(bound, Some(&peer)).expect("derive advertisement"),
-            bound
+            UdpDatagramAddr::try_from(bound).expect("bound address is an endpoint")
         );
+    }
+
+    #[test]
+    fn rejects_ipv4_mapped_wildcard_udp_advertisement() {
+        let bound = "[::ffff:0.0.0.0]:1234"
+            .parse()
+            .expect("parse bound address");
+        let peer = CarrierAddr::Udp("udp://[::1]:26600".parse().expect("parse peer address"));
+
+        assert!(advertised_udp_address(bound, Some(&peer)).is_err());
     }
 
     #[test]
     fn derives_wildcard_udp_advertisement_from_peer_route() {
         let bound = "0.0.0.0:1234".parse().expect("parse bound address");
-        let peer = CarrierAddr::Udp("127.0.0.1:26600".parse().expect("parse peer address"));
+        let peer = CarrierAddr::Udp("udp://127.0.0.1:26600".parse().expect("parse peer address"));
 
         assert_eq!(
             advertised_udp_address(bound, Some(&peer)).expect("derive advertisement"),
-            "127.0.0.1:1234".parse().expect("parse expected address")
+            "udp://127.0.0.1:1234"
+                .parse()
+                .expect("parse expected address")
         );
     }
 
     #[test]
     fn rejects_wildcard_udp_advertisement_for_another_address_family() {
         let bound = "[::]:1234".parse().expect("parse bound address");
-        let peer = CarrierAddr::Udp("127.0.0.1:26600".parse().expect("parse peer address"));
+        let peer = CarrierAddr::Udp("udp://127.0.0.1:26600".parse().expect("parse peer address"));
 
         assert!(advertised_udp_address(bound, Some(&peer)).is_err());
     }

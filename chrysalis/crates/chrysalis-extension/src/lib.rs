@@ -130,6 +130,7 @@ use chrysalis::NamespaceConfig;
 use chrysalis::Node;
 use chrysalis::NodeConfig;
 use chrysalis::ParentEndpoint;
+use chrysalis::ParseUdpDatagramAddrError;
 use chrysalis::Pid;
 use chrysalis::PidPrefix;
 use chrysalis::QuicIdentity;
@@ -138,6 +139,7 @@ use chrysalis::ResolveConsistency;
 use chrysalis::SendStream;
 use chrysalis::Stream;
 use chrysalis::TransportConfig;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use chrysalis::VsockDatagramAddr;
 use chrysalis::VsockDatagramSocket;
@@ -180,14 +182,6 @@ const READ_BUFFER_LIMIT: usize = 1 << 20;
 /// interface. Port 0 lets the system choose an available port. Callers that
 /// need another interface pass `UdpCarrier(bind=...)`.
 const DEFAULT_UDP_BIND: &str = "127.0.0.1:0";
-
-/// Prefix used to expose and parse UDP addresses in the Python API.
-///
-/// This private parser mirrors the established spelling used by other
-/// Chrysalis clients. Moving it into the transport requires a shared concrete
-/// UDP address type; bind specifications and bootstrap locators have different
-/// validation rules and cannot simply share this constant.
-const UDP_PREFIX: &str = "udp://";
 
 // CPY-7, CPY-8: defines `chrysalis._rust_bindings.ChrysalisError`, a Python `Exception`
 // subclass. Call sites convert errors to it explicitly through `chrysalis_error`.
@@ -405,27 +399,24 @@ fn vsock_address_text(address: &VsockDatagramAddr) -> PyResult<String> {
 fn udp_parent_address(text: &str) -> PyResult<DatagramAddr> {
     // CPY-3, CPY-7: a UDP node joins its parent over UDP, at an address a
     // parent can have.
-    let address = text
-        .strip_prefix(UDP_PREFIX)
-        .and_then(|address| SocketAddr::from_str(address).ok())
-        .ok_or_else(|| {
-            PyValueError::new_err(format!(
-                "a UDP node's parent address has the form udp://<ip>:<port>, not {text:?}"
-            ))
-        })?;
-    if address.ip().is_unspecified() || address.port() == 0 {
-        return Err(PyValueError::new_err(format!(
+    let address = UdpDatagramAddr::from_str(text).map_err(|error| match error {
+        ParseUdpDatagramAddrError::MissingPrefix { .. }
+        | ParseUdpDatagramAddrError::InvalidSocketAddr { .. } => PyValueError::new_err(format!(
+            "a UDP node's parent address has the form {}<ip>:<port>, not {text:?}",
+            UdpDatagramAddr::PREFIX
+        )),
+        ParseUdpDatagramAddrError::Rejected { .. } => PyValueError::new_err(format!(
             "a UDP node's parent address names a specific IP and a non-zero port, not {text:?}"
-        )));
-    }
-    Ok(UdpSocket::datagram_addr(address))
+        )),
+    })?;
+    Ok(DatagramAddr::from(address))
 }
 
 /// Parses a `VsockCarrier` node's parent address: `unix:`, `native:` or
 /// `hybrid:`.
 fn vsock_parent_address(text: &str) -> PyResult<DatagramAddr> {
     // CPY-3, CPY-7: a vsock node can't join a parent over UDP.
-    if text.starts_with(UDP_PREFIX) {
+    if text.starts_with(UdpDatagramAddr::PREFIX) {
         return Err(PyValueError::new_err(format!(
             "a VsockCarrier node's parent address starts with unix:, native:, or hybrid:, not {text:?}"
         )));
@@ -477,7 +468,9 @@ impl PyUdpCarrier {
         let bind = SocketAddr::from_str(bind).map_err(|error| {
             PyValueError::new_err(format!("{bind:?} is not an IP and port: {error}"))
         })?;
-        if bind.ip().is_unspecified() {
+        // The canonical form counts `::ffff:0.0.0.0`, which Linux binds as
+        // the IPv4 wildcard.
+        if bind.ip().to_canonical().is_unspecified() {
             return Err(PyValueError::new_err(format!(
                 "a UDP carrier binds a specific IP, not {}",
                 bind.ip()
@@ -550,11 +543,12 @@ impl OneCarrier {
             Self::Udp(udp) => {
                 let socket = std::net::UdpSocket::bind(udp.bind).map_err(chrysalis_error)?;
                 let local = socket.local_addr().map_err(chrysalis_error)?;
+                let address = UdpDatagramAddr::try_from(local).map_err(chrysalis_error)?;
                 // CPY-9: a routed UDP transport forwards PID-routed packets for
                 // the node's children; a direct one would answer them itself.
                 let transport =
                     TransportConfig::routed_udp(socket, None, identity).map_err(chrysalis_error)?;
-                Ok((transport, vec![format!("{UDP_PREFIX}{local}")]))
+                Ok((transport, vec![address.to_string()]))
             }
             Self::Vsock(vsock) => {
                 let (socket, addresses) = bind_vsock(vsock, identity.pid())?;
@@ -573,8 +567,9 @@ impl OneCarrier {
                 let socket = get_runtime()
                     .block_on(UdpSocket::bind(udp.bind))
                     .map_err(chrysalis_error)?;
-                let address = format!("{UDP_PREFIX}{}", socket.address());
-                Ok((Arc::new(socket), vec![address]))
+                let address =
+                    UdpDatagramAddr::try_from(socket.address()).map_err(chrysalis_error)?;
+                Ok((Arc::new(socket), vec![address.to_string()]))
             }
             Self::Vsock(vsock) => {
                 let (socket, addresses) = bind_vsock(vsock, pid)?;

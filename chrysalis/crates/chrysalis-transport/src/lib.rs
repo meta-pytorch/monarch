@@ -30,6 +30,7 @@ pub use datagram::DatagramRecvMeta;
 pub use datagram::DatagramSocket;
 pub use datagram::DatagramTransmit;
 pub use datagram::RecvFrom;
+pub use datagram::describe_datagram_addr;
 pub use inproc::InprocAddr;
 pub use inproc::InprocNetwork;
 pub use inproc::InprocSocket;
@@ -58,6 +59,9 @@ pub use route::Router;
 pub use socket_set::DatagramSocketSet;
 pub use switch::DatagramSwitch;
 pub use switch::SwitchSocket;
+pub use udp::ParseUdpDatagramAddrError;
+pub use udp::UdpDatagramAddr;
+pub use udp::UdpDatagramAddrError;
 pub use udp::UdpSocket;
 #[cfg(unix)]
 pub use unix::UnixDatagramSocket;

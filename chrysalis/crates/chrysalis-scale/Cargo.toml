@@ -17,6 +17,7 @@ chrysalis-identity-meta = { version = "0.0.0", path = "../chrysalis-identity-met
 chrysalis-resolver = { version = "0.0.0", path = "../chrysalis-resolver" }
 chrysalis-sqlite = { version = "0.0.0", path = "../chrysalis-sqlite" }
 clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+derive_more = { version = "2.1.1", features = ["full"] }
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 hostname = "0.4.2"
 libc = "0.2.186"

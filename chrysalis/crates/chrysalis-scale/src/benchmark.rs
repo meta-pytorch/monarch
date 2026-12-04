@@ -47,6 +47,7 @@ use chrysalis::ReceiveOptions;
 use chrysalis::ReceiveStatus;
 use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use chrysalis::UnixDatagramSocket;
 use clap::Args;
@@ -256,7 +257,7 @@ pub(crate) struct WorkerArgs {
 
     /// Carrier address to bind.
     #[arg(long)]
-    bind: CarrierAddr,
+    bind: WorkerBind,
 
     /// Parent PID and carrier address.
     #[arg(long)]
@@ -293,17 +294,91 @@ enum ParentTarget {
     Pinned { pid: Pid, address: CarrierAddr },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// A parent's or a node's advertised carrier endpoint.
+#[derive(Clone, Debug, Eq, PartialEq, derive_more::Display)]
 enum CarrierAddr {
-    Udp(SocketAddr),
+    #[display("{_0}")]
+    Udp(UdpDatagramAddr),
+    #[display("unix://{}", _0.display())]
     Unix(PathBuf),
 }
+
+mod worker_bind {
+    use std::net::SocketAddr;
+    use std::path::PathBuf;
+    use std::str::FromStr;
+
+    use anyhow::Context;
+    use chrysalis::UdpDatagramAddr;
+
+    /// A worker's UDP bind request.
+    ///
+    /// The IP is specific, so the address the worker binds is an endpoint its
+    /// peers can send to; port 0 asks the system to choose one. Its only
+    /// constructor is `TryFrom<SocketAddr>`, for parsed and computed binds
+    /// alike.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, derive_more::Display)]
+    pub(super) struct UdpBind(SocketAddr);
+
+    impl UdpBind {
+        pub(super) const fn socket_addr(self) -> SocketAddr {
+            self.0
+        }
+    }
+
+    impl TryFrom<SocketAddr> for UdpBind {
+        type Error = anyhow::Error;
+
+        fn try_from(address: SocketAddr) -> anyhow::Result<Self> {
+            // The canonical form counts `::ffff:0.0.0.0`, which Linux binds as
+            // the IPv4 wildcard.
+            anyhow::ensure!(
+                !address.ip().to_canonical().is_unspecified(),
+                "UDP worker bind {address} has an unspecified IP"
+            );
+            Ok(Self(address))
+        }
+    }
+
+    /// The carrier a worker binds, written into its `--bind` argument.
+    #[derive(Clone, Debug, Eq, PartialEq, derive_more::Display)]
+    pub(super) enum WorkerBind {
+        #[display("{}{_0}", UdpDatagramAddr::PREFIX)]
+        Udp(UdpBind),
+        #[display("unix://{}", _0.display())]
+        Unix(PathBuf),
+    }
+
+    impl FromStr for WorkerBind {
+        type Err = anyhow::Error;
+
+        fn from_str(value: &str) -> anyhow::Result<Self> {
+            if let Some(address) = value.strip_prefix(UdpDatagramAddr::PREFIX) {
+                let address = address
+                    .parse::<SocketAddr>()
+                    .context("invalid UDP address")?;
+                return UdpBind::try_from(address).map(Self::Udp);
+            }
+            if let Some(path) = value.strip_prefix("unix://") {
+                anyhow::ensure!(!path.is_empty(), "Unix address requires a path");
+                return Ok(Self::Unix(path.into()));
+            }
+            anyhow::bail!(
+                "carrier address must use {} or unix://",
+                UdpDatagramAddr::PREFIX
+            )
+        }
+    }
+}
+
+use worker_bind::UdpBind;
+use worker_bind::WorkerBind;
 
 #[derive(Debug)]
 struct WorkerSpec {
     rank: usize,
     level: u8,
-    bind: CarrierAddr,
+    bind: WorkerBind,
     parent: ParentTarget,
     ready_file: PathBuf,
 }
@@ -341,17 +416,8 @@ impl ParentTarget {
 impl CarrierAddr {
     fn datagram_addr(&self) -> DatagramAddr {
         match self {
-            Self::Udp(address) => UdpSocket::datagram_addr(*address),
+            Self::Udp(address) => DatagramAddr::from(*address),
             Self::Unix(path) => UnixDatagramSocket::datagram_addr(path),
-        }
-    }
-}
-
-impl std::fmt::Display for CarrierAddr {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Udp(address) => write!(formatter, "udp://{address}"),
-            Self::Unix(path) => write!(formatter, "unix://{}", path.display()),
         }
     }
 }
@@ -360,8 +426,8 @@ impl FromStr for CarrierAddr {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if let Some(address) = value.strip_prefix("udp://") {
-            return Ok(Self::Udp(address.parse().context("invalid UDP address")?));
+        if value.starts_with(UdpDatagramAddr::PREFIX) {
+            return Ok(Self::Udp(value.parse()?));
         }
         if let Some(path) = value.strip_prefix("unix://") {
             if path.is_empty() {
@@ -369,7 +435,10 @@ impl FromStr for CarrierAddr {
             }
             return Ok(Self::Unix(path.into()));
         }
-        anyhow::bail!("carrier address must use udp:// or unix://")
+        anyhow::bail!(
+            "carrier address must use {} or unix://",
+            UdpDatagramAddr::PREFIX
+        )
     }
 }
 
@@ -459,8 +528,9 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
             .any(|host| same_hostname(&local_hostname, host)),
         "local host {local_hostname} is absent from the MAST hostname vector"
     );
-    let root_address = resolve_ipv6(&hosts[0], args.port).await?;
-    let local_bind_address = resolve_ipv6(&local_hostname, 0).await?;
+    let root_address = UdpDatagramAddr::try_from(resolve_ipv6(&hosts[0], args.port).await?)
+        .context("qualify the root UDP endpoint")?;
+    let local_bind_address = UdpBind::try_from(resolve_ipv6(&local_hostname, 0).await?)?;
     let task = Arc::new(TaskMetadata {
         id: task_id,
         handle: mast_task_handle(task_id),
@@ -477,7 +547,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
     );
 
     let root_socket = if same_hostname(&local_hostname, &hosts[0]) {
-        match UdpSocket::bind(root_address).await {
+        match UdpSocket::bind(root_address.socket_addr()).await {
             Ok(socket) => Some(socket),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
                 if args.topology == Topology::Flat {
@@ -485,8 +555,9 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                         .context("flat topology requires this task to own the root UDP carrier");
                 }
                 eprintln!(
-                    "warning: root UDP address {root_address} is already in use; \
-                     proceeding as a non-root task head"
+                    "warning: root UDP address {} is already in use; \
+                     proceeding as a non-root task head",
+                    root_address.socket_addr()
                 );
                 None
             }
@@ -520,7 +591,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                 .await?,
             )),
             (Topology::TaskHead, None) => {
-                let socket = UdpSocket::bind(local_bind_address)
+                let socket = UdpSocket::bind(local_bind_address.socket_addr())
                     .await
                     .context("bind task-head UDP carrier")?;
                 Ok(Some(
@@ -581,7 +652,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                 ranks.start + 1..ranks.end,
                 level,
                 &runtime_dir,
-                |rank| CarrierAddr::Unix(runtime_dir.join(format!("node-{rank}.sock"))),
+                |rank| WorkerBind::Unix(runtime_dir.join(format!("node-{rank}.sock"))),
                 parent,
             )
         }
@@ -591,7 +662,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
                 start..ranks.end,
                 1,
                 &runtime_dir,
-                |_| CarrierAddr::Udp(local_bind_address),
+                |_| WorkerBind::Udp(local_bind_address),
                 root_parent,
             )
         }
@@ -663,7 +734,7 @@ async fn create_local_node(args: LocalNodeArgs<'_>) -> Result<LocalNode> {
         join_timeout,
     } = args;
     let is_root = role == NodeRole::Root;
-    let udp_address = socket.address();
+    let udp_address = UdpDatagramAddr::try_from(socket.address())?;
     let identity = issue_scale_identity(rank).await?;
     let quic_config = scale_quic_config()?;
     let transport = match unix_path {
@@ -703,7 +774,7 @@ async fn create_local_node(args: LocalNodeArgs<'_>) -> Result<LocalNode> {
                     task_id: task.id,
                     task_handle: task.handle.clone(),
                     hostname: task.hostname.clone(),
-                    address: format!("udp://{udp_address}"),
+                    address: udp_address.to_string(),
                     is_root,
                     parent_pid,
                     level,
@@ -719,7 +790,7 @@ async fn create_local_node(args: LocalNodeArgs<'_>) -> Result<LocalNode> {
             std::io::stdout().flush().context("flush root join token")?;
         } else {
             println!(
-                "[node {rank} task head] joined {} via udp://{udp_address}",
+                "[node {rank} task head] joined {} via {udp_address}",
                 format_pid(parent_pid.expect("non-root node has a parent"))
             );
         }
@@ -747,7 +818,7 @@ fn make_worker_specs<F>(
     parent: ParentTarget,
 ) -> Vec<WorkerSpec>
 where
-    F: FnMut(usize) -> CarrierAddr,
+    F: FnMut(usize) -> WorkerBind,
 {
     ranks
         .map(|rank| WorkerSpec {
@@ -929,21 +1000,21 @@ enum WorkerBinding {
 }
 
 async fn bind_worker_socket(
-    address: &CarrierAddr,
+    address: &WorkerBind,
 ) -> Result<(WorkerBinding, CarrierAddr, Option<PathBuf>)> {
     match address {
-        CarrierAddr::Udp(address) => {
-            let socket = UdpSocket::bind(*address)
+        WorkerBind::Udp(address) => {
+            let socket = UdpSocket::bind(address.socket_addr())
                 .await
                 .with_context(|| format!("bind worker UDP carrier {address}"))?;
-            let advertised = CarrierAddr::Udp(socket.address());
+            let advertised = CarrierAddr::Udp(UdpDatagramAddr::try_from(socket.address())?);
             Ok((
                 WorkerBinding::DirectUdp(socket.into_std()?),
                 advertised,
                 None,
             ))
         }
-        CarrierAddr::Unix(path) => {
+        WorkerBind::Unix(path) => {
             let socket: Arc<dyn DatagramSocket> = Arc::new(
                 UnixDatagramSocket::bind(path)
                     .with_context(|| format!("bind worker Unix carrier {}", path.display()))?,
@@ -2036,8 +2107,8 @@ fn node_range(nodes: usize, nodes_per_task: usize, task_id: usize) -> Range<usiz
     start..start.saturating_add(nodes_per_task).min(nodes)
 }
 
-fn root_join_token(pid: Pid, address: SocketAddr) -> String {
-    format!("udp://{address}?authority={}", format_pid(pid))
+fn root_join_token(pid: Pid, address: UdpDatagramAddr) -> String {
+    format!("{address}?authority={}", format_pid(pid))
 }
 
 pub(crate) fn format_pid(pid: Pid) -> String {
@@ -2276,7 +2347,7 @@ mod tests {
             1..4,
             1,
             runtime_dir,
-            |rank| CarrierAddr::Unix(runtime_dir.join(format!("node-{rank}.sock"))),
+            |rank| WorkerBind::Unix(runtime_dir.join(format!("node-{rank}.sock"))),
             parent.clone(),
         );
 
@@ -2286,7 +2357,7 @@ mod tests {
             assert_eq!(spec.level, 1);
             assert_eq!(
                 spec.bind,
-                CarrierAddr::Unix(runtime_dir.join(format!("node-{rank}.sock")))
+                WorkerBind::Unix(runtime_dir.join(format!("node-{rank}.sock")))
             );
             assert_eq!(spec.parent, parent);
             assert_eq!(spec.ready_file, runtime_dir.join(format!("ready-{rank}")));
@@ -2296,7 +2367,7 @@ mod tests {
     #[test]
     fn worker_parent_tokens_round_trip_udp_and_unix_addresses() {
         let discovered = ParentTarget::Discover(CarrierAddr::Udp(
-            "[::1]:26600".parse().expect("parse UDP address"),
+            "udp://[::1]:26600".parse().expect("parse UDP address"),
         ));
         assert_eq!(
             discovered
@@ -2320,6 +2391,63 @@ mod tests {
     }
 
     #[test]
+    fn flat_udp_worker_binds_keep_port_zero_through_bind_text() {
+        let bind = UdpBind::try_from("[::1]:0".parse::<SocketAddr>().expect("parse bind"))
+            .expect("a specific IP with port 0 is a worker bind");
+        assert_eq!(bind.socket_addr().port(), 0);
+        assert_eq!(
+            "udp://[::1]:0"
+                .parse::<WorkerBind>()
+                .expect("parse worker bind"),
+            WorkerBind::Udp(bind)
+        );
+
+        let runtime_dir = Path::new("/tmp/chrysalis-scale-test");
+        let parent = ParentTarget::Discover(CarrierAddr::Udp(
+            "udp://[::1]:26600".parse().expect("parse root endpoint"),
+        ));
+        let specs = make_worker_specs(1..3, 1, runtime_dir, |_| WorkerBind::Udp(bind), parent);
+        for spec in specs {
+            assert_eq!(spec.bind.to_string(), "udp://[::1]:0");
+            assert_eq!(
+                spec.bind
+                    .to_string()
+                    .parse::<WorkerBind>()
+                    .expect("reparse worker bind"),
+                spec.bind
+            );
+        }
+    }
+
+    #[test]
+    fn worker_binds_reject_unspecified_ips_on_both_paths() {
+        for text in ["[::]:0", "0.0.0.0:0", "[::ffff:0.0.0.0]:0"] {
+            let address = text.parse::<SocketAddr>().expect("parse bind");
+            let computed = UdpBind::try_from(address)
+                .expect_err("a computed wildcard bind is rejected")
+                .to_string();
+            let parsed = format!("udp://{text}")
+                .parse::<WorkerBind>()
+                .expect_err("a parsed wildcard bind is rejected")
+                .to_string();
+            assert_eq!(computed, parsed);
+            assert!(computed.contains("unspecified IP"), "{computed}");
+        }
+    }
+
+    #[test]
+    fn parent_targets_reject_wildcard_and_port_zero_udp_addresses() {
+        for text in [
+            "udp://[::]:26600",
+            "udp://0.0.0.0:26600",
+            "udp://[::1]:0",
+            "udp://[::]:26600?authority=42424242424242424242424242424242",
+        ] {
+            assert!(text.parse::<ParentTarget>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
     fn pid_parser_rejects_non_ascii_input_without_panicking() {
         let value = format!("aé{}", "a".repeat(29));
 
@@ -2329,7 +2457,7 @@ mod tests {
     #[test]
     fn root_join_token_matches_chrysalis_cli_format() {
         let pid = Pid::from_bytes([0x42; 16]);
-        let address = "[::1]:26600".parse().expect("parse root address");
+        let address = "udp://[::1]:26600".parse().expect("parse root address");
 
         assert_eq!(
             root_join_token(pid, address),

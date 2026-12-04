@@ -20,6 +20,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
+use chrysalis::DatagramAddr;
 use chrysalis::NamespaceConfig;
 use chrysalis::Node;
 use chrysalis::NodeConfig;
@@ -27,6 +28,7 @@ use chrysalis::ParentEndpoint;
 use chrysalis::ParentManagerStatus;
 use chrysalis::Pid;
 use chrysalis::TransportConfig;
+use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
 use chrysalis_resolver::IdentityProvider;
 use chrysalis_resolver::ParseResolverError;
@@ -113,7 +115,7 @@ enum NodeCommand {
 #[derive(Clone, Debug)]
 struct JoinTarget {
     pid: Option<Pid>,
-    address: SocketAddr,
+    address: UdpDatagramAddr,
 }
 
 #[derive(Clone, Debug)]
@@ -242,7 +244,7 @@ impl Admin {
                 .await
                 .context("bind admin UDP socket")?,
         );
-        let endpoint = ParentEndpoint::new(UdpSocket::datagram_addr(target.join.address));
+        let endpoint = ParentEndpoint::new(DatagramAddr::from(target.join.address));
         let parent = match target.join.pid {
             Some(pid) => NamespaceConfig::try_new(pid, vec![endpoint])?,
             None => NamespaceConfig::try_discover(vec![endpoint])?,
@@ -282,7 +284,7 @@ impl AdminTarget {
     async fn resolve(self) -> Result<ConnectionTarget> {
         match self {
             Self::Direct(join) => Ok(ConnectionTarget {
-                carrier: wildcard_address(join.address),
+                carrier: wildcard_address(join.address.socket_addr()),
                 join,
                 identity: IdentityProvider::Meta,
             }),
@@ -634,11 +636,7 @@ impl FromStr for JoinTarget {
                     .and_then(parse_pid)
             })
             .transpose()?;
-        let address = locator
-            .strip_prefix("udp://")
-            .context("join locator must use udp://")?
-            .parse()
-            .context("invalid UDP address")?;
+        let address = locator.parse()?;
         Ok(Self { pid, address })
     }
 }
@@ -673,13 +671,25 @@ mod tests {
     fn join_target_accepts_pinned_and_discovered_udp_addresses() {
         let discovered: JoinTarget = "udp://127.0.0.1:1234".parse().unwrap();
         assert_eq!(discovered.pid, None);
-        assert_eq!(discovered.address, "127.0.0.1:1234".parse().unwrap());
+        assert_eq!(discovered.address, "udp://127.0.0.1:1234".parse().unwrap());
 
         let pinned: JoinTarget = "udp://[::1]:4321?authority=42424242424242424242424242424242"
             .parse()
             .unwrap();
         assert_eq!(pinned.pid, Some(Pid::from_bytes([0x42; 16])));
-        assert_eq!(pinned.address, "[::1]:4321".parse().unwrap());
+        assert_eq!(pinned.address, "udp://[::1]:4321".parse().unwrap());
+    }
+
+    #[test]
+    fn join_target_rejects_wildcard_and_port_zero_udp_addresses() {
+        for text in [
+            "udp://0.0.0.0:1234",
+            "udp://[::]:1234",
+            "udp://127.0.0.1:0",
+            "udp://[::]:1234?authority=42424242424242424242424242424242",
+        ] {
+            assert!(text.parse::<JoinTarget>().is_err(), "{text}");
+        }
     }
 
     #[test]
