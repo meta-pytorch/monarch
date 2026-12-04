@@ -912,7 +912,11 @@ pub enum ProcStatus {
     },
     /// The process was killed by a signal (e.g. SIGKILL).
     /// (Process-level: abnormal termination.)
-    Killed { signal: i32, core_dumped: bool },
+    Killed {
+        signal: i32,
+        core_dumped: bool,
+        stderr_tail: Vec<String>,
+    },
     /// The proc or its process failed for some other reason
     /// (bootstrap error, unexpected condition, etc.). (Both levels:
     /// catch-all failure.)
@@ -963,6 +967,7 @@ impl std::fmt::Display for ProcStatus {
             ProcStatus::Killed {
                 signal,
                 core_dumped,
+                ..
             } => {
                 if *core_dumped {
                     write!(f, "Killed(sig={signal}, core)")
@@ -1368,7 +1373,12 @@ impl BootstrapProcHandle {
 
     /// Record that the process was killed by the given signal (e.g.
     /// SIGKILL, SIGTERM).
-    pub(crate) fn mark_killed(&self, signal: i32, core_dumped: bool) -> bool {
+    pub(crate) fn mark_killed(
+        &self,
+        signal: i32,
+        core_dumped: bool,
+        stderr_tail: Vec<String>,
+    ) -> bool {
         self.record_exit(Instant::now());
         self.transition(|st| match *st {
             ProcStatus::Starting
@@ -1378,6 +1388,7 @@ impl BootstrapProcHandle {
                 *st = ProcStatus::Killed {
                     signal,
                     core_dumped,
+                    stderr_tail,
                 };
                 true
             }
@@ -2326,7 +2337,7 @@ impl BootstrapProcManager {
                         signal,
                         core_dumped,
                     } => {
-                        let _ = handle.mark_killed(signal, core_dumped);
+                        let _ = handle.mark_killed(signal, core_dumped, stderr_tail);
                         tracing::info!(
                             name = "ProcStatus",
                             status = "Exited::KilledBySignal",
@@ -3181,7 +3192,7 @@ mod tests {
             (
                 ProcExitKind::Exited { code: 70 },
                 ActorStatus::generic_failure(
-                    "the process this actor was running on exited with non-zero code 70",
+                    "the process this actor was running on exited with non-zero code 70\nstderr tail:\nlast diagnostic",
                 ),
             ),
             (
@@ -3190,7 +3201,7 @@ mod tests {
                     core_dumped: false,
                 },
                 ActorStatus::generic_failure(
-                    "the process this actor was running on failed: Killed(sig=9)",
+                    "the process this actor was running on failed: Killed(sig=9)\nstderr tail:\nlast diagnostic",
                 ),
             ),
         ] {
@@ -3221,9 +3232,12 @@ mod tests {
                 expected,
                 "delayed publication must not relabel an earlier exit as stopped",
             );
-            if let ProcStatus::Stopped { stderr_tail, .. } = handle.status() {
-                assert_eq!(stderr_tail, ["last diagnostic"]);
-            }
+            let stderr_tail = match handle.status() {
+                ProcStatus::Stopped { stderr_tail, .. }
+                | ProcStatus::Killed { stderr_tail, .. } => stderr_tail,
+                other => panic!("expected a terminal process status, got {other:?}"),
+            };
+            assert_eq!(stderr_tail, ["last diagnostic"]);
             bounded("cleanup", fx.cleanups.recv()).await.unwrap();
         }
     }
@@ -4429,13 +4443,14 @@ mod tests {
             let h = handle_for_test();
             let child_started_at = std::time::SystemTime::now();
             assert!(h.mark_running(child_started_at));
-            assert!(h.mark_killed(9, true));
+            assert!(h.mark_killed(9, true, vec!["signal diagnostic".to_string()]));
             assert!(matches!(
                 h.status(),
                 ProcStatus::Killed {
                     signal: 9,
-                    core_dumped: true
-                }
+                    core_dumped: true,
+                    stderr_tail,
+                } if stderr_tail == ["signal diagnostic"]
             ));
         }
 
@@ -4465,7 +4480,7 @@ mod tests {
             assert!(h.mark_stopping());
             assert!(h.mark_stopped(0, Vec::new()));
             assert!(!h.mark_running(child_started_at));
-            assert!(!h.mark_killed(9, false));
+            assert!(!h.mark_killed(9, false, Vec::new()));
             assert!(!h.mark_failed("nope"));
 
             assert!(matches!(
@@ -4483,7 +4498,7 @@ mod tests {
                     assert!(h.mark_stopping());
                     h.mark_stopped(0, Vec::new())
                 },
-                |h| h.mark_killed(9, false),
+                |h| h.mark_killed(9, false, Vec::new()),
                 |h| h.mark_failed("test failure"),
             ];
             for finish in terminal_transitions {
@@ -4534,7 +4549,7 @@ mod tests {
             // Running -> Ready
             assert!(h.mark_ready(addr, agent));
             // Ready -> Killed
-            assert!(h.mark_killed(9, false));
+            assert!(h.mark_killed(9, false, Vec::new()));
         }
 
         #[tokio::test]
@@ -4574,7 +4589,7 @@ mod tests {
 
             let h = handle_for_test();
             assert!(h.mark_running(SystemTime::now()));
-            assert!(h.mark_killed(libc::SIGKILL, false));
+            assert!(h.mark_killed(libc::SIGKILL, false, Vec::new()));
             h.record_host_stop();
             assert_eq!(
                 h.terminal_actor_status().unwrap().await,
@@ -4591,7 +4606,7 @@ mod tests {
             let h = handle_for_test();
             assert!(h.mark_running(SystemTime::now()));
             h.record_host_stop();
-            assert!(h.mark_killed(libc::SIGKILL, false));
+            assert!(h.mark_killed(libc::SIGKILL, false, Vec::new()));
             assert_eq!(
                 h.terminal_actor_status().unwrap().await,
                 ActorStatus::Stopped(
@@ -4806,6 +4821,7 @@ mod tests {
             ProcStatus::Killed {
                 signal: 9,
                 core_dumped: false,
+                stderr_tail: vec![],
             },
             ProcStatus::Failed {
                 reason: "boom".into(),

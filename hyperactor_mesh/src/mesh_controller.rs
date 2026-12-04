@@ -20,7 +20,6 @@ use hyperactor::Handler;
 use hyperactor::Instance;
 use hyperactor::RemoteEndpoint as _;
 use hyperactor::actor::ActorError;
-use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
 use hyperactor::actor::Referable;
 use hyperactor::actor::handle_delivery_failure_event;
@@ -434,12 +433,16 @@ pub(crate) fn proc_status_to_actor_status(proc_status: Option<ProcStatus>) -> Ac
         Some(ProcStatus::Stopped { exit_code: 0, .. }) => {
             ActorStatus::Stopped("process exited cleanly".to_string())
         }
-        Some(ProcStatus::Stopped { exit_code, .. }) => {
-            ActorStatus::Failed(ActorErrorKind::Generic(format!(
+        Some(ProcStatus::Stopped {
+            exit_code,
+            stderr_tail,
+        }) => proc_failure_with_stderr(
+            format!(
                 "the process this actor was running on exited with non-zero code {}",
                 exit_code
-            )))
-        }
+            ),
+            stderr_tail,
+        ),
         // Stopping is a transient state during graceful shutdown. Treat it the
         // same as a clean stop rather than a failure.
         Some(ProcStatus::Stopping { .. }) => {
@@ -447,11 +450,24 @@ pub(crate) fn proc_status_to_actor_status(proc_status: Option<ProcStatus>) -> Ac
         }
         // Conservatively treat lack of status as stopped
         None => ActorStatus::Stopped("no status received from process".to_string()),
-        Some(status) => ActorStatus::Failed(ActorErrorKind::Generic(format!(
-            "the process this actor was running on failed: {}",
-            status
-        ))),
+        Some(status) => {
+            let message = format!("the process this actor was running on failed: {status}");
+            if let ProcStatus::Killed { stderr_tail, .. } = status {
+                proc_failure_with_stderr(message, stderr_tail)
+            } else {
+                ActorStatus::generic_failure(message)
+            }
+        }
     }
+}
+
+fn proc_failure_with_stderr(message: String, stderr_tail: Vec<String>) -> ActorStatus {
+    let message = if stderr_tail.is_empty() {
+        message
+    } else {
+        format!("{message}\nstderr tail:\n{}", stderr_tail.join("\n"))
+    };
+    ActorStatus::generic_failure(message)
 }
 
 fn proc_state_to_actor_status(state: resource::State<ProcState>) -> ActorStatus {
@@ -2742,6 +2758,7 @@ mod tests {
             ProcStatus::Killed {
                 signal: 9,
                 core_dumped: false,
+                stderr_tail: vec![],
             },
         ));
         assert_eq!(
@@ -2762,6 +2779,45 @@ mod tests {
             matches!(status, ActorStatus::Failed(_)),
             "expected Failed, got {:?}",
             status
+        );
+    }
+
+    #[test]
+    fn test_proc_failure_includes_stderr_tail() {
+        let tail = vec![
+            "first diagnostic".to_string(),
+            "last diagnostic".to_string(),
+        ];
+        for (status, prefix) in [
+            (
+                ProcStatus::Stopped {
+                    exit_code: 70,
+                    stderr_tail: tail.clone(),
+                },
+                "the process this actor was running on exited with non-zero code 70",
+            ),
+            (
+                ProcStatus::Killed {
+                    signal: 6,
+                    core_dumped: true,
+                    stderr_tail: tail,
+                },
+                "the process this actor was running on failed: Killed(sig=6, core)",
+            ),
+        ] {
+            assert_eq!(
+                proc_status_to_actor_status(Some(status)),
+                ActorStatus::generic_failure(format!(
+                    "{prefix}\nstderr tail:\nfirst diagnostic\nlast diagnostic"
+                )),
+            );
+        }
+        assert_eq!(
+            proc_status_to_actor_status(Some(ProcStatus::Stopped {
+                exit_code: 0,
+                stderr_tail: vec!["normal shutdown output".to_string()],
+            })),
+            ActorStatus::Stopped("process exited cleanly".to_string()),
         );
     }
 
@@ -2792,6 +2848,7 @@ mod tests {
         let status = proc_status_to_actor_status(Some(ProcStatus::Killed {
             signal: 9,
             core_dumped: false,
+            stderr_tail: vec![],
         }));
         assert!(
             matches!(status, ActorStatus::Failed(_)),
