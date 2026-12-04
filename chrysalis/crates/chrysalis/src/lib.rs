@@ -7,6 +7,41 @@
  */
 
 //! Embeddable distributed process namespace and transport.
+//!
+//! ## From a process ID to a carrier address
+//!
+//! Alice calls [`Node::dial`] with Bob's certificate-derived [`Pid`]. The
+//! namespace gives her a set of [`Locator`]s. Each tells her where to send the
+//! next datagram, and a lower priority number is tried first.
+//!
+//! ```text
+//! Bob's Pid                              who Alice wants to reach
+//!     │ namespace lookup
+//!     ▼
+//! Locator { address, priority }          which next hop to try
+//!     │ address
+//!     ▼
+//! DatagramAddr { scheme, opaque bytes }  what the carrier sends to
+//!     │
+//!     ├─ udp       UdpDatagramAddr       udp://192.0.2.10:5001
+//!     │            bytes: IP family, IP and port
+//!     │                   IPv6 adds flow information and scope ID
+//!     │
+//!     ├─ unixgram  UnixDatagramAddr      unix:///tmp/bob.sock
+//!     │            bytes: /tmp/bob.sock
+//!     │
+//!     ├─ vsock     VsockDatagramAddr     native:2:5001
+//!     │            bytes: native:2:5001
+//!     │
+//!     └─ inproc    InprocAddr            assigned within the process
+//!                  bytes: network ID and endpoint ID, eight bytes each
+//! ```
+//!
+//! If Alice and Bob are in separate Firecracker guests on one host, Alice's
+//! locator for Bob can name the Relay at host CID 2, port 5001. Relay's next
+//! hop toward Bob can use the name from Bob's existing vsock connection.
+//! Bob's PID is the same at both hops. A [`DatagramSocketSet`] chooses its
+//! socket using the scheme in each [`DatagramAddr`].
 
 mod link_protocol;
 mod node;

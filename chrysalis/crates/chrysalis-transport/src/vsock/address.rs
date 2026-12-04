@@ -6,6 +6,25 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+//! Vsock carrier addresses used to open streams and send datagrams.
+//!
+//! The carrier uses one enum, [`VsockDatagramAddr`], for listen addresses,
+//! dial addresses and send destinations. Each form has a different job.
+//!
+//! ```text
+//! VsockDatagramAddr
+//! ├─ Native   native:<cid>:<port>   Listen or dial with AF_VSOCK.
+//! ├─ Hybrid   hybrid:<port>:<uds>   Dial a guest port through Firecracker's
+//! │                                 host-side Unix socket.
+//! ├─ Unix     unix:<path>           Listen or dial over a Unix stream.
+//! └─ Node     node:<name>           Send on a connection whose HELLO
+//!                                   announced this name.
+//! ```
+//!
+//! When the scheme in [`DatagramAddr`] is `vsock`, its address bytes are the
+//! text shown above. A socket only listens on the native and Unix forms.
+//! A native listener can use the CID wildcard (4294967295).
+
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
