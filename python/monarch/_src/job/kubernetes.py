@@ -92,7 +92,7 @@ class ImageSpec:
         ImageSpec("ghcr.io/meta-pytorch/monarch:latest",
                   resources={"nvidia.com/gpu": 4})
 
-        # With the FUSE device required by RemoteMount
+        # With the FUSE device required by remote mounts
         ImageSpec("ghcr.io/meta-pytorch/monarch:latest", enable_fuse=True)
 
         # With memory-backed shared memory for NCCL
@@ -109,7 +109,7 @@ class ImageSpec:
     <https://kubernetes.io/docs/concepts/security/pod-security-admission/>`_
     must allow privileged containers in the worker namespace, and its worker
     nodes must provide ``/dev/fuse``. The option defaults to ``False`` and does
-    not affect jobs that do not need FUSE.
+    not affect jobs that do not need FUSE. See :doc:`/remote-mount`.
     """
 
     image: str
