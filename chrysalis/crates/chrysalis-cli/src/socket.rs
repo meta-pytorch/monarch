@@ -22,7 +22,9 @@ use chrysalis::DatagramSocketSet;
 use chrysalis::Pid;
 use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpSocket;
+use chrysalis::UnixDatagramAddr;
 use chrysalis::UnixDatagramSocket;
+use chrysalis::UnixSocketPath;
 use tempfile::TempDir;
 use tracing::warn;
 
@@ -49,10 +51,10 @@ impl BoundSockets {
             CarrierSpec::Udp(authority) => Self::bind_udp(authority, pid, advertise_to).await,
             CarrierSpec::UnixAuto => {
                 let directory = temporary_directory()?;
-                let path = generated_path(&directory, pid, "carrier");
-                Self::bind_unix(&path, true, vec![directory]).await
+                let address = generated_endpoint(directory.path(), pid, "carrier")?;
+                Self::bind_unix(&address, true, vec![directory]).await
             }
-            CarrierSpec::Unix(path) => Self::bind_unix(path, false, Vec::new()).await,
+            CarrierSpec::Unix(address) => Self::bind_unix(address, false, Vec::new()).await,
         }
     }
 
@@ -71,11 +73,15 @@ impl BoundSockets {
         advertise_to: Option<&CarrierAddr>,
         helper_directory: TempDir,
     ) -> Result<Self> {
+        // A Unix peer sees the helper's path as the source of a datagram
+        // and can reply there. Validate the endpoint before binding either
+        // socket.
+        let helper_address = generated_endpoint(helper_directory.path(), pid, "unix-helper")?;
         let requested = resolve_udp(authority).await?;
         let primary = Arc::new(UdpSocket::bind(requested).await?);
-        let helper_path = generated_path(&helper_directory, pid, "unix-helper");
-        let helper = Arc::new(UnixDatagramSocket::bind(&helper_path)?);
-        let helper_cleanup = UnixPathCleanup::new(helper_path);
+        let helper_path = helper_address.socket_path().as_path();
+        let helper = Arc::new(UnixDatagramSocket::bind(helper_path)?);
+        let helper_cleanup = UnixPathCleanup::new(helper_path.to_owned());
         let address = CarrierAddr::Udp(advertised_udp_address(primary.address(), advertise_to)?);
         let socket = Arc::new(DatagramSocketSet::new(primary, vec![helper])?);
         Ok(Self {
@@ -86,12 +92,17 @@ impl BoundSockets {
         })
     }
 
-    async fn bind_unix(path: &Path, remove_on_drop: bool, temp_dirs: Vec<TempDir>) -> Result<Self> {
+    async fn bind_unix(
+        address: &UnixDatagramAddr,
+        remove_on_drop: bool,
+        temp_dirs: Vec<TempDir>,
+    ) -> Result<Self> {
+        let path = address.socket_path().as_path();
         let primary = Arc::new(UnixDatagramSocket::bind(path)?);
         let primary_cleanup = UnixPathCleanup::new(path.to_owned());
         let helper =
             Arc::new(UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).await?);
-        let address = CarrierAddr::Unix(path.to_owned());
+        let address = CarrierAddr::Unix(address.clone());
         let socket = Arc::new(DatagramSocketSet::new(primary, vec![helper])?);
         let primary_path = primary_cleanup.disarm();
         Ok(Self {
@@ -186,10 +197,17 @@ fn temporary_directory() -> Result<TempDir> {
         .context("create private socket directory")
 }
 
-fn generated_path(directory: &TempDir, pid: Pid, role: &str) -> PathBuf {
-    directory
-        .path()
-        .join(format!("{}-{role}.sock", format_pid(pid)))
+/// Resolves the generated socket path against this process's working directory,
+/// so a relative `TMPDIR` produces an absolute path.
+fn generated_path(directory: &Path, pid: Pid, role: &str) -> Result<PathBuf> {
+    std::path::absolute(directory.join(format!("{}-{role}.sock", format_pid(pid))))
+        .context("make the generated Unix socket path absolute")
+}
+
+/// A generated socket path as an endpoint.
+fn generated_endpoint(directory: &Path, pid: Pid, role: &str) -> Result<UnixDatagramAddr> {
+    let path = generated_path(directory, pid, role)?;
+    Ok(UnixSocketPath::try_from(path.as_path())?.into())
 }
 
 async fn resolve_udp(authority: &str) -> Result<SocketAddr> {
@@ -253,11 +271,34 @@ mod tests {
         assert!(advertised_udp_address(bound, None).is_err());
     }
 
+    #[test]
+    fn generated_paths_are_absolute_under_a_relative_temp_dir() {
+        let pid = Pid::from_bytes([0xa5; 16]);
+        let path = generated_path(Path::new("relative-tmp"), pid, "unix-helper")
+            .expect("generate helper path");
+        assert!(path.is_absolute(), "{}", path.display());
+        assert!(path.ends_with(format!("relative-tmp/{}-unix-helper.sock", format_pid(pid))));
+    }
+
+    #[test]
+    fn generated_endpoints_are_typed_socket_paths() {
+        let pid = Pid::from_bytes([0xa5; 16]);
+        assert_eq!(
+            generated_endpoint(Path::new("/tmp"), pid, "carrier")
+                .expect("generate carrier endpoint")
+                .to_string(),
+            format!("unix:///tmp/{}-carrier.sock", format_pid(pid))
+        );
+        let deep = Path::new("/").join("d".repeat(200));
+        assert!(generated_endpoint(&deep, pid, "unix-helper").is_err());
+    }
+
     #[tokio::test]
     async fn removes_helper_socket_when_udp_binding_fails_late() {
         let pid = Pid::from_bytes([0xa5; 16]);
         let helper_directory = temporary_directory().expect("create helper directory");
-        let helper_path = generated_path(&helper_directory, pid, "unix-helper");
+        let helper_path = generated_path(helper_directory.path(), pid, "unix-helper")
+            .expect("generate helper path");
 
         assert!(
             BoundSockets::bind_udp_with_helper("0.0.0.0:0", pid, None, helper_directory)
