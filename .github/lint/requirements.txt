@@ -1,4 +1,4 @@
-black==25.11.0
+black==26.10.1
 libcst==1.9.0
 ruff-api==0.2.1
 stdlibs==2025.10.28
