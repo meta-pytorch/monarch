@@ -11,7 +11,24 @@ use std::sync::OnceLock;
 
 use rustls::RootCertStore;
 use rustls::crypto::CryptoProvider;
-use rustls::crypto::ring::cipher_suite;
+#[cfg(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos",
+    target_os = "windows"
+))]
+use rustls::crypto::aws_lc_rs as crypto_provider;
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos",
+    target_os = "windows"
+)))]
+use rustls::crypto::ring as crypto_provider;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::PrivateKeyDer;
 use rustls::server::WebPkiClientVerifier;
@@ -48,7 +65,7 @@ impl Config {
     }
 }
 
-/// The ring crypto provider, optionally restricted to a single TLS 1.3 AEAD by
+/// The crypto provider, optionally restricted to a single TLS 1.3 AEAD by
 /// `MM_QUIC_CIPHER` (`aes128` | `aes256` | `chacha20`) for both network transports.
 /// Built once per process and shared, so the `MM_QUIC_CIPHER` notice is logged only
 /// once even though both the quic and tcp transports call [`Config::load`].
@@ -58,11 +75,11 @@ fn selected_provider() -> Arc<CryptoProvider> {
 }
 
 fn build_provider() -> CryptoProvider {
-    let base = rustls::crypto::ring::default_provider();
+    let base = crypto_provider::default_provider();
     let suite = match std::env::var("MM_QUIC_CIPHER").ok().as_deref() {
-        Some("aes128") => cipher_suite::TLS13_AES_128_GCM_SHA256,
-        Some("aes256") => cipher_suite::TLS13_AES_256_GCM_SHA384,
-        Some("chacha20") => cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+        Some("aes128") => crypto_provider::cipher_suite::TLS13_AES_128_GCM_SHA256,
+        Some("aes256") => crypto_provider::cipher_suite::TLS13_AES_256_GCM_SHA384,
+        Some("chacha20") => crypto_provider::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
         _ => return base,
     };
     eprintln!("MM_QUIC_CIPHER: restricting TLS to a single cipher suite");
