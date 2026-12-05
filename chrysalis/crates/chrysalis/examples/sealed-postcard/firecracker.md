@@ -144,18 +144,12 @@ The control pane reports each stage as the demo:
    bob served 33 streams, all from alice: true
    ```
 
-7. stops Relay with SIGTERM. Relay prints its report in its pane:
-
-   ```text
-   relay observed 123 datagrams, postcard plaintext seen: false, log complete: true
-   ```
+7. stops Relay with SIGTERM, and Relay exits.
 
 The roles start without waiting for each other: Alice and Bob keep retrying
 their parent link to Relay, and Alice waits up to 120 seconds for Bob. Each role
 receives only its own bundle. The demo succeeds only if Alice and Bob exit successfully,
-both reports appear, and Relay exits successfully, which it does only when it
-recorded every datagram it forwarded and none contained the postcard's
-plaintext. The control pane ends with:
+Bob's report appears, and Relay exits successfully. The control pane ends with:
 
 ```text
 sealed-postcard microVMs: succeeded; logs and VM specs are kept in /tmp/chr-fc-ab12cd

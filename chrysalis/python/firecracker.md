@@ -133,7 +133,7 @@ The control pane reports each stage as the demo:
 
 7. stops Relay with SIGTERM.
 
-The roles start without waiting for each other: Alice and Bob keep retrying their parent link to Relay, and Alice waits up to 120 seconds for Bob. Each role receives only its own bundle. Relay forwards their datagrams but can't read the postcard, because the connection between Alice and Bob is encrypted end to end. The Python Relay keeps no record of what it forwards; the Rust walkthrough's Relay records its traffic and checks it for the postcard's plaintext. The demo succeeds only if Alice, Bob and Relay exit successfully and Bob's report appears. The control pane ends with:
+The roles start without waiting for each other: Alice and Bob keep retrying their parent link to Relay, and Alice waits up to 120 seconds for Bob. Each role receives only its own bundle. Relay forwards their datagrams but can't read the postcard, because the connection between Alice and Bob is encrypted end to end. Neither the Python nor the Rust Relay keeps a record of what it forwards. The demo succeeds only if Alice, Bob and Relay exit successfully and Bob's report appears. The control pane ends with:
 
 ```text
 sealed-postcard microVMs: succeeded; logs and VM specs are kept in /tmp/chr-fc-ab12cd

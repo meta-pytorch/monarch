@@ -37,7 +37,7 @@ Each node receives an ephemeral certificate and private key signed by one shared
 
 ## What does it do?
 
-The program develops the mesh in six checkpoints.
+The program develops the mesh in five checkpoints.
 
 1. **Create Relay.** Relay starts a root namespace and confirms that its node PID
    is the PID derived from its certificate.
@@ -55,9 +55,7 @@ The program develops the mesh in six checkpoints.
    reads the postcard, and returns an acknowledgement on the reverse half of
    the same stream.
 
-5. **Observe Relay forwarding.** Relay's carrier is wrapped by `ObservedSocket`, which records a bounded set of raw ingress and egress observations without changing the datagrams. The program reports whether the current in-process carrier preserves an exact Bob-targeted packet boundary across Relay. Relay can read the destination PID from the QUIC connection ID, but the literal postcard does not appear in the complete observation log.
-
-6. **Reuse the connection.** Alice opens 32 additional numbered bidirectional
+5. **Reuse the connection.** Alice opens 32 additional numbered bidirectional
    streams to Bob. Bob receives and echoes every number, while Alice and Bob
    each retain a peer-specific pooled application connection for one another.
 
@@ -98,9 +96,9 @@ This is a teaching example, not a network benchmark or a security test.
 
 - Because the carrier is in-process, it does not exercise real process or
   network boundaries, carrier failures, or failure detection.
-- The missing plaintext marker in Relay's observations is illustrative, not a
-  proof of confidentiality. That property comes from the end-to-end TLS/QUIC
-  protocol, not from searching one run's datagrams.
+- Confidentiality comes from the end-to-end TLS/QUIC protocol: Relay forwards
+  Alice and Bob's datagrams without holding their keys. Relay still sees
+  routing metadata, such as the destination PID in each QUIC connection ID.
 - One application stream does not correspond to one datagram. QUIC may split,
   combine, retransmit, or otherwise packetize stream bytes.
 - `connection_stats(peer)` returns a snapshot when that peer has a pooled
@@ -113,10 +111,8 @@ This is a teaching example, not a network benchmark or a security test.
 
 ## Source files
 
-- `main.rs` constructs the topology and performs the six checkpoints.
+- `main.rs` constructs the topology and performs the five checkpoints.
 - `identity.rs` creates ephemeral test identities signed by one shared issuer.
-- `observed_socket.rs` transparently records the raw datagrams crossing Relay's
-  carrier.
 
 From `fbcode/monarch`, run:
 
@@ -219,18 +215,16 @@ accepts only a parent whose certificate matches it. `--alice-pid` is Alice's
 PID; Bob checks that every application stream came from Alice.
 
 The roles can start in any order. Children keep retrying their parent, and
-Alice waits up to 120 seconds for Bob. Bob and Relay print reports when they
-receive Ctrl-C or SIGTERM:
+Alice waits up to 120 seconds for Bob. Bob prints his report when he receives
+Ctrl-C or SIGTERM:
 
 ```text
 bob served 33 streams, all from alice: true
-relay observed 123 datagrams, postcard plaintext seen: false, log complete: true
 ```
 
-They exit successfully only when those checks pass. A complete Relay report
-means it recorded every datagram its socket sent or received, and none
-contained the postcard's plaintext. Neither Alice nor Bob has a listening
-socket, so everything between them crosses Relay. After stopping the roles, deleting the run
+Bob exits successfully only when those checks pass; Relay exits successfully
+when it stops. Neither Alice nor Bob has a listening socket, so everything
+between them crosses Relay. After stopping the roles, deleting the run
 directory removes their private keys.
 
 ## Other ways to run it

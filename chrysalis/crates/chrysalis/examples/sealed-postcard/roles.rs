@@ -29,14 +29,10 @@
 //! the next hop, and opens an authenticated application stream whose QUIC peer
 //! is Bob rather than Relay.
 //!
-//! To demonstrate what Relay can see, it wraps its carrier in `ObservedSocket`,
-//! defined in the sibling `observed_socket.rs`. That wrapper forwards datagrams
-//! unchanged while retaining bounded copies for Relay's final plaintext check.
-//!
 //! Alice exits after the postcard and 32 numbered echo streams complete. Relay
 //! and Bob keep serving until their stop future completes; they then stop their
-//! node, wait for its background work, and return a report that `main.rs` prints
-//! and turns into the process exit status.
+//! node, wait for its background work, and return a report. `main.rs` prints
+//! Bob's and turns it into his process exit status.
 
 use std::fs::OpenOptions;
 use std::future::Future;
@@ -71,7 +67,6 @@ use super::ACKNOWLEDGEMENT;
 use super::POSTCARD;
 use super::STREAM_COUNT;
 use super::identity;
-use super::observed_socket::ObservedSocket;
 use super::read_bounded;
 
 /// Maximum time Alice waits until she can resolve Bob through Relay.
@@ -100,20 +95,11 @@ pub(crate) struct AliceReport {
     pub(crate) advertised: DatagramAddr,
 }
 
-/// Relay's traffic observations after it has stopped and drained its recorder.
+/// Relay's advertised address, reported after it has stopped.
 #[derive(Debug)]
 pub(crate) struct RelayReport {
     /// Relay's advertised `node:<pid>` carrier address.
     pub(crate) advertised: DatagramAddr,
-
-    /// Total datagrams removed from `ObservedSocket` across every drain.
-    pub(crate) observed: usize,
-
-    /// Whether any recorded datagram contained the postcard's literal bytes.
-    pub(crate) plaintext_seen: bool,
-
-    /// Whether every recorder drain fit within its 4,096-datagram capacity.
-    pub(crate) complete: bool,
 }
 
 /// Bob's stream results after he has stopped serving and shut down his node.
@@ -155,8 +141,7 @@ pub(crate) fn carrier(
     // VsockDatagramSocket takes the name without the `node:` prefix.
     let name = VsockNodeName::try_from(PidPrefix::from(identity.pid()).to_string())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    // Alice and Bob pass this shared socket directly to their Node. Relay first
-    // wraps it in ObservedSocket so the Node's traffic can also be inspected.
+    // Each role passes this shared socket directly to its Node.
     Ok(Arc::new(VsockDatagramSocket::bind(name, listen)?))
 }
 
@@ -408,60 +393,15 @@ async fn exchange_numbered_streams(node: &Node, bob: Pid) -> io::Result<()> {
     Ok(())
 }
 
-/// How often Relay takes recorded datagrams out of `ObservedSocket`.
-///
-/// `ObservedSocket` can hold at most 4,096 datagrams. Each drain counts them,
-/// checks them for postcard plaintext, and clears that storage for more traffic.
-/// Draining every 100 ms reduces the chance of filling it; any overflow marks
-/// the final report incomplete.
-const OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
-
-/// Relay's accumulated view of every drained observation batch.
-struct TrafficObservations {
-    count: usize,
-    plaintext_seen: bool,
-    complete: bool,
-}
-
-impl TrafficObservations {
-    /// Starts with an empty, complete record.
-    fn new() -> Self {
-        Self {
-            count: 0,
-            plaintext_seen: false,
-            complete: true,
-        }
-    }
-
-    /// Takes the socket's current batch and adds it to the accumulated result.
-    fn drain(&mut self, socket: &ObservedSocket<VsockDatagramSocket>) {
-        let snapshot = socket.take_observations();
-        // One truncated batch makes the whole run incomplete.
-        self.complete &= !snapshot.truncated;
-        self.count += snapshot.datagrams.len();
-        // Search raw encrypted datagrams for the postcard's exact literal bytes.
-        self.plaintext_seen |= snapshot.datagrams.iter().any(|datagram| {
-            datagram
-                .bytes
-                .windows(POSTCARD.len())
-                .any(|window| window == POSTCARD)
-        });
-    }
-}
-
-/// A running Relay node and the traffic recorder attached to its carrier.
+/// A running Relay node.
 ///
 /// [`Relay::start`] creates the root node and its listeners. [`Relay::serve`]
 /// keeps this value alive until a stop signal, then shuts the node down and
-/// turns the accumulated observations into [`RelayReport`].
+/// returns [`RelayReport`].
 pub(crate) struct Relay {
     /// Chrysalis node that maintains Relay's child links to Alice and Bob, the
     /// root namespace, routing, and QUIC transport.
     node: Node,
-
-    /// Recorder retained outside `Node` so `serve` can periodically drain the
-    /// same carrier traffic that the node sends and receives.
-    socket: Arc<ObservedSocket<VsockDatagramSocket>>,
 
     /// Relay's advertised `node:<pid>` address, captured before carrier
     /// ownership moved into the node.
@@ -477,64 +417,30 @@ impl Relay {
         // Bind every address where Alice and Bob may connect. Name the logical
         // carrier from Relay's certificate-derived PID.
         let carrier = carrier(&identity, &listen)?;
-        // Save the logical `node:<pid>` address for the report before wrapping
-        // and moving the carrier into Node.
+        // Save the logical `node:<pid>` address for the report before moving
+        // the carrier into Node.
         let advertised = carrier.local_addr().clone();
-        // Record copies of Relay's carrier traffic while delegating every send
-        // and receive unchanged to the real vsock socket.
-        let socket = Arc::new(ObservedSocket::new(carrier));
-
-        // Give Node a clone of the recorder. Relay retains the other Arc so
-        // `serve` can drain observations from the same wrapper Node is using.
-        let transport = TransportConfig::new(socket.clone(), identity);
+        let transport = TransportConfig::new(carrier, identity);
         // With no parent policy, Relay is the namespace root. Start its
         // transport, namespace service, and child listener.
         let node = Node::create(NodeConfig::new(transport)).map_err(io::Error::other)?;
-        Ok(Self {
-            node,
-            socket,
-            advertised,
-        })
+        Ok(Self { node, advertised })
     }
 
-    /// Forwards traffic and records what Relay can observe until `stop` completes.
+    /// Forwards traffic until `stop` completes.
     ///
-    /// Observation batches are drained while the node runs. After the stop
-    /// signal, Relay shuts down, waits for its background work, drains one final
-    /// batch containing teardown traffic, and returns the complete report.
+    /// After the stop signal, Relay shuts down, waits for its background work,
+    /// and returns its report.
     pub(crate) async fn serve<F>(self, stop: F) -> io::Result<RelayReport>
     where
         F: Future<Output = ()> + Send,
     {
-        let Self {
-            node,
-            socket,
-            advertised,
-        } = self;
-        let mut observations = TrafficObservations::new();
-        // Delay missed ticks instead of running several drains back-to-back
-        // after the runtime has been busy.
-        let mut interval = tokio::time::interval(OBSERVATION_INTERVAL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // `stop` may borrow signal state and need not implement Unpin.
-        tokio::pin!(stop);
-        loop {
-            tokio::select! {
-                _ = &mut stop => break,
-                _ = interval.tick() => observations.drain(&socket),
-            }
-        }
-        // Stop forwarding and wait for every node-owned task before the final
-        // drain, so the report includes traffic produced during teardown.
+        let Self { node, advertised } = self;
+        stop.await;
+        // Stop forwarding and wait for every node-owned task.
         node.shutdown();
         node.join().await;
-        observations.drain(&socket);
-        Ok(RelayReport {
-            advertised,
-            observed: observations.count,
-            plaintext_seen: observations.plaintext_seen,
-            complete: observations.complete,
-        })
+        Ok(RelayReport { advertised })
     }
 }
 
@@ -854,9 +760,6 @@ mod tests {
         assert_eq!(relay.advertised, node_address(relay_pid));
         assert_eq!(bob.served, STREAM_COUNT + 1);
         assert!(bob.all_from_alice);
-        assert!(relay.observed > 0);
-        assert!(!relay.plaintext_seen);
-        assert!(relay.complete);
         std::fs::remove_dir_all(dir).expect("remove test directory");
     }
 }
