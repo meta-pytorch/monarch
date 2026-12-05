@@ -43,9 +43,6 @@
 // Generates the ephemeral, mutually trusted identities used by both the
 // in-process walkthrough and the separate role modes.
 mod identity;
-// Keep Relay's raw-datagram observation layer separate from the
-// postcard application logic.
-mod observed_socket;
 // The role modes use VsockDatagramSocket, whose native-vsock implementation
 // and public exports are Linux-only. The no-mode in-process walkthrough stays
 // available on other platforms.
@@ -85,8 +82,6 @@ use chrysalis::VsockDialAddr;
 use chrysalis::VsockListenAddr;
 use clap::Parser;
 use clap::Subcommand;
-use observed_socket::DatagramDirection;
-use observed_socket::ObservedSocket;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
@@ -300,8 +295,7 @@ async fn run_alice_mode(parent_pid: RolePid, parent: String, bob_pid: RolePid) -
 ///
 /// Relay is the namespace root. It listens for Alice and Bob on each address in
 /// `listen` and forwards their encrypted datagrams until Ctrl-C or SIGTERM, then
-/// stops its background work and prints whether its complete traffic record
-/// contained any postcard plaintext.
+/// stops its background work.
 #[cfg(target_os = "linux")]
 async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
     // Relay may listen on more than one carrier endpoint. The local and VM
@@ -317,29 +311,13 @@ async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
 
     // `start` binds Relay's listeners and creates the root node. `serve`
     // forwards traffic until Ctrl-C or SIGTERM, then stops and waits for
-    // Relay's background work before returning the complete report.
+    // Relay's background work before returning. The advertised address is
+    // returned for the role test; Relay's CLI does not print it.
     let roles::RelayReport {
         advertised: _advertised,
-        observed,
-        plaintext_seen,
-        complete,
     } = roles::Relay::start(role_identity()?, listen)?
         .serve(stop)
         .await?;
-
-    // Report how much encrypted carrier traffic Relay recorded, whether any
-    // datagram exposed the postcard text, and whether the bounded log retained
-    // every observation. The advertised address is returned for the role test;
-    // Relay's CLI report does not include it.
-    println!(
-        "relay observed {observed} datagrams, postcard plaintext seen: {plaintext_seen}, \
-         log complete: {complete}"
-    );
-    // Print the report even on failure, then use the exit status to make every
-    // condition machine-checkable by the process and VM tests.
-    if observed == 0 || plaintext_seen || !complete {
-        return Err(io::Error::other("Relay's observation check failed"));
-    }
     Ok(())
 }
 
@@ -419,31 +397,21 @@ async fn run() {
     // verify that the resulting Node exposes the same identity.
     let certificate_pid = relay_identity.pid();
 
-    // Bind Relay to endpoint 2 on the in-memory network, then wrap the
-    // bound carrier in a shareable ObservedSocket. Relay's Node
-    // components use the wrapper normally while it records each
-    // successful raw ingress and egress datagram and delegates the
-    // bytes unchanged.
-    let relay_carrier = Arc::new(
+    // Bind Relay to endpoint 2 on the in-memory network.
+    let relay_socket = Arc::new(
         network
             .bind(RELAY_ENDPOINT)
             .expect("Relay's in-process endpoint should be unused"),
     );
-    let relay_socket = Arc::new(ObservedSocket::new(relay_carrier));
-    // Save Relay's underlying carrier address. Alice and Bob will use it
+    // Save Relay's carrier address. Alice and Bob will use it
     // to contact their parent, and checkpoint 3 compares it with Alice's
-    // locator for Bob. ObservedSocket delegates local_addr() to the
-    // wrapped in-memory socket.
+    // locator for Bob.
     let relay_address = relay_socket.local_addr().clone();
     // Combine Relay's carrier and identity, then start a root Chrysalis
     // node. No parent is configured, so Relay is the root of the
     // namespace.
-    //
-    // Pass Node an Arc clone of the observer so this function retains
-    // a handle to the same observation log for inspection after the
-    // postcard.
     let relay = Node::create(NodeConfig::new(TransportConfig::new(
-        relay_socket.clone(),
+        relay_socket,
         relay_identity,
     )))
     .expect("Relay should start with a valid identity and carrier");
@@ -466,9 +434,6 @@ async fn run() {
             .bind(ALICE_ENDPOINT)
             .expect("Alice's in-process endpoint should be unused"),
     );
-    // Save Alice's carrier address; checkpoint 5 looks for Relay's
-    // ingress from it.
-    let alice_address = alice_socket.local_addr().clone();
     // Start Alice as Relay's child. Relay's PID identifies the parent
     // Alice must authenticate; Relay's carrier address tells Alice
     // where to contact it.
@@ -729,71 +694,6 @@ async fn run() {
         "Alice should receive Bob's acknowledgement intact"
     );
 
-    // Snapshot Relay's raw datagram observations after the postcard
-    // round trip; the log includes both control-plane and application
-    // traffic.
-    let relay_observations = relay_socket.take_observations();
-    let relay_datagrams = relay_observations.datagrams;
-    // Confirm that Relay observed at least one raw datagram whose
-    // QUIC CID named Bob's PID as its routing target.
-    let relay_saw_bob_target = relay_datagrams
-        .iter()
-        .any(|datagram| datagram.target == Some(bob.pid()));
-    // Look for Bob-targeted ingress and egress observations containing
-    // exactly the same raw datagram bytes. This illustrates the
-    // current carrier's packet boundaries rather than defining a
-    // transport invariant.
-    let relay_forwarded_bob_datagram_unchanged = relay_datagrams.iter().any(|ingress| {
-        ingress.direction == DatagramDirection::Ingress
-            && ingress.target == Some(bob.pid())
-            && ingress.peer == alice_address
-            && relay_datagrams.iter().any(|egress| {
-                egress.direction == DatagramDirection::Egress
-                    && egress.target == Some(bob.pid())
-                    && egress.peer == bob_address
-                    && egress.bytes == ingress.bytes
-            })
-    });
-    // Search every raw Relay datagram for the postcard's exact byte
-    // sequence; absence is an illustration, not proof of
-    // confidentiality.
-    let postcard_visible_at_relay = relay_datagrams.iter().any(|datagram| {
-        datagram
-            .bytes
-            .windows(POSTCARD.len())
-            .any(|window| window == POSTCARD)
-    });
-
-    // Report Relay's visible routing metadata, one exact forwarding
-    // match, and the illustrative absence of the literal postcard
-    // bytes.
-    println!("sealed-postcard, checkpoint 5: inspect Relay forwarding");
-    println!(
-        "Relay observation log remained complete: {}",
-        !relay_observations.truncated
-    );
-    println!("Relay observed CID routing target=Bob: {relay_saw_bob_target}");
-    println!(
-        "observed Bob-targeted ingress forwarded byte-for-byte: \
-         {relay_forwarded_bob_datagram_unchanged}"
-    );
-    println!(
-        "postcard bytes present verbatim in Relay datagrams: {postcard_visible_at_relay} \
-         (illustration only)"
-    );
-    assert!(
-        !relay_observations.truncated,
-        "Relay's bounded observation log should contain the complete demonstration"
-    );
-    assert!(
-        relay_saw_bob_target,
-        "Relay should observe a datagram routed toward Bob"
-    );
-    assert!(
-        !postcard_visible_at_relay,
-        "Relay should not observe the literal postcard in QUIC datagrams"
-    );
-
     // Define—but do not yet run—Bob's half of the experiment: accept
     // the configured number of streams, check that each reports Alice
     // as its authenticated source, record its number, and echo that
@@ -968,7 +868,7 @@ async fn run() {
 
     // Report the end-to-end stream checks and the peer-specific pool
     // snapshot after the additional streams.
-    println!("sealed-postcard, checkpoint 6: reuse one pooled connection");
+    println!("sealed-postcard, checkpoint 5: reuse one pooled connection");
     println!("Bob received every numbered stream: {bob_received_every_stream}");
     println!("Every numbered stream authenticated source=Alice: {every_source_is_alice}");
     println!("Alice received {STREAM_COUNT} matching echoes: {every_echo_matches}");

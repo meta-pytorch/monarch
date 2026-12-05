@@ -145,12 +145,6 @@ SUN_PATH_MAX = 107
 
 # Expected Bob report, checked in VM B's console log after Firecracker exits.
 BOB_REPORT = "bob served 33 streams, all from alice: true"
-# Require the Rust Relay's report to say it observed at least one datagram,
-# saw no postcard plaintext, and its bounded observation log dropped no datagrams.
-RELAY_REPORT = (
-    r"relay observed [1-9][0-9]* datagrams, "
-    r"postcard plaintext seen: false, log complete: true"
-)
 
 # All timeouts below are in seconds.
 
@@ -256,15 +250,14 @@ class _Relay:
     `start` gives Relay its own session and process group, separate from
     this Python program's group. Shutdown sends signals to Relay's group.
 
-    Its stdout and stderr are captured in `log` for checking the Relay report
-    and diagnosing failures.
+    Its stdout and stderr are captured in `log` for diagnosing failures.
     """
 
     def __init__(self, process: asyncio.subprocess.Process, log: Path) -> None:
         """Record the running Relay process and the file capturing its output."""
         # Handle used to signal Relay's process group and wait for its exit.
         self.process = process
-        # File containing Relay's stdout and stderr, including its final report.
+        # File containing Relay's stdout and stderr.
         self.log = log
 
     @classmethod
@@ -511,9 +504,9 @@ async def _check_outcomes(
     """Confirm the exchange succeeded and stop the remaining roles.
 
     Alice exits when her exchange completes. Stop Bob and Relay afterwards
-    and require successful exits and their expected reports; the Python Relay
-    keeps no recorder, so it has no report to check. Wait for each
-    VM's Firecracker process to exit, and reject any still running from this run.
+    and require successful exits and Bob's expected report; Relay prints no
+    report, so its exit status is its check. Wait for each VM's Firecracker
+    process to exit, and reject any still running from this run.
     """
     # Alice exits on her own after the postcard and numbered streams complete.
     alice = await alice_vm.exit_event(ALICE_TIMEOUT)
@@ -537,19 +530,12 @@ async def _check_outcomes(
         raise ScenarioError(f"Bob's report is missing from {bob_vm.console}")
     _say(BOB_REPORT)
 
-    # Relay runs on the host: stop and await its process before reading its log.
+    # Relay runs on the host: stop it and await its process.
     _say("stopping Relay with SIGTERM")
     status = await relay.stop(RELAY_STOP_TIMEOUT)
     if status != 0:
         raise ScenarioError(f"Relay exited with {status}; see {relay.log}")
-    match inputs.roles:
-        case RustRoles():
-            report = re.search(RELAY_REPORT, relay.log.read_text(errors="replace"))
-            if report is None:
-                raise ScenarioError(f"Relay's report is missing from {relay.log}")
-            _say(report.group(0))
-        case PythonRoles():
-            _say("Relay exited successfully")
+    _say("Relay exited successfully")
 
     # Check for any Firecracker process from this run that survived its role.
     if left := _vmms_in(run_dir, inputs.firecracker):

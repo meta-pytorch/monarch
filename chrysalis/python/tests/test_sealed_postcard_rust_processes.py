@@ -208,11 +208,6 @@ def test_sealed_postcard_as_three_processes() -> None:
         assert bob.stop(first=signal.SIGINT) == 0, bob.output()
         assert "bob served 33 streams, all from alice: true" in bob.output()
         assert relay.stop(first=signal.SIGTERM) == 0, relay.output()
-        assert re.search(
-            r"relay observed [1-9][0-9]* datagrams, "
-            r"postcard plaintext seen: false, log complete: true",
-            relay.output(),
-        )
     finally:
         _cleanup(roles, directory)
 

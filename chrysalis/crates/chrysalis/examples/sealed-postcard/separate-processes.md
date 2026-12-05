@@ -79,12 +79,7 @@ prints:
 bob served 33 streams, all from alice: true
 ```
 
-Press Ctrl-C in Relay's pane. It drains its final traffic observations, shuts
-down and joins its node, then prints a line like:
-
-```text
-relay observed 123 datagrams, postcard plaintext seen: false, log complete: true
-```
+Press Ctrl-C in Relay's pane. It shuts down and joins its node, then exits.
 
 ## How It Works
 

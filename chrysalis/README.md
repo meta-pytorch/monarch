@@ -181,7 +181,7 @@ buck test @fbcode//mode/dev-nosan \
 
 With usable KVM it reports three passing tests and no skips: Alice exits
 successfully, Bob reports `bob served 33 streams, all from alice: true`, and
-Relay reports forwarded traffic, no postcard plaintext and a complete log.
+Relay exits successfully.
 Without KVM the microVM test is skipped and the two cleanup tests still run. A
 failed run prints whichever VM consoles and Relay log exist, releases every
 process it started, and keeps its run directory if a process couldn't be
