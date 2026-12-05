@@ -42,11 +42,33 @@
 //! hop toward Bob can use the name from Bob's existing vsock connection.
 //! Bob's PID is the same at both hops. A [`DatagramSocketSet`] chooses its
 //! socket using the scheme in each [`DatagramAddr`].
+//!
+//! ## Carriers
+//!
+//! On Linux, `VmCarriers` configures the sockets a node uses in a VM
+//! deployment. The `carriers` module walks through Relay 2's setup.
 
+mod carriers;
 mod link_protocol;
 mod node;
 mod socket;
 
+#[cfg(target_os = "linux")]
+pub use carriers::vm::BoundAddr;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::GuestListeners;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::GuestListenersError;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::HostDialAddr;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::HostDialAddrError;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::Parent;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::ParentError;
+#[cfg(target_os = "linux")]
+pub use carriers::vm::VmCarriers;
 pub use chrysalis_core as core;
 pub use chrysalis_core::CID_LEN;
 pub use chrysalis_core::ConnectionKey;

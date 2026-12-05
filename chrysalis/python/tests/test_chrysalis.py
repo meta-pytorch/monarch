@@ -458,8 +458,11 @@ def test_bad_arguments() -> None:
     or unspecified `UdpCarrier` bind address; a UDP parent address with an
     unspecified IP or port 0, which no node can be reached at; a parent address
     that belongs to the other carrier, or, for a pair, to its second carrier;
-    and zero or negative read sizes. Reject with `TypeError` a carrier of the
-    wrong type, including a pair of two carriers of one kind.
+    a vsock parent other than the host, through `vsock:hybrid:` or at another
+    CID; a listening `VsockCarrier` with a parent, first in a pair, or a
+    non-listening one second; and zero or negative read sizes. Reject with
+    `TypeError` a carrier of the wrong type, including a pair of two carriers
+    of one kind.
 
     Invariants: CPY-2, CPY-3, CPY-4, CPY-7.
     Registry: `crates/chrysalis-extension/src/lib.rs`.
@@ -500,9 +503,7 @@ def test_bad_arguments() -> None:
                 Node(alice_id, parent=(bob_id.pid, unreachable))
         with pytest.raises(ValueError, match="udp://<ip>:<port>"):
             Node(alice_id, parent=(bob_id.pid, "vsock:unix:/tmp/x"))
-        with pytest.raises(
-            ValueError, match="vsock:unix:, vsock:native: or vsock:hybrid:"
-        ):
+        with pytest.raises(ValueError, match="vsock:unix: or vsock:native:"):
             Node(
                 alice_id,
                 carrier=VsockCarrier(),
@@ -524,23 +525,52 @@ def test_bad_arguments() -> None:
         with pytest.raises(ValueError, match="specific IP and a non-zero port"):
             Node(
                 alice_id,
-                carrier=(UdpCarrier(), VsockCarrier()),
+                carrier=(UdpCarrier(), VsockCarrier(listen=["vsock:unix:/tmp/x"])),
                 parent=(bob_id.pid, "udp://0.0.0.0:5000"),
             )
         with pytest.raises(ValueError, match="udp://<ip>:<port>"):
             Node(
                 alice_id,
-                carrier=(UdpCarrier(), VsockCarrier()),
+                carrier=(UdpCarrier(), VsockCarrier(listen=["vsock:unix:/tmp/x"])),
                 parent=(bob_id.pid, "vsock:unix:/tmp/x"),
             )
-        with pytest.raises(
-            ValueError, match="vsock:unix:, vsock:native: or vsock:hybrid:"
-        ):
+        with pytest.raises(ValueError, match="vsock:unix: or vsock:native:"):
             Node(
                 alice_id,
                 carrier=(VsockCarrier(), UdpCarrier()),
                 parent=(bob_id.pid, "udp://127.0.0.1:5000"),
             )
+        # A guest's vsock parent is its host, at CID 2 or the Unix stand-in.
+        with pytest.raises(ValueError, match="how a host dials a guest"):
+            Node(
+                alice_id,
+                carrier=VsockCarrier(),
+                parent=(bob_id.pid, "vsock:hybrid:5000:/tmp/v.sock"),
+            )
+        with pytest.raises(ValueError, match="is not the host"):
+            Node(
+                alice_id,
+                carrier=VsockCarrier(),
+                parent=(bob_id.pid, "vsock:native:3:5000"),
+            )
+        # A listening VsockCarrier is a host's carrier to its VMs: it has no
+        # parent and is a pair's second carrier, never its first; a pair's
+        # second VsockCarrier must listen.
+        listening = VsockCarrier(listen=["vsock:unix:/tmp/x"])
+        # The vsock parser rejects this parent text, so only the check made
+        # before parsing can raise this message.
+        with pytest.raises(ValueError, match="which has no vsock parent"):
+            Node(alice_id, carrier=listening, parent=(bob_id.pid, "udp://127.0.0.1:1"))
+        with pytest.raises(ValueError, match="reserved link-local parent PID"):
+            Node(
+                alice_id,
+                carrier=UdpCarrier(),
+                parent=(Pid("0" * 32), "udp://127.0.0.1:1"),
+            )
+        with pytest.raises(ValueError, match="put it second"):
+            Node(alice_id, carrier=(listening, UdpCarrier()))
+        with pytest.raises(ValueError, match="so it must listen"):
+            Node(alice_id, carrier=(UdpCarrier(), VsockCarrier()))
         alice, bob = _pair(alice_id, bob_id)
         try:
             stream = await _dial_when_visible(alice, bob_id.pid)
@@ -750,37 +780,32 @@ def test_postcard_through_two_relays() -> None:
 
 
 def test_pair_addresses() -> None:
-    """Report a pair node's addresses: its primary's, then its other carrier's.
+    """Report a pair node's addresses: its mesh carrier's, then its local one's.
 
-    A pair with UDP first reports its loopback `udp://` address, with the port
-    the system chose, then its vsock `listen` address. The reverse order
-    reports them the other way round. A pair whose vsock carrier only connects,
-    as Alice's does when she serves Carol, reports only its UDP address.
+    A host's pair, UDP first, reports its loopback `udp://` address, with the
+    port the system chose, then its vsock `listen` address. A guest's pair,
+    whose vsock carrier only dials its host, as Alice's does when she serves
+    Carol, reports only its UDP address. A listening `VsockCarrier` serves VMs,
+    so it can't be a pair's first carrier.
 
-    Invariant: CPY-9.
+    Invariants: CPY-3, CPY-9.
     Registry: `crates/chrysalis-extension/src/lib.rs`.
     """
 
     async def scenario(directory: Path) -> None:
-        udp_first_id, vsock_first_id, connecting_id = _identities(3)
+        host_id, connecting_id = _identities(2)
         v1, v2 = f"vsock:unix:{directory}/v1", f"vsock:unix:{directory}/v2"
-        udp_first = Node(
-            udp_first_id, carrier=(UdpCarrier(), VsockCarrier(listen=[v1]))
-        )
-        vsock_first = Node(
-            vsock_first_id, carrier=(VsockCarrier(listen=[v2]), UdpCarrier())
-        )
+        host = Node(host_id, carrier=(UdpCarrier(), VsockCarrier(listen=[v1])))
         connecting = Node(connecting_id, carrier=(VsockCarrier(), UdpCarrier()))
         try:
-            udp, vsock = udp_first.addresses
+            udp, vsock = host.addresses
             _loopback_port(udp)
             assert vsock == v1
-            vsock, udp = vsock_first.addresses
-            assert vsock == v2
-            _loopback_port(udp)
             _udp_port(connecting)
+            with pytest.raises(ValueError, match="put it second"):
+                Node(connecting_id, carrier=(VsockCarrier(listen=[v2]), UdpCarrier()))
         finally:
-            await _close_all(udp_first, vsock_first, connecting)
+            await _close_all(host, connecting)
 
     with _socket_dir() as directory:
         asyncio.run(scenario(directory))

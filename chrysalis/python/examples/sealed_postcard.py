@@ -35,7 +35,7 @@ options. Every mode except `identities` reads its identity bundle from
 `SEALED_POSTCARD_CAROL_IDENTITY`:
 
     sealed_postcard identities --out <dir> [--relays {1,2}] [--carol]
-    sealed_postcard relay --listen <addr>... [--udp <ip:port>] [--parent-pid <pid> --parent <addr>]
+    sealed_postcard relay --listen <addr>... [--udp <ip:port> [--parent-pid <pid> --parent <addr>]]
     sealed_postcard alice --parent-pid <pid> --parent <addr> --bob-pid <pid> [--carol]
     sealed_postcard bob --parent-pid <pid> --parent <addr> --alice-pid <pid> [--carol-pid <pid>]
 """
@@ -313,6 +313,10 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.mode == "relay" and (args.parent_pid is None) != (args.parent is None):
         relay.error("--parent-pid and --parent come together")
+    # A Relay joins its parent over UDP; without it, its listening vsock
+    # carrier serves only its VMs and has no parent.
+    if args.mode == "relay" and args.parent is not None and args.udp is None:
+        relay.error("--parent needs --udp, the carrier a Relay joins its parent over")
     return args
 
 

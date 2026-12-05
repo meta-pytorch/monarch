@@ -72,15 +72,21 @@
 //!   `Pid` type rather than unvalidated strings. An identity's leaf certificate
 //!   determines its PID.
 //! - **CPY-3 (carriers, address roles and parent authentication):** A node
-//!   binds one carrier, or a pair: a primary carrier and one carrier of the
-//!   other kind. A `UdpCarrier` binds one specific IP and port. A
-//!   `VsockCarrier` listens only on Unix or native-vsock addresses. A parent
-//!   address must belong to the node's carrier: `udp://<ip>:<port>` with a
-//!   specific IP and a non-zero port for UDP, and Unix, native-vsock, or
-//!   hybrid-vsock for vsock. A pair node joins its parent over its primary, by
-//!   that carrier's rule. The child requires its parent to authenticate as the
-//!   configured PID. `vsock:node:` values name connected peers and are not
-//!   caller-supplied addresses.
+//!   binds one carrier, or a pair: its mesh carrier, which it joins its parent
+//!   over, and one local carrier of the other kind. vsock is only a guest-host
+//!   edge: a `VsockCarrier` that listens is a host's carrier to its VMs, and
+//!   one that doesn't is a guest dialling its host. So a pair is
+//!   `(UdpCarrier, VsockCarrier(listen=...))` or
+//!   `(VsockCarrier(), UdpCarrier)`, and a node whose only carrier is a
+//!   listening `VsockCarrier` has no parent. A `UdpCarrier` binds one specific
+//!   IP and port. A `VsockCarrier` listens only on Unix or native-vsock
+//!   addresses. A parent address must belong to the node's mesh carrier:
+//!   `udp://<ip>:<port>` with a specific IP and a non-zero port for UDP, and
+//!   the host for vsock, at `vsock:native:2:<port>` or `vsock:unix:<path>`,
+//!   never `vsock:hybrid:` or another CID. The child requires its parent to
+//!   authenticate as the configured PID, which can't be the link-local PID.
+//!   `vsock:node:` values name connected peers and are not caller-supplied
+//!   addresses. `chrysalis::VmCarriers` enforces these rules.
 //! - **CPY-4 (stream behavior):** A stream's send and receive sides have
 //!   separate locks, so one read and one send can run together while calls in
 //!   the same direction take turns. An empty read means the peer finished;
@@ -94,11 +100,11 @@
 //!   `close` calls return the stored completion; if an attempt is cancelled, a
 //!   later call continues shutdown. If future creation fails, the node remains
 //!   open.
-//! - **CPY-7 (Python errors):** Invalid PID text, addresses, PEM bundles, and
-//!   read sizes raise `ValueError`. Wrong Python types and out-of-range integers
-//!   raise PyO3's `TypeError` or `OverflowError`, and a carrier pair of one kind
-//!   raises `TypeError`. Chrysalis node and transport failures raise
-//!   `ChrysalisError`.
+//! - **CPY-7 (Python errors):** Invalid PID text, addresses, carrier
+//!   combinations, PEM bundles, and read sizes raise `ValueError`. Wrong
+//!   Python types and out-of-range integers raise PyO3's `TypeError` or
+//!   `OverflowError`, and a carrier pair of one kind raises `TypeError`.
+//!   Chrysalis node and transport failures raise `ChrysalisError`.
 //! - **CPY-8 (private Python identity):** Native types and exceptions belong to
 //!   `chrysalis._rust_bindings`. The module is private and experimental; no
 //!   stable top-level `chrysalis` package API is provided.
@@ -108,11 +114,11 @@
 //!   so it forwards PID-routed packets for its children. A pair node is built
 //!   as a `DatagramSocketSet` on the switch backend, which forwards by
 //!   connection ID across both carriers. A UDP node's `Node.addresses` is the
-//!   address it actually bound, which other nodes dial; a `VsockCarrier`
-//!   node's is its configured listen addresses, whose dial form depends on the
-//!   deployment. A pair node's advertised locator is its primary's address, and
-//!   its `Node.addresses` is the primary's addresses followed by the other
-//!   carrier's.
+//!   address it actually bound, which other nodes dial; a host's
+//!   `VsockCarrier` reports its listen addresses, and a guest's reports none.
+//!   A pair node's advertised locator is its mesh carrier's address, and its
+//!   `Node.addresses` is the mesh carrier's addresses followed by the local
+//!   carrier's. `chrysalis::VmCarriers` builds both kinds of node.
 
 use std::borrow::Cow;
 use std::fmt::Display;
@@ -122,13 +128,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use chrysalis::DatagramAddr;
-use chrysalis::DatagramSocket;
-use chrysalis::DatagramSocketSet;
-use chrysalis::NamespaceConfig;
+use chrysalis::GuestListeners;
+use chrysalis::HostDialAddr;
 use chrysalis::Node;
 use chrysalis::NodeConfig;
-use chrysalis::ParentEndpoint;
+use chrysalis::Parent;
 use chrysalis::ParseUdpDatagramAddrError;
 use chrysalis::Pid;
 use chrysalis::PidPrefix;
@@ -137,15 +141,12 @@ use chrysalis::RecvStream;
 use chrysalis::ResolveConsistency;
 use chrysalis::SendStream;
 use chrysalis::Stream;
-use chrysalis::TransportConfig;
 use chrysalis::UdpDatagramAddr;
 use chrysalis::UdpEndpointBind;
-use chrysalis::UdpSocket;
+use chrysalis::VmCarriers;
 use chrysalis::VsockDatagramAddr;
-use chrysalis::VsockDatagramSocket;
 use chrysalis::VsockDialAddr;
 use chrysalis::VsockListenAddr;
-use chrysalis::VsockNodeName;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::exceptions::PyTypeError;
@@ -383,10 +384,10 @@ fn vsock_listen_address(text: &str) -> PyResult<VsockListenAddr> {
 ///
 /// The IP must be specific and the port non-zero: no node can be reached at
 /// an unspecified IP or at port 0.
-fn udp_parent_address(text: &str) -> PyResult<DatagramAddr> {
+fn udp_parent_address(text: &str) -> PyResult<UdpDatagramAddr> {
     // CPY-3, CPY-7: a UDP node joins its parent over UDP, at an address a
     // parent can have.
-    let address = UdpDatagramAddr::from_str(text).map_err(|error| match error {
+    UdpDatagramAddr::from_str(text).map_err(|error| match error {
         ParseUdpDatagramAddrError::MissingPrefix { .. }
         | ParseUdpDatagramAddrError::InvalidSocketAddr { .. } => PyValueError::new_err(format!(
             "a UDP node's parent address has the form {}<ip>:<port>, not {text:?}",
@@ -395,36 +396,57 @@ fn udp_parent_address(text: &str) -> PyResult<DatagramAddr> {
         ParseUdpDatagramAddrError::Rejected { .. } => PyValueError::new_err(format!(
             "a UDP node's parent address names a specific IP and a non-zero port, not {text:?}"
         )),
-    })?;
-    Ok(DatagramAddr::from(address))
+    })
 }
 
-/// Parses a `VsockCarrier` node's parent address, a vsock dial address:
-/// `vsock:unix:`, `vsock:native:` or `vsock:hybrid:`. A Unix or hybrid path
-/// must be absolute.
-fn vsock_parent_address(text: &str) -> PyResult<DatagramAddr> {
-    // CPY-3, CPY-7: a vsock node can't join a parent over UDP or at a peer's
-    // name; the dial type rejects names.
+/// Parses a `VsockCarrier` node's parent address: its host, at
+/// `vsock:native:2:<port>` in a VM, CID 2 being the host, or at
+/// `vsock:unix:<path>` on one host, with an absolute path.
+fn vsock_parent_address(text: &str) -> PyResult<HostDialAddr> {
+    // CPY-3, CPY-7: a vsock node can't join a parent over UDP, at a peer's
+    // name, through `vsock:hybrid:` or at another CID; the dial type rejects
+    // names, and `HostDialAddr` the rest.
     if text.starts_with(UdpDatagramAddr::PREFIX) {
         return Err(PyValueError::new_err(format!(
-            "a VsockCarrier node's parent address is {prefix}unix:, {prefix}native: or {prefix}hybrid:, not {text:?}",
+            "a VsockCarrier node's parent address is {prefix}unix: or {prefix}native:, not {text:?}",
             prefix = VsockDatagramAddr::PREFIX
         )));
     }
     let address = text
         .parse::<VsockDialAddr>()
         .map_err(|error| value_error_with_causes(&error))?;
-    Ok(DatagramAddr::from(&VsockDatagramAddr::Dial(address)))
+    HostDialAddr::try_from(address).map_err(|error| value_error_with_causes(&error))
 }
 
-/// Builds the configuration used when a new node joins a parent.
+/// Pins `carriers`' parent, if given, parsing its address with the mesh
+/// carrier's parser.
 ///
-/// `pid` is the identity the parent must authenticate as; `address` is where
-/// the new child connects to it.
-fn parent_namespace(pid: PyPid, address: DatagramAddr) -> PyResult<NamespaceConfig> {
-    // CPY-2, CPY-3: bind the dial address to the identity the parent must
-    // authenticate as.
-    NamespaceConfig::try_new(pid.inner, vec![ParentEndpoint::new(address)]).map_err(value_error)
+/// `pid` is the identity the parent must authenticate as; the address is
+/// where the new child connects to it.
+fn with_parent(carriers: VmCarriers, parent: Option<(PyPid, String)>) -> PyResult<VmCarriers> {
+    let Some((pid, text)) = parent else {
+        return Ok(carriers);
+    };
+    // CPY-2, CPY-3: a parent is reached over the mesh carrier and must
+    // authenticate as the configured PID.
+    match carriers {
+        VmCarriers::Udp { mesh, guests, .. } => Ok(VmCarriers::Udp {
+            mesh,
+            guests,
+            parent: Some(
+                Parent::try_new(pid.inner, udp_parent_address(&text)?).map_err(value_error)?,
+            ),
+        }),
+        VmCarriers::VsockToHost { udp, .. } => Ok(VmCarriers::VsockToHost {
+            udp,
+            parent: Some(
+                Parent::try_new(pid.inner, vsock_parent_address(&text)?).map_err(value_error)?,
+            ),
+        }),
+        VmCarriers::LocalOnlyHost { .. } => Err(PyValueError::new_err(
+            "a VsockCarrier that listens is a host serving its VMs, which has no vsock parent",
+        )),
+    }
 }
 
 /// Configuration for a node's UDP carrier.
@@ -513,122 +535,68 @@ enum OneCarrier {
     Vsock(PyVsockCarrier),
 }
 
-impl OneCarrier {
-    /// Parses a parent address in this carrier's form.
-    fn parent_address(&self, text: &str) -> PyResult<DatagramAddr> {
-        match self {
-            Self::Udp(_) => udp_parent_address(text),
-            Self::Vsock(_) => vsock_parent_address(text),
-        }
-    }
-
-    /// Binds this carrier as a node's only carrier, returning the node's
-    /// transport and the addresses `Node.addresses` reports.
-    fn bind_transport(&self, identity: QuicIdentity) -> PyResult<(TransportConfig, Vec<String>)> {
-        match self {
-            Self::Udp(udp) => {
-                let socket =
-                    std::net::UdpSocket::bind(udp.bind.socket_addr()).map_err(chrysalis_error)?;
-                let local = socket.local_addr().map_err(chrysalis_error)?;
-                let address = UdpDatagramAddr::try_from(local).map_err(chrysalis_error)?;
-                // CPY-9: a routed UDP transport forwards PID-routed packets for
-                // the node's children; a direct one would answer them itself.
-                let transport =
-                    TransportConfig::routed_udp(socket, None, identity).map_err(chrysalis_error)?;
-                Ok((transport, vec![address.to_string()]))
-            }
-            Self::Vsock(vsock) => {
-                let (socket, addresses) = bind_vsock(vsock, identity.pid())?;
-                Ok((TransportConfig::new(Arc::new(socket), identity), addresses))
-            }
-        }
-    }
-
-    /// Binds this carrier as one socket of a pair, returning the socket and
-    /// the addresses it reports.
-    fn bind_socket(&self, pid: Pid) -> PyResult<(Arc<dyn DatagramSocket>, Vec<String>)> {
-        match self {
-            Self::Udp(udp) => {
-                // The bind completes at once; `block_on` only supplies the
-                // runtime whose reactor the socket registers with.
-                let socket = get_runtime()
-                    .block_on(UdpSocket::bind(udp.bind.socket_addr()))
-                    .map_err(chrysalis_error)?;
-                let address =
-                    UdpDatagramAddr::try_from(socket.address()).map_err(chrysalis_error)?;
-                Ok((Arc::new(socket), vec![address.to_string()]))
-            }
-            Self::Vsock(vsock) => {
-                let (socket, addresses) = bind_vsock(vsock, pid)?;
-                Ok((Arc::new(socket), addresses))
-            }
-        }
-    }
-}
-
-/// Binds a vsock carrier's socket, named after the node's PID, and returns it
-/// with its listen addresses in canonical form.
-fn bind_vsock(vsock: &PyVsockCarrier, pid: Pid) -> PyResult<(VsockDatagramSocket, Vec<String>)> {
-    let addresses = vsock.listen.iter().map(ToString::to_string).collect();
-    let name =
-        VsockNodeName::try_from(PidPrefix::from(pid).to_string()).map_err(chrysalis_error)?;
-    let socket = VsockDatagramSocket::bind(name, &vsock.listen).map_err(chrysalis_error)?;
-    Ok((socket, addresses))
-}
-
 /// The carrier a node binds, from the `carrier` argument of `Node(...)`.
 #[derive(FromPyObject)]
-enum Carrier {
+enum CarrierArg {
     /// One carrier.
     One(OneCarrier),
-    /// One `UdpCarrier` and one `VsockCarrier`, in either order. The first is
-    /// the primary.
+    /// One `UdpCarrier` and one `VsockCarrier`. The first is the mesh carrier,
+    /// which the node joins its parent over: a `UdpCarrier`, or a
+    /// `VsockCarrier` that doesn't listen. The second is local: a listening
+    /// `VsockCarrier`, or a `UdpCarrier`.
     Pair(OneCarrier, OneCarrier),
 }
 
-impl Carrier {
-    /// Rejects a pair of two carriers of one kind, before anything binds.
-    fn check(&self) -> PyResult<()> {
-        // CPY-3, CPY-7: a pair has one carrier of each kind.
-        match self {
-            Self::Pair(OneCarrier::Udp(_), OneCarrier::Udp(_))
-            | Self::Pair(OneCarrier::Vsock(_), OneCarrier::Vsock(_)) => Err(PyTypeError::new_err(
-                "a carrier pair is one UdpCarrier and one VsockCarrier",
-            )),
-            _ => Ok(()),
-        }
-    }
+impl TryFrom<CarrierArg> for VmCarriers {
+    type Error = PyErr;
 
-    /// The carrier the node joins its parent through and advertises.
-    fn primary(&self) -> &OneCarrier {
-        match self {
-            Self::One(carrier) | Self::Pair(carrier, _) => carrier,
-        }
-    }
-
-    /// Parses a parent address in the primary carrier's form.
-    fn parent_address(&self, text: &str) -> PyResult<DatagramAddr> {
-        // CPY-3: a pair node joins its parent over its primary.
-        self.primary().parent_address(text)
-    }
-
-    /// Binds the carrier, returning the node's transport and the addresses
-    /// `Node.addresses` reports.
-    ///
-    /// Call this inside the Tokio runtime: binding a vsock carrier starts
-    /// tasks on it.
-    fn bind(&self, identity: QuicIdentity) -> PyResult<(TransportConfig, Vec<String>)> {
-        match self {
-            Self::One(carrier) => carrier.bind_transport(identity),
-            Self::Pair(primary, other) => {
-                let pid = identity.pid();
-                let (primary, mut addresses) = primary.bind_socket(pid)?;
-                let (other, other_addresses) = other.bind_socket(pid)?;
-                addresses.extend(other_addresses);
-                // CPY-9: the set's local address, which the node advertises, is
-                // its primary's; the switch backend forwards across both.
-                let set = DatagramSocketSet::new(primary, vec![other]).map_err(chrysalis_error)?;
-                Ok((TransportConfig::new(Arc::new(set), identity), addresses))
+    /// Converts the Python carrier argument to the node's carriers, without a
+    /// parent; [`with_parent`] adds it.
+    fn try_from(carrier: CarrierArg) -> PyResult<Self> {
+        // CPY-3, CPY-7: vsock is a guest-host edge. A `VsockCarrier` that
+        // listens is a host's carrier to its VMs; one that doesn't is a guest
+        // dialling its host.
+        match carrier {
+            CarrierArg::Pair(OneCarrier::Udp(_), OneCarrier::Udp(_))
+            | CarrierArg::Pair(OneCarrier::Vsock(_), OneCarrier::Vsock(_)) => Err(
+                PyTypeError::new_err("a carrier pair is one UdpCarrier and one VsockCarrier"),
+            ),
+            CarrierArg::One(OneCarrier::Udp(udp)) => Ok(Self::Udp {
+                mesh: udp.bind,
+                guests: None,
+                parent: None,
+            }),
+            CarrierArg::One(OneCarrier::Vsock(vsock)) => {
+                match GuestListeners::try_from(vsock.listen) {
+                    Ok(guests) => Ok(Self::LocalOnlyHost { guests }),
+                    Err(_) => Ok(Self::VsockToHost {
+                        udp: None,
+                        parent: None,
+                    }),
+                }
+            }
+            CarrierArg::Pair(OneCarrier::Udp(udp), OneCarrier::Vsock(vsock)) => {
+                let guests = GuestListeners::try_from(vsock.listen).map_err(|_| {
+                    PyValueError::new_err(
+                        "a pair's second VsockCarrier serves the node's VMs, so it must listen",
+                    )
+                })?;
+                Ok(Self::Udp {
+                    mesh: udp.bind,
+                    guests: Some(guests),
+                    parent: None,
+                })
+            }
+            CarrierArg::Pair(OneCarrier::Vsock(vsock), OneCarrier::Udp(udp)) => {
+                if !vsock.listen.is_empty() {
+                    return Err(PyValueError::new_err(
+                        "a pair's first carrier faces the parent, and a listening VsockCarrier serves VMs; put it second",
+                    ));
+                }
+                Ok(Self::VsockToHost {
+                    udp: Some(udp.bind),
+                    parent: None,
+                })
             }
         }
     }
@@ -679,15 +647,19 @@ impl PyNode {
     /// Creates and starts a Chrysalis node.
     ///
     /// `carrier` is the node's `UdpCarrier` or `VsockCarrier`, or a pair of one
-    /// of each in either order, `(UdpCarrier, VsockCarrier)` or
-    /// `(VsockCarrier, UdpCarrier)`. Without one, the node binds a fresh UDP
-    /// socket on 127.0.0.1. `parent`, when present, gives the PID and address
-    /// of the parent to join; without it, the node is a namespace root. A pair
-    /// node joins its parent through its first carrier, so its parent address
-    /// takes that carrier's form.
+    /// of each: `(UdpCarrier, VsockCarrier(listen=...))` for a host whose VMs
+    /// reach it over vsock, or `(VsockCarrier(), UdpCarrier)` for a guest's
+    /// top node whose VM's nodes reach it over UDP. Without one, the node binds
+    /// a fresh UDP socket on 127.0.0.1. `parent`, when present, gives the PID
+    /// and address of the parent to join; without it, the node is a namespace
+    /// root. A node joins its parent through its first carrier, so its parent
+    /// address takes that carrier's form; a `VsockCarrier` node's parent is its
+    /// host, at `vsock:native:2:<port>` or `vsock:unix:<path>`.
     ///
-    /// Invalid input raises Python `ValueError`. A carrier of another type, or
-    /// a pair of two carriers of one kind, raises `TypeError`. A failure to
+    /// Invalid input raises Python `ValueError`, including a `VsockCarrier`
+    /// that listens and has a parent, or that is in the wrong place in a pair.
+    /// A carrier of another type, or a pair of two carriers of one kind, raises
+    /// `TypeError`. A failure to
     /// bind a carrier or start the node, including a kernel that refuses
     /// io_uring to a single-carrier UDP node, raises `ChrysalisError`.
     #[new]
@@ -695,26 +667,30 @@ impl PyNode {
     #[pyo3(signature = (identity, *, carrier = None, parent = None))]
     fn new(
         identity: &PyIdentity,
-        carrier: Option<Carrier>,
+        carrier: Option<CarrierArg>,
         parent: Option<(PyPid, String)>,
     ) -> PyResult<Self> {
         // CPY-9: a node given no carrier binds a fresh loopback UDP socket.
         let carrier = carrier.unwrap_or_else(|| {
-            Carrier::One(OneCarrier::Udp(
+            CarrierArg::One(OneCarrier::Udp(
                 PyUdpCarrier::new(DEFAULT_UDP_BIND)
                     .expect("should parse the default UDP bind address"),
             ))
         });
-        carrier.check()?;
-        let parent = parent
-            .map(|(pid, address)| parent_namespace(pid, carrier.parent_address(&address)?))
-            .transpose()?;
+        // The carriers and the parent are checked before anything binds.
+        let carriers = with_parent(VmCarriers::try_from(carrier)?, parent)?;
+        let parent = carriers.parent_config();
         let identity = identity.inner.clone();
 
         // CPY-1: binding a vsock carrier and `Node::create` start tasks on the
         // current Tokio runtime, and this Python thread has none.
         let _runtime = get_runtime().enter();
-        let (transport, addresses) = carrier.bind(identity)?;
+        // The bind completes at once; `block_on` only supplies the runtime
+        // whose reactor the sockets register with.
+        let (transport, addresses) = get_runtime()
+            .block_on(carriers.bind_transport(identity))
+            .map_err(chrysalis_error)?;
+        let addresses = addresses.iter().map(ToString::to_string).collect();
         let mut config = NodeConfig::new(transport);
         // CPY-3: adding a parent turns this node from a namespace root into an
         // authenticated child.
@@ -736,14 +712,13 @@ impl PyNode {
     ///
     /// A UDP node has one, `udp://<ip>:<port>`, with the port it bound; other
     /// nodes dial it there. A `VsockCarrier` node has its listen addresses in
-    /// canonical form, or none if it only connects. How another node dials a
-    /// vsock listener depends on the deployment: a host reaches a guest's
-    /// `vsock:native:` listener through a `vsock:hybrid:` address. A pair node has its
+    /// canonical form: a host's listeners for its VMs. A guest's
+    /// `VsockCarrier`, which only dials its host, has none. A pair node has its
     /// first carrier's addresses, then its second's.
     #[getter]
     fn addresses(&self) -> Vec<String> {
         // CPY-9: a UDP node reports the port the system chose, not port 0, and
-        // a pair reports its first carrier's addresses before its second's.
+        // a pair reports its mesh carrier's addresses before its local one's.
         self.addresses.clone()
     }
 

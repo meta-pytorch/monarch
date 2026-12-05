@@ -80,6 +80,38 @@ def test_sealed_postcard_as_three_processes() -> None:
         cleanup(roles, directory)
 
 
+def test_relay_parent_needs_udp() -> None:
+    """A Relay joins its parent over UDP, so `--parent` without `--udp` is refused.
+
+    Without `--udp`, a Relay's only carrier is its listening vsock carrier,
+    which serves its VMs and has no parent. The command line refuses the
+    combination before it reads an identity or binds anything.
+    """
+    directory = Path(tempfile.mkdtemp(dir="/tmp", prefix="chr-py-relay-args-"))
+    try:
+        listen = directory / "r"
+        result = subprocess.run(
+            [
+                binary(),
+                "relay",
+                "--listen",
+                f"vsock:unix:{listen}",
+                "--parent-pid",
+                "0123456789abcdef0123456789abcdef",
+                "--parent",
+                "udp://127.0.0.1:5001",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode != 0, result.stderr
+        assert "--parent needs --udp" in result.stderr, result.stderr
+        assert not listen.exists()
+    finally:
+        cleanup([], directory)
+
+
 def test_cleanup_reaps_a_process_that_ignores_sigterm() -> None:
     directory = Path(tempfile.mkdtemp(dir="/tmp", prefix="chr-py-cleanup-"))
     role = Role(
