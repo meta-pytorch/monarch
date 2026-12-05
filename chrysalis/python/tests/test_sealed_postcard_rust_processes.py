@@ -208,8 +208,148 @@ def test_sealed_postcard_as_three_processes() -> None:
         assert bob.stop(first=signal.SIGINT) == 0, bob.output()
         assert "bob served 33 streams, all from alice: true" in bob.output()
         assert relay.stop(first=signal.SIGTERM) == 0, relay.output()
+        # A Relay without a UDP carrier reports only its listen address. Every
+        # line with the prefix counts, so an extra or malformed one fails.
+        addresses = [
+            line.removeprefix("relay address ")
+            for line in relay.output().splitlines()
+            if line.startswith("relay address ")
+        ]
+        assert addresses == [f"vsock:unix:{relay_path}"], relay.output()
     finally:
         _cleanup(roles, directory)
+
+
+# A PID in the form Relay's `--parent-pid` accepts, so each case below fails
+# for the reason it names rather than for a malformed PID.
+_SOME_PID = "0123456789abcdef0123456789abcdef"
+# A UDP address in the form Relay's `--parent` accepts.
+_SOME_UDP_PARENT = "udp://127.0.0.1:5001"
+# The error a Relay reports when its arguments parse and it reaches its
+# identity. Relay reads its identity before it binds anything.
+_PARSED = "SEALED_POSTCARD_IDENTITY is not set"
+# clap's error for a flag that a given flag requires.
+_MISSING = "the following required arguments were not provided:"
+
+
+def test_relay_parses_udp_arguments_before_binding() -> None:
+    """Relay accepts exactly the UDP argument sets it can use, before binding.
+
+    A root needs only `--listen`, with or without `--udp`. `--parent-pid` and
+    `--parent` come together, and they need `--udp`, the side Relay sends to
+    its parent on. `--udp` binds a specific IP, also in canonical form, and
+    `--parent` is a UDP address a peer can send to.
+
+    Relay runs without `SEALED_POSTCARD_IDENTITY`, so a set it accepts exits
+    non-zero at the identity, and a set it rejects exits non-zero with its own
+    reason, read from the error before clap's usage text. Neither binds: no
+    listener is left behind.
+    """
+    directory = Path(tempfile.mkdtemp(dir="/tmp", prefix="chr-relay-args-"))
+    try:
+        listen = directory / "r"
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if name != "SEALED_POSTCARD_IDENTITY"
+        }
+        parent = ["--parent-pid", _SOME_PID, "--parent", _SOME_UDP_PARENT]
+        cases = [
+            ([], [_PARSED]),
+            (["--udp", "127.0.0.1:0"], [_PARSED]),
+            (["--udp", "127.0.0.1:0", *parent], [_PARSED]),
+            (parent, [_MISSING, "--udp <UDP>"]),
+            (
+                ["--udp", "127.0.0.1:0", "--parent-pid", _SOME_PID],
+                [_MISSING, "--parent <PARENT>"],
+            ),
+            (
+                ["--udp", "127.0.0.1:0", "--parent", _SOME_UDP_PARENT],
+                [_MISSING, "--parent-pid <PARENT_PID>"],
+            ),
+            (["--udp", "0.0.0.0:0"], ["must name a specific IP"]),
+            (["--udp", "[::ffff:0.0.0.0]:0"], ["must name a specific IP"]),
+            (
+                [
+                    "--udp",
+                    "127.0.0.1:0",
+                    "--parent-pid",
+                    _SOME_PID,
+                    "--parent",
+                    "udp://127.0.0.1:0",
+                ],
+                ["is not a peer endpoint"],
+            ),
+            (
+                [
+                    "--udp",
+                    "127.0.0.1:0",
+                    "--parent-pid",
+                    "0" * 32,
+                    "--parent",
+                    _SOME_UDP_PARENT,
+                ],
+                ["reserved link-local parent PID"],
+            ),
+        ]
+        for extra, reasons in cases:
+            result = subprocess.run(
+                [_binary(), "relay", "--listen", f"vsock:unix:{listen}", *extra],
+                capture_output=True,
+                env=env,
+                text=True,
+                timeout=30,
+            )
+            assert result.returncode != 0, (extra, result.stderr)
+            error = result.stderr.split("Usage:")[0]
+            assert all(reason in error for reason in reasons), (extra, result.stderr)
+            if _PARSED not in reasons:
+                assert _PARSED not in error, (extra, result.stderr)
+            assert not listen.exists(), extra
+    finally:
+        shutil.rmtree(directory)
+
+
+def test_alice_and_bob_reject_a_parent_that_is_not_their_host() -> None:
+    """Alice and Bob check their parent before reading an identity or binding.
+
+    A guest's vsock parent is its host: `vsock:native:2:<port>`, or a
+    `vsock:unix:` path on one host. A `vsock:hybrid:` address is how a host
+    dials a guest, another CID is not the host, and the link-local PID can't
+    be a parent. Each exits non-zero with its own reason, so a missing
+    identity or a bind failure can't satisfy the case.
+    """
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name != "SEALED_POSTCARD_IDENTITY"
+    }
+    cases = [
+        (_SOME_PID, "vsock:hybrid:5000:/tmp/chr-v.sock", "how a host dials a guest"),
+        (_SOME_PID, "vsock:native:3:5000", "is not the host"),
+        ("0" * 32, "vsock:unix:/tmp/chr-r", "reserved link-local parent PID"),
+    ]
+    for role, peer in (("alice", "--bob-pid"), ("bob", "--alice-pid")):
+        for parent_pid, parent, reason in cases:
+            result = subprocess.run(
+                [
+                    _binary(),
+                    role,
+                    "--parent-pid",
+                    parent_pid,
+                    "--parent",
+                    parent,
+                    peer,
+                    _SOME_PID,
+                ],
+                capture_output=True,
+                env=env,
+                text=True,
+                timeout=30,
+            )
+            assert result.returncode != 0, (role, parent, result.stderr)
+            assert reason in result.stderr, (role, parent, result.stderr)
+            assert _PARSED not in result.stderr, (role, parent, result.stderr)
 
 
 def _check_cleanup(script: str) -> None:

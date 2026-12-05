@@ -9,7 +9,9 @@
 The process tests use this module to locate the binary built from
 `python/examples/sealed_postcard.py` and start one instance for each Alice,
 Relay, or Bob role. The role implementations live in that executable; this
-module manages their host processes.
+module manages their host processes. The two-Relay test also runs the Rust
+program through `Role`, `identity_env`, `parse_pids` and `cleanup`, with its
+own path to the Rust binary in place of `binary`.
 
 Each `Role` runs in its own session, with its output in a log in the test's run
 directory. `cleanup` stops every role, then removes the directory, or keeps it
