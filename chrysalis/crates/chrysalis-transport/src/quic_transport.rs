@@ -7,6 +7,14 @@
  */
 
 //! Authenticated, PID-addressed quiche streams over a [`DatagramSocket`].
+//!
+//! ## Key exchange invariant
+//!
+//! - **QKX-1 (hybrid-required).** Every endpoint built from a [`QuicConfig`]
+//!   negotiates the hybrid post-quantum key exchange `X25519MLKEM768` and
+//!   refuses a peer that lacks it. `QuicConfig::build`, the only production
+//!   quiche configuration, makes that group its whole list, so an accepted
+//!   handshake can select no other.
 
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -62,6 +70,9 @@ use crate::packet_io::RoutedUdpPacketIo;
 use crate::udp::decode_udp_addr;
 
 const APPLICATION_PROTOCOL: &[u8] = b"chrysalis/1";
+/// The only key exchange group an endpoint offers or accepts (QKX-1): X25519
+/// combined with ML-KEM-768, IANA `0x11EC`.
+const KEY_EXCHANGE_GROUPS: &str = "X25519MLKEM768";
 const DEFAULT_MAX_UDP_PAYLOAD_SIZE: u16 = 1_472;
 const DEFAULT_MAX_TRANSMIT_BATCH_SEGMENTS: usize = 20;
 const DEFAULT_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -150,6 +161,10 @@ impl QuicConfig {
         let trust_roots = PemFile::new("chrysalis-trust-roots", &identity.trust_roots)?;
         let mut config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
         config.set_application_protos(&[APPLICATION_PROTOCOL])?;
+        // QKX-1: hybrid post-quantum key exchange, required, with no classical
+        // fallback, so traffic recorded now can't later be decrypted by
+        // breaking a classical key exchange.
+        config.set_curves_list(KEY_EXCHANGE_GROUPS)?;
         config.load_cert_chain_from_pem_file(certificate.path())?;
         config.load_priv_key_from_pem_file(private_key.path())?;
         config.load_verify_locations_from_file(trust_roots.path())?;
@@ -1256,6 +1271,7 @@ fn driver_io_error(error: chrysalis_transport_tokio::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use std::io::ErrorKind;
+    use std::net::SocketAddr;
 
     use bytes::BytesMut;
     use chrysalis_transport_core::ReceiveStatus;
@@ -1269,6 +1285,7 @@ mod tests {
     use tokio::io::ReadBuf;
 
     use super::CLOSED_BEFORE_FIN;
+    use super::QuicConfig;
     use super::QuicIdentity;
     use super::ReadState;
 
@@ -1438,6 +1455,233 @@ mod tests {
                 .expect("a finished stream should answer from its state")
                 .expect("reads after the bytes should end the stream");
             assert!(output.filled().is_empty(), "read {attempt} returned bytes");
+        }
+    }
+
+    // ── QKX-1: hybrid key exchange, required ──
+    // QKX-1: production_endpoints_establish_on_the_hybrid,
+    // classical_groups_are_refused, other_post_quantum_groups_are_refused
+
+    /// The client and server addresses of the in-memory handshakes.
+    const CLIENT: &str = "127.0.0.1:4001";
+    const SERVER: &str = "127.0.0.1:4002";
+    /// Bounds one handshake's packet exchange, which takes a few rounds.
+    const MAX_ROUNDS: usize = 64;
+    /// The group a reference peer shares with production (QKX-1), written
+    /// independently of the production constant.
+    const HYBRID: &str = "X25519MLKEM768";
+    /// Every classical group both BoringSSL builds know.
+    const CLASSICAL: &str = "X25519:P-256:P-384:P-521";
+    /// The other post-quantum groups both BoringSSL builds know.
+    const OTHER_POST_QUANTUM: &str = "X25519Kyber768Draft00:MLKEM1024";
+    /// A draft group that only the Cargo build's patched BoringSSL knows.
+    const CARGO_ONLY_POST_QUANTUM: &str = "P256Kyber768Draft00";
+    /// A `handshake_failure` alert (40) as a QUIC crypto error, `0x100 + alert`.
+    const HANDSHAKE_FAILURE: u64 = 0x128;
+
+    fn address(text: &str) -> SocketAddr {
+        text.parse().expect("socket address")
+    }
+
+    /// One test identity, shared by both sides of a handshake: each
+    /// `bundle_parts` call makes a new authority.
+    fn shared_identity() -> QuicIdentity {
+        let parts = bundle_parts();
+        QuicIdentity::from_pem_bundle(
+            &bundle(&[&parts.leaf_pem, &parts.ca_pem, &parts.key_pem]),
+            "localhost",
+        )
+        .expect("load PEM bundle")
+    }
+
+    /// The production configuration.
+    fn production(identity: &QuicIdentity) -> quiche::Config {
+        QuicConfig::default()
+            .build(identity)
+            .expect("build the production configuration")
+    }
+
+    /// A production configuration that offers and accepts only `groups`.
+    fn reference(identity: &QuicIdentity, groups: &str) -> quiche::Config {
+        let mut config = production(identity);
+        config
+            .set_curves_list(groups)
+            .expect("set the reference groups");
+        config
+    }
+
+    /// The packets `connection` sends now.
+    fn emit(connection: &mut quiche::Connection) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        let mut buffer = [0; 1500];
+        loop {
+            match connection.send(&mut buffer) {
+                Ok((length, _)) => packets.push(buffer[..length].to_vec()),
+                Err(quiche::Error::Done) => return packets,
+                Err(error) => panic!("quiche send failed: {error:?}"),
+            }
+        }
+    }
+
+    /// Delivers `packets` and returns the errors `recv` reported. A refused
+    /// handshake makes the refusing side's `recv` fail, so an error is a
+    /// result to check, not a reason to stop.
+    fn deliver(
+        connection: &mut quiche::Connection,
+        packets: Vec<Vec<u8>>,
+        from: &str,
+        to: &str,
+    ) -> Vec<quiche::Error> {
+        let info = quiche::RecvInfo {
+            from: address(from),
+            to: address(to),
+        };
+        packets
+            .into_iter()
+            .filter_map(|mut packet| connection.recv(&mut packet, info).err())
+            .collect()
+    }
+
+    /// Exchanges packets until neither side has one to send, and returns the
+    /// errors the server's `recv` reported. A refused handshake leaves both
+    /// sides draining rather than closed, so this doesn't wait for
+    /// `is_closed`.
+    fn settle(
+        client: &mut quiche::Connection,
+        server: &mut quiche::Connection,
+    ) -> Vec<quiche::Error> {
+        let mut server_errors = Vec::new();
+        for _ in 0..MAX_ROUNDS {
+            let to_server = emit(client);
+            let to_client = emit(server);
+            if to_server.is_empty() && to_client.is_empty() {
+                return server_errors;
+            }
+            server_errors.extend(deliver(server, to_server, CLIENT, SERVER));
+            deliver(client, to_client, SERVER, CLIENT);
+        }
+        panic!("packet exchange did not settle in {MAX_ROUNDS} rounds");
+    }
+
+    /// Runs one in-memory handshake and returns both connections and the
+    /// server's `recv` errors.
+    fn handshake(
+        mut client_config: quiche::Config,
+        mut server_config: quiche::Config,
+    ) -> (quiche::Connection, quiche::Connection, Vec<quiche::Error>) {
+        let mut client = quiche::connect(
+            Some("localhost"),
+            &quiche::ConnectionId::from_ref(&[1; 16]),
+            address(CLIENT),
+            address(SERVER),
+            &mut client_config,
+        )
+        .expect("start the client");
+        let mut server = quiche::accept(
+            &quiche::ConnectionId::from_ref(&[2; 16]),
+            None,
+            address(SERVER),
+            address(CLIENT),
+            &mut server_config,
+        )
+        .expect("start the server");
+        let server_errors = settle(&mut client, &mut server);
+        (client, server, server_errors)
+    }
+
+    /// Requires a production endpoint and a peer offering only `groups` to
+    /// refuse each other in both directions: the server, which finds no shared
+    /// group, sends `handshake_failure`, and the client receives it.
+    fn refused_both_ways(groups: &str) {
+        let identity = shared_identity();
+        for (direction, client_config, server_config) in [
+            (
+                "production client",
+                production(&identity),
+                reference(&identity, groups),
+            ),
+            (
+                "production server",
+                reference(&identity, groups),
+                production(&identity),
+            ),
+        ] {
+            let (client, server, server_errors) = handshake(client_config, server_config);
+            assert!(
+                !client.is_established() && !server.is_established(),
+                "{direction}, {groups}: the handshake must not establish"
+            );
+            assert!(
+                server_errors
+                    .iter()
+                    .any(|error| matches!(error, quiche::Error::TlsFail)),
+                "{direction}, {groups}: {server_errors:?}"
+            );
+            let local = server
+                .local_error()
+                .expect("the server closes the refused handshake");
+            assert!(
+                !local.is_app && local.error_code == HANDSHAKE_FAILURE,
+                "{direction}, {groups}: {local:?}"
+            );
+            let peer = client
+                .peer_error()
+                .expect("the client receives the server's close");
+            assert_eq!(
+                peer.error_code, HANDSHAKE_FAILURE,
+                "{direction}, {groups}: {peer:?}"
+            );
+        }
+    }
+
+    // QKX-1: production endpoints establish with an independent hybrid-only
+    // peer in both directions, and with each other, so a refusal below can't
+    // come from certificates or ALPN.
+    #[test]
+    fn production_endpoints_establish_on_the_hybrid() {
+        let identity = shared_identity();
+        for (direction, client_config, server_config) in [
+            (
+                "production client",
+                production(&identity),
+                reference(&identity, HYBRID),
+            ),
+            (
+                "production server",
+                reference(&identity, HYBRID),
+                production(&identity),
+            ),
+            (
+                "production both",
+                production(&identity),
+                production(&identity),
+            ),
+        ] {
+            let (client, server, server_errors) = handshake(client_config, server_config);
+            assert!(
+                client.is_established() && server.is_established(),
+                "{direction}: {server_errors:?}"
+            );
+            assert!(server_errors.is_empty(), "{direction}: {server_errors:?}");
+        }
+    }
+
+    // QKX-1: a peer offering every classical group, and nothing else, is
+    // refused in both directions.
+    #[test]
+    fn classical_groups_are_refused() {
+        refused_both_ways(CLASSICAL);
+    }
+
+    // QKX-1: a peer offering only other post-quantum groups is refused in both
+    // directions. The Cargo-only draft group is checked where the linked
+    // BoringSSL knows it.
+    #[test]
+    fn other_post_quantum_groups_are_refused() {
+        refused_both_ways(OTHER_POST_QUANTUM);
+        let mut probe = production(&shared_identity());
+        if probe.set_curves_list(CARGO_ONLY_POST_QUANTUM).is_ok() {
+            refused_both_ways(CARGO_ONLY_POST_QUANTUM);
         }
     }
 }
