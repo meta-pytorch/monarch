@@ -83,10 +83,7 @@ enum TransportBinding {
 
 impl TransportConfig {
     /// Constructs a transport binding from any Chrysalis datagram socket.
-    pub fn new<T>(socket: Arc<T>, identity: QuicIdentity) -> Self
-    where
-        T: DatagramSocket,
-    {
+    pub fn new(socket: Arc<dyn DatagramSocket>, identity: QuicIdentity) -> Self {
         Self {
             binding: TransportBinding::Carrier(socket),
             identity,
@@ -147,6 +144,12 @@ impl TransportConfig {
     pub fn with_quic_config(mut self, quic: QuicConfig) -> Self {
         self.quic = quic;
         self
+    }
+
+    /// Reports whether this transport drives a routed UDP socket.
+    #[cfg(test)]
+    pub(crate) fn is_routed_udp(&self) -> bool {
+        matches!(self.binding, TransportBinding::RoutedUdp { .. })
     }
 
     fn local_addr(&self) -> &chrysalis_transport::DatagramAddr {
@@ -609,7 +612,7 @@ pub enum NodeError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::future::poll_fn;
     use std::io::ErrorKind;
     use std::net::Ipv4Addr;
@@ -666,7 +669,7 @@ mod tests {
         ));
     }
 
-    fn test_node_identities(count: usize) -> Vec<QuicIdentity> {
+    pub(crate) fn test_node_identities(count: usize) -> Vec<QuicIdentity> {
         let mut issuer_params = CertificateParams::default();
         issuer_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         issuer_params.key_usages = vec![

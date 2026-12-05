@@ -133,21 +133,27 @@ class Node:
         """Create and start a node using `identity`.
 
         `carrier` says how the node reaches other nodes. Without one, the node
-        binds a new UDP socket on 127.0.0.1, on a port the system chooses. A
-        pair, one `UdpCarrier` and one `VsockCarrier` in either order, gives
-        the node both carriers. The first is its primary: the node joins its
-        parent through it and advertises it, and children may join over either.
+        binds a new UDP socket on 127.0.0.1, on a port the system chooses.
+        vsock joins a guest to its host and nothing else: a `VsockCarrier` that
+        listens is a host's carrier to its VMs, and one that doesn't is a guest
+        dialling its host. A pair gives the node both carriers:
+        `(UdpCarrier, VsockCarrier(listen=...))` for a host whose VMs reach it
+        over vsock, or `(VsockCarrier(), UdpCarrier)` for a guest's top node
+        whose VM's nodes reach it over UDP. The first carrier is its mesh
+        carrier: the node joins its parent through it and advertises it.
         `parent`, when present, gives the PID and address of the parent this
         node joins. Without a parent, this node is the root of its namespace.
         A UDP node's parent address is `udp://<ip>:<port>`, with a specific IP
-        and a non-zero port. A `VsockCarrier` node's parent address is
-        `vsock:unix:<path>`, `vsock:native:<cid>:<port>`, or
-        `vsock:hybrid:<port>:<uds>`, with absolute paths. A pair node's parent
-        address takes its primary carrier's form.
+        and a non-zero port. A `VsockCarrier` node's parent is its host:
+        `vsock:native:2:<port>` in a VM, CID 2 being the host, or
+        `vsock:unix:<path>` on one host, with an absolute path. A pair node's
+        parent address takes its first carrier's form. A node whose only
+        carrier is a listening `VsockCarrier` has no parent.
 
-        An invalid address raises `ValueError`, and a pair of two carriers of
-        one kind raises `TypeError`. A failure to bind a carrier or start the
-        node raises `ChrysalisError`.
+        An invalid address, an invalid carrier combination, or the link-local
+        parent PID raises `ValueError`, and a pair of two carriers of one kind
+        raises `TypeError`. A failure to bind a carrier or start the node
+        raises `ChrysalisError`.
         """
         ...
 
@@ -156,11 +162,9 @@ class Node:
         """This node's addresses.
 
         A UDP node has one, `udp://<ip>:<port>`, with the port it bound; other
-        nodes dial it there. A `VsockCarrier` node has its `listen` addresses
-        in canonical form, or none if it only connects. How another node dials
-        a vsock listener depends on the deployment: a host reaches a guest's
-        `vsock:native:` listener through a `vsock:hybrid:` address. A pair node
-        has its primary carrier's addresses, then the other carrier's.
+        nodes dial it there. A host's `VsockCarrier` has its `listen`
+        addresses in canonical form; a guest's, which only dials its host, has
+        none. A pair node has its first carrier's addresses, then its second's.
         """
         ...
 

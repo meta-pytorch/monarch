@@ -1267,6 +1267,7 @@ dependencies = [
  "chrysalis-nameserver",
  "chrysalis-transport",
  "clap",
+ "derive_more",
  "rcgen",
  "thiserror 2.0.21",
  "tokio",
