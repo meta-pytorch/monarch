@@ -78,7 +78,7 @@ def test_batch_mode_invokes_in_allocation_runner(tmp_path, monkeypatch):
     assert "#PBS -l walltime=01:00:00" in lines
     assert "#PBS -q debug" in lines and "#PBS -A proj" in lines
     assert "#PBS -l filesystems=home" in lines and "#PBS -l place=scatter" in lines
-    assert 'cd "$PBS_O_WORKDIR"' in lines
+    assert 'cd "$PBS_O_WORKDIR" || exit 1' in lines
     assert "MONARCH_SERVICE_PROC" not in script
     runner = lines[-1]
     assert "-m monarch._src.job._pbs_batch" in runner
@@ -115,6 +115,35 @@ def test_launcher_options_reach_the_runner(tmp_path, monkeypatch):
     assert "--mpiexec /opt/pals/mpiexec" in runner
     assert "--mpiexec-arg=--cpu-bind=none" in runner
     assert "--bind-to 0.0.0.0" in runner
+
+
+def test_workdir_sets_the_job_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with patch("monarch._src.job.pbs.subprocess.run", side_effect=_fake_qsub) as mock:
+        _make_job(workdir="/shared/my repo").apply(client_script="python train.py")
+
+    lines = _submitted_script(mock).splitlines()
+    assert "cd '/shared/my repo' || exit 1" in lines
+    assert 'cd "$PBS_O_WORKDIR"' not in lines
+    # the job state is still written to the apply() cwd
+    assert (tmp_path / ".monarch" / "job_state.pkl").exists()
+
+
+def test_relative_workdir_made_absolute(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with patch("monarch._src.job.pbs.subprocess.run", side_effect=_fake_qsub) as mock:
+        _make_job(workdir="repo").apply()
+
+    assert f"cd {tmp_path / 'repo'} || exit 1" in _submitted_script(mock).splitlines()
+
+
+def test_job_pickled_without_workdir_still_loads():
+    job = _make_job()
+    state = dict(job.__dict__)
+    del state["_workdir"]
+    restored = PBSJob.__new__(PBSJob)
+    restored.__setstate__(state)
+    assert restored._workdir is None
 
 
 def test_optional_directives_omitted_when_unset(tmp_path, monkeypatch):
