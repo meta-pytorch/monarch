@@ -25,19 +25,18 @@ use crate::vsock::native::native_connect;
 
 /// Owns cleanup while one physical destination is being connected.
 ///
-/// For example, Relay 1 reaches its parent Alice through Alice's `hybrid:`
-/// address:
+/// For example, Alice reaches her parent Relay 1 through Relay 1's `native:`
+/// address, host CID 2, port 5001:
 ///
-/// 1. Relay 1's engine, running in the host process, reserves Alice's
-///    `hybrid:` address in its local connection map.
-/// 2. While the connection is being opened, Relay 1 stores datagrams for Alice
+/// 1. Alice's engine, running in her guest, reserves Relay 1's `native:2:5001`
+///    address in its local connection map.
+/// 2. While the connection is being opened, Alice stores datagrams for Relay 1
 ///    in that connection's send queue.
-/// 3. `Dial` connects to Firecracker's Unix socket, requests Alice's guest
-///    port, and sends Relay 1's HELLO frame.
-/// 4. After HELLO is sent, the engine splits Relay 1's connected `UnixStream`—
-///    Relay's local handle for this connection—into read and write halves and
-///    starts one task for each. The writer drains the queued datagrams; both
-///    tasks share cancellation and map cleanup.
+/// 3. `Dial` connects to host CID 2, port 5001 and sends Alice's HELLO frame.
+/// 4. After HELLO is sent, the engine splits Alice's connected
+///    `NativeStreamEndpoint`—Alice's local handle for this connection—into read
+///    and write halves and starts one task for each. The writer drains the
+///    queued datagrams; both tasks share cancellation and map cleanup.
 /// 5. If connecting or sending HELLO fails, or setup is cancelled, dropping
 ///    `Dial` removes the reserved map entry and drops the queued datagrams. A
 ///    later send may try again.
@@ -48,8 +47,8 @@ pub(super) struct Dial {
     /// Engine whose connection map contains this dial's reserved entry.
     engine: Arc<VsockDatagramEngine>,
 
-    /// Physical destination reserved for this attempt, such as Alice's
-    /// `hybrid:` address.
+    /// Physical destination reserved for this attempt, such as Relay 1's
+    /// `native:` address.
     destination: DatagramAddr,
 
     /// Unique ID used to ensure this attempt cannot remove a newer connection
@@ -84,33 +83,33 @@ impl Dial {
 
     /// Attempts to open the local stream endpoint described by `stream_addr`.
     ///
-    /// For Relay 1 connecting to Alice:
+    /// For Alice connecting to Relay 1:
     ///
-    /// - `stream_addr` is Alice's `vsock:hybrid:` address;
-    /// - `send_rx` is the receiving half of Relay 1's send queue for this
-    ///   connection. It holds datagram frames whose next carrier hop is Alice.
+    /// - `stream_addr` is Relay 1's `vsock:native:2:5001` address;
+    /// - `send_rx` is the receiving half of Alice's send queue for this
+    ///   connection. It holds datagram frames whose next carrier hop is Relay 1.
     ///   `try_send_to` writes those frames through the matching `send_tx`, and
-    ///   the established writer task drains `send_rx` onto Relay 1's stream
+    ///   the established writer task drains `send_rx` onto Alice's stream
     ///   endpoint;
     /// - `cancel` becomes the shared cancellation signal for the established
     ///   reader and writer tasks.
     ///
-    /// Datagrams whose next carrier hop is Alice follow this path:
+    /// Datagrams whose next carrier hop is Relay 1 follow this path:
     ///
     /// ```text
-    /// Relay 1 try_send_to(Alice)
+    /// Alice try_send_to(Relay 1)
     /// → send_tx
     /// → per-connection send queue
     /// → send_rx
-    /// → Relay 1 writer task
-    /// → Relay 1's UnixStream endpoint
-    /// → Firecracker bridge
+    /// → Alice writer task
     /// → Alice's native-vsock endpoint
+    /// → Firecracker bridge
+    /// → Relay 1's accepted UnixStream endpoint
     /// ```
     ///
     /// `Native`, `Hybrid`, and `UnixStream` each perform one connection
-    /// attempt. For the Relay 1 example, `Hybrid` connects to Firecracker's
-    /// Unix socket and returns Relay 1's local `UnixStream` endpoint.
+    /// attempt. For the Alice example, `Native` connects to host CID 2, port
+    /// 5001 and returns Alice's local `NativeStreamEndpoint`.
     ///
     /// On success, the endpoint, cancellation signal, and `send_rx` are passed
     /// to [`Self::established`]. On failure, this method returns without
@@ -147,9 +146,10 @@ impl Dial {
 
     /// Completes setup after the physical stream endpoint has connected.
     ///
-    /// For Relay 1 connecting to Alice, `endpoint` is Relay 1's connected
-    /// `UnixStream`, `send_rx` contains the datagrams waiting to cross that
-    /// connection, and `cancel` will stop both established connection tasks.
+    /// For Alice connecting to Relay 1, `endpoint` is Alice's connected
+    /// `NativeStreamEndpoint`, `send_rx` contains the datagrams waiting to cross
+    /// that connection, and `cancel` will stop both established connection
+    /// tasks.
     ///
     /// HELLO must be the first frame written to the endpoint. If that write
     /// fails, this method returns while `Dial` still owns cleanup. After HELLO
@@ -165,7 +165,7 @@ impl Dial {
     ) where
         Endpoint: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        // Reader and writer tasks need independent access to Relay 1's local
+        // Reader and writer tasks need independent access to the local
         // endpoint.
         let (read, mut write) = tokio::io::split(endpoint);
 

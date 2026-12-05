@@ -20,15 +20,15 @@ const MAX_REPLY_LEN: usize = 64;
 
 /// Opens the host-side Unix-stream endpoint for a connection to a guest port.
 ///
-/// On the Relay 1 → Alice link, Relay 1 calls this with VM A's Firecracker
-/// socket path and Alice's guest port 5000:
+/// A host that dials a listener inside VM A calls this with VM A's
+/// Firecracker socket path and the guest's port, here 5000:
 ///
 /// 1. connect to Firecracker's host Unix socket;
 /// 2. send `CONNECT 5000\n`;
 /// 3. read one reply line, bounded by [`MAX_REPLY_LEN`];
 /// 4. require `OK <digits>\n`;
-/// 5. return the same `UnixStream`, now bridged to Alice's accepted native-vsock
-///    endpoint.
+/// 5. return the same `UnixStream`, now bridged to the guest's accepted
+///    native-vsock endpoint.
 ///
 /// The digits identify Firecracker's assigned host-side port and are validated
 /// but otherwise ignored. Bytes after the reply newline remain unread for the

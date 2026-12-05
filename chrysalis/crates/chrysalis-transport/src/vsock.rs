@@ -58,8 +58,8 @@
 //!
 //! relay 1:
 //!   DatagramSocketSet
-//!   ├── VsockDatagramSocket   local VM link: byte stream, this adapter
-//!   └── UdpSocket             host-to-host link: datagrams, no adapter
+//!   ├── UdpSocket             host-to-host link: datagrams, no adapter
+//!   └── VsockDatagramSocket   local VM link: byte stream, this adapter
 //!
 //! relay 2:
 //!   DatagramSocketSet
@@ -73,21 +73,22 @@
 //! The namespace tree is:
 //!
 //! ```text
-//! Alice (VM A, host 1)           namespace root
-//! └── Relay 1 (host 1)           child of Alice
-//!     └── Relay 2 (host 2)       child of Relay 1
-//!         └── Bob (VM B, host 2) child of Relay 2
+//! Relay 1 (host 1)          namespace root
+//! ├── Alice (VM A, host 1)  child of Relay 1, native vsock to host 1
+//! Relay 2 (host 2)          child of Relay 1, over UDP
+//! └── Bob (VM B, host 2)    child of Relay 2, native vsock to host 2
 //! ```
 //!
 //! Children establish the parent links:
 //!
 //! ```text
-//! Relay 1 ── Firecracker hybrid vsock ──► Alice
+//! Alice   ── native vsock to host 1 ────► Relay 1
 //! Relay 2 ─────────── UDP ──────────────► Relay 1
 //! Bob     ── native vsock to host 2 ────► Relay 2
 //! ```
 //!
-//! Alice's end-to-end QUIC traffic to Bob follows the namespace downward:
+//! Alice's end-to-end QUIC traffic to Bob climbs to Relay 1, then descends
+//! the namespace to Bob:
 //!
 //! ```text
 //! Alice ──vsock──► Relay 1 ──UDP──► Relay 2 ──vsock──► Bob

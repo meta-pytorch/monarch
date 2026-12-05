@@ -133,11 +133,12 @@ pub(super) async fn accept_unix(engine: Arc<VsockDatagramEngine>, listener: Unix
 /// Accepts native AF_VSOCK endpoints until the enclosing engine task is
 /// cancelled.
 ///
-/// On the Relay → Alice carrier link, this task runs in Alice's guest. Alice
-/// listens on native-vsock port 5000; when Relay connects through Firecracker's
-/// host-side `hybrid:` socket, Firecracker presents that connection to this
-/// listener. `native_accept` returns Alice's local `NativeStreamEndpoint`, which
-/// is handed to the engine for HELLO validation and connection registration.
+/// In a guest that listens for its host, this task runs in the guest. The guest
+/// listens on native-vsock port 5000; when a host connects through
+/// Firecracker's host-side `hybrid:` socket, Firecracker presents that
+/// connection to this listener. `native_accept` returns the guest's local
+/// `NativeStreamEndpoint`, which is handed to the engine for HELLO validation
+/// and connection registration.
 ///
 /// `AsyncFd` first waits until the listener may be readable. `try_io` then
 /// performs one nonblocking accept:
