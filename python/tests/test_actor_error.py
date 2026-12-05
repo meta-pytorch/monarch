@@ -2334,6 +2334,10 @@ async def test_supervise_callback_handled():
     supervisor = pm.spawn("supervisor", ErrorActorWithSupervise, second_mesh)
 
     await supervisor.subworker_fail.call()
+    # Time out here, within the test timeout, so the subprocess reports it.
+    await asyncio.wait_for(
+        supervisor.slice(gpus=0).wait_for_failures.call_one(1), timeout=10
+    )
     result = await supervisor.get_failures.call()
     result = [f for _, f in result]
     assert len(result) == 4
