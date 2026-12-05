@@ -85,9 +85,9 @@ fn vsock_sockaddr(cid: u32, port: u32) -> (libc::sockaddr_vm, libc::socklen_t) {
 /// Creates the native AF_VSOCK listener requested by
 /// [`VsockDatagramSocket::bind`].
 ///
-/// On the Relay → Alice link, this runs inside Alice's guest. Alice binds
-/// `VMADDR_CID_ANY:5000`, starts listening, and gives the returned `AsyncFd` to
-/// `accept_native`, which accepts Relay's Firecracker-bridged connection.
+/// In a guest that listens for its host, this binds `VMADDR_CID_ANY:5000`,
+/// starts listening, and gives the returned `AsyncFd` to `accept_native`, which
+/// accepts the host's Firecracker-bridged connection.
 ///
 /// This turns the unconnected descriptor from [`vsock_socket`] into a listener:
 /// `bind` assigns its local CID and port, `listen` enables connection acceptance,
@@ -118,11 +118,11 @@ pub(super) fn native_listen(cid: u32, port: u32) -> io::Result<AsyncFd<OwnedFd>>
 /// Accepts one pending native-vsock connection and returns this process's local
 /// stream endpoint.
 ///
-/// On the Relay → Alice link, `accept_native` calls this after Alice's listener
-/// becomes readable. `accept4` creates Alice's connected endpoint; the listener
-/// remains open for later connections. The kernel peer address is intentionally
-/// ignored because the carrier learns the peer's `node:<name>` label from the
-/// connection's HELLO frame.
+/// In a guest that listens for its host, `accept_native` calls this after the
+/// guest's listener becomes readable. `accept4` creates the guest's connected
+/// endpoint; the listener remains open for later connections. The kernel peer
+/// address is intentionally ignored because the carrier learns the peer's
+/// `node:<name>` label from the connection's HELLO frame.
 ///
 /// The accepted descriptor is nonblocking and close-on-exec from creation, then
 /// wrapped in `AsyncFd` so Tokio can drive its reads and writes.
@@ -226,8 +226,10 @@ fn check_len(result: libc::ssize_t) -> io::Result<usize> {
 /// This process's local endpoint of one native AF_VSOCK stream connection.
 ///
 /// In the Alice–Relay 1–Relay 2–Bob example in the module documentation, Alice
-/// receives a `NativeStreamEndpoint` when she accepts Relay 1's host-initiated
-/// connection, and Bob receives one when he connects to Relay 2 on host CID 2.
+/// receives a `NativeStreamEndpoint` when she connects to Relay 1 on host CID
+/// 2, and Bob receives one when he connects to Relay 2 the same way. A guest
+/// that listens receives one when it accepts a host's Firecracker-bridged
+/// connection.
 ///
 /// The peer process owns the connection's other endpoint. This wrapper owns the
 /// local nonblocking descriptor, registers it with Tokio through `AsyncFd`, and
