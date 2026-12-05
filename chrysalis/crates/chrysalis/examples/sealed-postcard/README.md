@@ -180,7 +180,18 @@ SEALED_POSTCARD_IDENTITY=$(cat /tmp/sealed-postcard.ab12cd/ids/relay.pem) \
 
 `SEALED_POSTCARD_IDENTITY` is the text of Relay's own bundle, not its path.
 `--listen` is where Relay waits for Alice and Bob, so both use the same address
-as `--parent`. Relay has no parent: it is the namespace root.
+as `--parent`. Relay has no parent: it is the namespace root. At startup it
+prints each address it listens on:
+
+```text
+relay address vsock:unix:/tmp/sealed-postcard.ab12cd/r
+```
+
+With `--udp <ip>:<port>`, Relay also binds UDP and prints that address first,
+as `relay address udp://<ip>:<port>`. A second Relay joins it over UDP with
+`--udp`, `--parent-pid <first Relay's PID>` and `--parent` set to that printed
+`udp://` address, and its own `--listen` for its child. `identities --relays 2`
+writes the second Relay's bundle, `relay2.pem`.
 
 ### Alice
 
@@ -234,5 +245,5 @@ directory removes their private keys.
 | All three nodes in one process | this page | none; [`hello_world.py`](../../../../python/README.md) is the smaller in-process tutorial |
 | Separate processes | [`separate-processes.md`](separate-processes.md) | [`python/README.md`](../../../../python/README.md#run-the-roles-as-separate-processes) |
 | With Alice's child, Carol | none | [`python/README.md`](../../../../python/README.md#alices-child-carol) |
-| Through two Relays joined over UDP | none | [`python/README.md`](../../../../python/README.md#two-relays-joined-over-udp) |
+| Through two Relays joined over UDP | [Relay](#relay), above | [`python/README.md`](../../../../python/README.md#two-relays-joined-over-udp) |
 | Alice and Bob in Firecracker microVMs | [`firecracker.md`](firecracker.md) | [`python/firecracker.md`](../../../../python/firecracker.md) |

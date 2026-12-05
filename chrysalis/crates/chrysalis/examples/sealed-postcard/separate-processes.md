@@ -52,6 +52,12 @@ SEALED_POSTCARD_IDENTITY=$(cat "$sealed_postcard_dir/ids/relay.pem") \
     --listen "vsock:unix:$sealed_postcard_dir/r"
 ```
 
+It prints the address it listens on, such as:
+
+```text
+relay address vsock:unix:/tmp/sealed-postcard.ab12cd/r
+```
+
 Relay listens for Alice and Bob, and Bob's retrying parent link connects.
 
 ## Start Alice

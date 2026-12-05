@@ -22,6 +22,9 @@
 //! └── Bob (connects to Relay)
 //! ```
 //!
+//! With `--udp` and `--parent`, a second Relay joins the root over UDP, and
+//! Alice and Bob can sit under different Relays.
+//!
 //! Alice and Bob are the application endpoints. Their authenticated QUIC
 //! streams pass through Relay, which forwards encrypted carrier datagrams but
 //! does not terminate the application connection.
@@ -60,10 +63,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrysalis::DatagramSocket;
+#[cfg(target_os = "linux")]
+use chrysalis::GuestListeners;
+#[cfg(target_os = "linux")]
+use chrysalis::HostDialAddr;
 use chrysalis::InprocNetwork;
 use chrysalis::NamespaceConfig;
 use chrysalis::Node;
 use chrysalis::NodeConfig;
+#[cfg(target_os = "linux")]
+use chrysalis::Parent;
 use chrysalis::ParentEndpoint;
 use chrysalis::Pid;
 use chrysalis::PidPrefix;
@@ -76,12 +85,18 @@ use chrysalis::RecvStream;
 use chrysalis::Resolution;
 use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
+use chrysalis::UdpDatagramAddr;
+use chrysalis::UdpEndpointBind;
+#[cfg(target_os = "linux")]
+use chrysalis::VmCarriers;
 #[cfg(target_os = "linux")]
 use chrysalis::VsockDialAddr;
 #[cfg(target_os = "linux")]
 use chrysalis::VsockListenAddr;
+use clap::Args;
 use clap::Parser;
 use clap::Subcommand;
+use clap::ValueEnum;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
@@ -152,14 +167,59 @@ impl FromStr for RolePid {
     }
 }
 
+/// Parses Relay's `--udp` bind, `<ip>:<port>`, as a [`UdpEndpointBind`].
+///
+/// clap prints only an error's own message, and the parse error keeps its
+/// reason, such as an IP that isn't specific, in its source, so the message
+/// carries each cause in turn.
+fn parse_udp_bind(text: &str) -> io::Result<UdpEndpointBind> {
+    text.parse::<UdpEndpointBind>()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, with_causes(&error)))
+}
+
+/// The parent Relay a second Relay joins over UDP.
+///
+/// clap's derive marks a flattened struct's non-`Option` fields required even
+/// under `Option<...>`, so each field sets `required = false` and requires the
+/// other and `--udp`: the two flags exist together, with `--udp`, or not at
+/// all.
+#[derive(Clone, Debug, Args)]
+struct RelayParent {
+    /// The parent Relay's PID. Relay requires its parent to authenticate as
+    /// this PID.
+    #[arg(long, required = false, requires = "parent", requires = "udp")]
+    parent_pid: RolePid,
+    /// The parent Relay's UDP address, `udp://<ip>:<port>`, exactly as the
+    /// parent printed it.
+    #[arg(long, required = false, requires = "parent_pid", requires = "udp")]
+    parent: UdpDatagramAddr,
+}
+
+/// How many Relays `identities` writes bundles for.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum RelayCount {
+    /// Alice, Relay and Bob.
+    #[value(name = "1")]
+    One,
+    /// Alice, Relay, `relay2` and Bob: a second Relay that joins the first
+    /// over UDP.
+    #[value(name = "2")]
+    Two,
+}
+
 /// Identity setup and the three separate-process roles.
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Write mutually trusted identity bundles for Alice, Relay, and Bob.
     Identities {
-        /// Directory in which to create `alice.pem`, `relay.pem`, and `bob.pem`.
+        /// Directory in which to create `alice.pem`, `relay.pem`, and `bob.pem`,
+        /// and `relay2.pem` with `--relays 2`.
         #[arg(long)]
         out: PathBuf,
+        /// Number of Relays to write bundles for: 2 adds `relay2`, for a
+        /// second Relay that joins the first over UDP.
+        #[arg(long, value_enum, default_value_t = RelayCount::One)]
+        relays: RelayCount,
     },
     /// Run Alice until the postcard and echo-stream exchange completes.
     Alice {
@@ -178,13 +238,23 @@ enum Command {
         #[arg(long)]
         bob_pid: RolePid,
     },
-    /// Run Relay, the namespace root, until Ctrl-C or SIGTERM.
+    /// Run Relay until Ctrl-C or SIGTERM: the namespace root, or, with
+    /// `--parent`, a second Relay joined to the root over UDP.
     Relay {
         /// Text-form carrier addresses where children can connect, such as
         /// `vsock:unix:/tmp/sealed-postcard/r` or
         /// `vsock:native:4294967295:5001`.
         #[arg(long, required = true)]
         listen: Vec<String>,
+        /// Also bind UDP at this `<ip>:<port>`, which Relay advertises and
+        /// reaches its parent through. Port 0 lets the system choose one;
+        /// Relay prints the bound address as a `relay address udp://...` line.
+        #[arg(long, value_parser = parse_udp_bind)]
+        udp: Option<UdpEndpointBind>,
+        /// The parent Relay this Relay joins over UDP. Without it, Relay is
+        /// the namespace root.
+        #[command(flatten)]
+        parent: Option<RelayParent>,
     },
     /// Run Bob until Ctrl-C or SIGTERM.
     Bob {
@@ -213,16 +283,17 @@ async fn main() {
     };
     if let Err(error) = result {
         // Name each cause, so an address error says which part was rejected.
-        let mut message = error.to_string();
-        let mut source = std::error::Error::source(&error);
-        while let Some(cause) = source {
-            message.push_str(": ");
-            message.push_str(&cause.to_string());
-            source = cause.source();
-        }
-        eprintln!("sealed-postcard: {message}");
+        eprintln!("sealed-postcard: {}", with_causes(&error));
         process::exit(1);
     }
+}
+
+/// Writes `error` followed by each of its causes in turn.
+fn with_causes(error: &(dyn std::error::Error + 'static)) -> String {
+    std::iter::successors(Some(error), |error| error.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// Rejects role modes when the Linux-only `VsockDatagramSocket` is unavailable.
@@ -241,13 +312,17 @@ async fn run_role(_command: Command) -> io::Result<()> {
 #[cfg(target_os = "linux")]
 async fn run_role(command: Command) -> io::Result<()> {
     match command {
-        Command::Identities { out } => run_identities_mode(&out),
+        Command::Identities { out, relays } => run_identities_mode(&out, relays),
         Command::Alice {
             parent_pid,
             parent,
             bob_pid,
         } => run_alice_mode(parent_pid, parent, bob_pid).await,
-        Command::Relay { listen } => run_relay_mode(listen).await,
+        Command::Relay {
+            listen,
+            udp,
+            parent,
+        } => run_relay_mode(listen, udp, parent).await,
         Command::Bob {
             parent_pid,
             parent,
@@ -256,10 +331,14 @@ async fn run_role(command: Command) -> io::Result<()> {
     }
 }
 
-/// Writes the three identity bundles and prints their PIDs.
+/// Writes the identity bundles for `relays` Relays and prints their PIDs.
 #[cfg(target_os = "linux")]
-fn run_identities_mode(out: &std::path::Path) -> io::Result<()> {
-    for identity in roles::write_identities(out)? {
+fn run_identities_mode(out: &std::path::Path, relays: RelayCount) -> io::Result<()> {
+    let identities = match relays {
+        RelayCount::One => roles::write_identities(out, roles::ONE_RELAY_ROLES)?,
+        RelayCount::Two => roles::write_identities(out, roles::TWO_RELAY_ROLES)?,
+    };
+    for identity in identities {
         println!("{} {}", identity.name, PidPrefix::from(identity.pid));
     }
     Ok(())
@@ -271,13 +350,25 @@ fn invalid_input(error: impl std::error::Error + Send + Sync + 'static) -> io::E
     io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
+/// Parses Alice's or Bob's `--parent` as the address of the host they dial,
+/// and pins it to `parent_pid`.
+///
+/// This runs before the identity is read or anything binds, so a
+/// `vsock:hybrid:` parent, a CID other than 2 or the link-local PID exits with
+/// its own error.
+#[cfg(target_os = "linux")]
+fn host_parent(parent_pid: RolePid, parent: &str) -> io::Result<Parent<HostDialAddr>> {
+    let address = parent.parse::<VsockDialAddr>().map_err(invalid_input)?;
+    let address = HostDialAddr::try_from(address).map_err(invalid_input)?;
+    Parent::try_new(parent_pid.pid(), address).map_err(invalid_input)
+}
+
 /// Runs Alice until the postcard and echo-stream exchange completes.
 ///
 /// Alice connects to Relay at `parent`, requiring Relay's `parent_pid`.
 #[cfg(target_os = "linux")]
 async fn run_alice_mode(parent_pid: RolePid, parent: String, bob_pid: RolePid) -> io::Result<()> {
-    let parent = parent.parse::<VsockDialAddr>().map_err(invalid_input)?;
-    let parent_pid = parent_pid.pid();
+    let parent = host_parent(parent_pid, &parent)?;
     let bob = bob_pid.pid();
     // `run_alice` owns Alice's complete lifecycle: it creates her parent link
     // to Relay, waits until she can resolve Bob's PID through Relay, opens an
@@ -287,17 +378,22 @@ async fn run_alice_mode(parent_pid: RolePid, parent: String, bob_pid: RolePid) -
     // verify that the address is named after her PID. The CLI does not print it.
     let roles::AliceReport {
         advertised: _advertised,
-    } = roles::run_alice(role_identity()?, parent_pid, parent, bob).await?;
+    } = roles::run_alice(role_identity()?, parent, bob).await?;
     Ok(())
 }
 
 /// Runs the middle node between Alice and Bob.
 ///
-/// Relay is the namespace root. It listens for Alice and Bob on each address in
-/// `listen` and forwards their encrypted datagrams until Ctrl-C or SIGTERM, then
-/// stops its background work.
+/// Relay is the namespace root, or, with `--udp` and a parent, that root's
+/// child over UDP. It listens for Alice and Bob on each address in `listen` and
+/// forwards their encrypted datagrams until Ctrl-C or SIGTERM, then stops its
+/// background work.
 #[cfg(target_os = "linux")]
-async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
+async fn run_relay_mode(
+    listen: Vec<String>,
+    udp: Option<UdpEndpointBind>,
+    parent: Option<RelayParent>,
+) -> io::Result<()> {
     // Relay may listen on more than one carrier endpoint. The local and VM
     // demos use Unix addresses here. Parse them as VsockListenAddr values,
     // which admit only the Unix and native forms.
@@ -305,19 +401,50 @@ async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
         .into_iter()
         .map(|address| address.parse::<VsockListenAddr>().map_err(invalid_input))
         .collect::<io::Result<Vec<_>>>()?;
+    let guests = GuestListeners::try_from(listen).map_err(invalid_input)?;
+    // Without `--udp`, Relay is a root whose only children are its VMs. With
+    // it, UDP is the mesh carrier: Relay advertises its UDP address and joins
+    // its parent, if it has one, over it, and its vsock listeners serve its
+    // VMs. The parent is checked here, before the identity is read or
+    // anything binds.
+    let carriers = match (udp, parent) {
+        (None, None) => VmCarriers::LocalOnlyHost { guests },
+        (Some(mesh), parent) => VmCarriers::Udp {
+            mesh,
+            guests: Some(guests),
+            parent: parent
+                .map(|parent| Parent::try_new(parent.parent_pid.pid(), parent.parent))
+                .transpose()
+                .map_err(invalid_input)?,
+        },
+        // clap requires `--udp` with a parent; this keeps the match total.
+        (None, Some(_)) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--parent needs --udp, the carrier a Relay joins its parent over",
+            ));
+        }
+    };
     // Install both signal handlers before starting Relay. If either handler
     // cannot be installed, no node or background task has been created yet.
     let stop = roles::stop_signal()?;
 
-    // `start` binds Relay's listeners and creates the root node. `serve`
+    // `start` binds Relay's listeners and creates its node. `serve`
     // forwards traffic until Ctrl-C or SIGTERM, then stops and waits for
     // Relay's background work before returning. The advertised address is
-    // returned for the role test; Relay's CLI does not print it.
+    // returned for the role test. The startup lines below report the bound
+    // UDP address, which is the advertised one when Relay has a UDP carrier,
+    // and the vsock listeners; a vsock-only Relay's `node:<pid>` is not
+    // printed.
+    let relay = roles::Relay::start(role_identity()?, carriers).await?;
+    // Report every address Relay bound, as the Python Relay does. With port 0,
+    // these lines are the only way a caller learns Relay's UDP port.
+    for address in relay.addresses() {
+        println!("relay address {address}");
+    }
     let roles::RelayReport {
         advertised: _advertised,
-    } = roles::Relay::start(role_identity()?, listen)?
-        .serve(stop)
-        .await?;
+    } = relay.serve(stop).await?;
     Ok(())
 }
 
@@ -329,8 +456,7 @@ async fn run_relay_mode(listen: Vec<String>) -> io::Result<()> {
 /// reports the streams he served.
 #[cfg(target_os = "linux")]
 async fn run_bob_mode(parent_pid: RolePid, parent: String, alice_pid: RolePid) -> io::Result<()> {
-    let parent = parent.parse::<VsockDialAddr>().map_err(invalid_input)?;
-    let parent_pid = parent_pid.pid();
+    let parent = host_parent(parent_pid, &parent)?;
     let alice = alice_pid.pid();
     // Install both signal handlers before starting Bob. If either handler
     // cannot be installed, no node or background task has been created yet.
@@ -343,7 +469,8 @@ async fn run_bob_mode(parent_pid: RolePid, parent: String, alice_pid: RolePid) -
         advertised: _advertised,
         served,
         all_from_alice,
-    } = roles::Bob::start(role_identity()?, parent_pid, parent, alice)?
+    } = roles::Bob::start(role_identity()?, parent, alice)
+        .await?
         .serve(stop)
         .await?;
 

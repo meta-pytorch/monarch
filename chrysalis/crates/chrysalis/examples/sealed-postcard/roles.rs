@@ -17,6 +17,9 @@
 //! └── Bob
 //! ```
 //!
+//! With `--udp`, a Relay also has a UDP side, and a second Relay can join the
+//! first over it, Alice under one and Bob under the other.
+//!
 //! Alice sends the postcard and numbered streams. Bob receives and answers
 //! them. Relay is their routing hop and the namespace root: it maintains the
 //! parent/child links and forwards encrypted carrier datagrams without
@@ -40,27 +43,20 @@ use std::io;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use chrysalis::DatagramAddr;
-use chrysalis::DatagramSocket;
+use chrysalis::HostDialAddr;
 use chrysalis::IncomingStream;
-use chrysalis::NamespaceConfig;
 use chrysalis::Node;
 use chrysalis::NodeConfig;
-use chrysalis::ParentEndpoint;
+use chrysalis::Parent;
 use chrysalis::Pid;
-use chrysalis::PidPrefix;
 use chrysalis::QuicIdentity;
 use chrysalis::Resolution;
 use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
-use chrysalis::VsockDatagramAddr;
-use chrysalis::VsockDatagramSocket;
-use chrysalis::VsockDialAddr;
-use chrysalis::VsockListenAddr;
-use chrysalis::VsockNodeName;
+use chrysalis::VmCarriers;
 use tokio::io::AsyncWriteExt as _;
 
 use super::ACKNOWLEDGEMENT;
@@ -98,7 +94,8 @@ pub(crate) struct AliceReport {
 /// Relay's advertised address, reported after it has stopped.
 #[derive(Debug)]
 pub(crate) struct RelayReport {
-    /// Relay's advertised `node:<pid>` carrier address.
+    /// Relay's advertised carrier address: its UDP address with a UDP side,
+    /// otherwise `node:<pid>`.
     pub(crate) advertised: DatagramAddr,
 }
 
@@ -118,47 +115,37 @@ pub(crate) struct BobReport {
 /// Role name and certificate-derived PID for one generated identity bundle.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NamedIdentity {
-    /// Stable command-line role name: `alice`, `relay`, or `bob`.
+    /// Stable command-line role name: `alice`, `relay`, `relay2`, or `bob`.
     pub(crate) name: &'static str,
 
     /// PID derived from the role's generated leaf certificate.
     pub(crate) pid: Pid,
 }
 
-/// Creates a logical datagram endpoint over framed byte-stream connections.
-///
-/// Relay passes one or more listening addresses. Alice and Bob pass none, so
-/// neither can accept a new connection; each can still open a bidirectional
-/// parent connection to Relay and send and receive datagrams over it.
-///
-/// The carrier announces `node:<pid>` on every connection it opens. Naming it
-/// from the same certificate-derived PID that the Chrysalis node uses keeps
-/// carrier replies and authenticated process identity aligned.
-pub(crate) fn carrier(
-    identity: &QuicIdentity,
-    listen: &[VsockListenAddr],
-) -> io::Result<Arc<VsockDatagramSocket>> {
-    // VsockDatagramSocket takes the name without the `node:` prefix.
-    let name = VsockNodeName::try_from(PidPrefix::from(identity.pid()).to_string())
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    // Each role passes this shared socket directly to its Node.
-    Ok(Arc::new(VsockDatagramSocket::bind(name, listen)?))
-}
+/// The roles `identities` writes bundles for with one Relay, in output order.
+pub(crate) const ONE_RELAY_ROLES: [&str; 3] = ["alice", "relay", "bob"];
 
-/// Creates Alice, Relay, and Bob's identity-bundle files.
+/// The roles `identities --relays 2` writes bundles for, in output order: the
+/// Python program's order, so the harness reads both alike.
+pub(crate) const TWO_RELAY_ROLES: [&str; 4] = ["alice", "relay", "relay2", "bob"];
+
+/// Creates one identity-bundle file for each role in `names`.
 ///
-/// All three certificates are signed by one fresh test CA, so the roles trust
+/// All the certificates are signed by one fresh test CA, so the roles trust
 /// one another. Each file is created privately and is never overwritten. The
 /// `identities` prints each returned value as `<role> <pid>`. Those PIDs become
 /// Alice's `--parent-pid` and `--bob-pid`, and Bob's `--parent-pid` and
 /// `--alice-pid` arguments.
-pub(crate) fn write_identities(out: &Path) -> io::Result<Vec<NamedIdentity>> {
+pub(crate) fn write_identities<const N: usize>(
+    out: &Path,
+    names: [&'static str; N],
+) -> io::Result<Vec<NamedIdentity>> {
     // The caller supplies the run's identity directory. Reusing an existing
     // directory is safe because each bundle file below uses `create_new`.
     std::fs::create_dir_all(out)?;
     // Generate all bundles together so they share the same test CA.
-    let bundles = identity::mutually_trusted_bundles::<3>();
-    ["alice", "relay", "bob"]
+    let bundles = identity::mutually_trusted_bundles::<N>();
+    names
         .into_iter()
         .zip(bundles)
         .map(|(name, bundle)| {
@@ -180,37 +167,38 @@ pub(crate) fn write_identities(out: &Path) -> io::Result<Vec<NamedIdentity>> {
         .collect()
 }
 
-/// The parent identity and carrier destination configured for a child node.
-struct ParentLink {
-    /// PID the child requires the parent to authenticate as.
-    pid: Pid,
-    /// Carrier destination the child uses to reach the parent.
-    address: VsockDialAddr,
-}
-
 /// Creates Alice's or Bob's Chrysalis node as Relay's child.
 ///
 /// The node has no listener, so it is outbound-only at the carrier layer, and
 /// it starts a retrying parent connection to `parent`. The returned address is
 /// the `node:<pid>` address the carrier advertises to peers.
-fn create_node(identity: QuicIdentity, parent: ParentLink) -> io::Result<(Node, DatagramAddr)> {
-    // Bind no listener and name the logical carrier after this identity's PID.
-    let socket = carrier(&identity, &[])?;
+async fn create_node(
+    identity: QuicIdentity,
+    parent: Parent<HostDialAddr>,
+) -> io::Result<(Node, DatagramAddr)> {
+    // A guest's top node dials its host over vsock and listens for nothing, so
+    // neither Alice nor Bob can accept a new connection; each can still open a
+    // bidirectional parent connection to Relay and send and receive datagrams
+    // over it. The carrier announces `node:<pid>` on every connection it
+    // opens. Naming it from the same certificate-derived PID that the
+    // Chrysalis node uses keeps carrier replies and authenticated process
+    // identity aligned.
+    let carriers = VmCarriers::VsockToHost {
+        udp: None,
+        parent: Some(parent),
+    };
+    let (socket, _) = carriers.bind_socket(identity.pid()).await?;
     // Retain the logical address for reports before the socket moves into Node.
     let advertised = socket.local_addr().clone();
-    // VsockDialAddr is the structured, vsock-specific form used by the CLI.
-    // Nameserver configuration is carrier-neutral, so encode it as a
-    // DatagramAddr with scheme `vsock` and the corresponding address bytes.
-    let parent_address = DatagramAddr::from(&VsockDatagramAddr::Dial(parent.address));
-    // One ParentEndpoint is one possible path for both control traffic and
-    // application traffic to the parent. The API accepts several fallback
-    // paths; this example supplies one.
-    let parent_endpoint = ParentEndpoint::new(parent_address);
     // Pin the parent to its certificate-derived PID and associate that identity
-    // with the allowed path. This also installs the nameserver's default retry
-    // policy and rejects a reserved PID or an empty path list.
-    let parent_namespace =
-        NamespaceConfig::try_new(parent.pid, vec![parent_endpoint]).map_err(io::Error::other)?;
+    // with one path, its vsock address in the nameserver's carrier-neutral
+    // form. One ParentEndpoint is one possible path for both control traffic
+    // and application traffic to the parent; the API accepts several fallback
+    // paths, and this example supplies one. This also installs the
+    // nameserver's default retry policy.
+    let parent_namespace = carriers
+        .parent_config()
+        .expect("a guest given a parent has a parent configuration");
     // TransportConfig pairs the datagram carrier with this role's mutual-TLS
     // identity. The parent policy makes the node a child: Node::create uses it
     // to start the manager that repeatedly connects and authenticates the
@@ -282,23 +270,16 @@ async fn wait_until_pooled(node: &Node, pid: Pid) -> io::Result<()> {
 /// Runs Alice, Relay's child, through the complete application exchange with
 /// Bob.
 ///
-/// Alice connects to Relay at `parent`, requiring Relay's `parent_pid`, waits
+/// Alice connects to Relay through `parent`, requiring Relay's PID, waits
 /// until she can resolve Bob through Relay, sends the postcard, opens 32
 /// numbered streams, and verifies that Bob echoes each number. Alice always
 /// stops her node and waits for its background work before returning.
 pub(crate) async fn run_alice(
     identity: QuicIdentity,
-    parent_pid: Pid,
-    parent: VsockDialAddr,
+    parent: Parent<HostDialAddr>,
     bob: Pid,
 ) -> io::Result<AliceReport> {
-    let (node, advertised) = create_node(
-        identity,
-        ParentLink {
-            pid: parent_pid,
-            address: parent,
-        },
-    )?;
+    let (node, advertised) = create_node(identity, parent).await?;
     // Keep the result instead of returning immediately, so cleanup below runs
     // after both success and failure. Propagate the saved error only afterward.
     let result = alice_exchange(&node, bob).await;
@@ -395,36 +376,67 @@ async fn exchange_numbered_streams(node: &Node, bob: Pid) -> io::Result<()> {
 
 /// A running Relay node.
 ///
-/// [`Relay::start`] creates the root node and its listeners. [`Relay::serve`]
+/// [`Relay::start`] creates Relay's node and its listeners. [`Relay::serve`]
 /// keeps this value alive until a stop signal, then shuts the node down and
 /// returns [`RelayReport`].
 pub(crate) struct Relay {
-    /// Chrysalis node that maintains Relay's child links to Alice and Bob, the
-    /// root namespace, routing, and QUIC transport.
+    /// Chrysalis node that maintains Relay's child links to Alice and Bob, its
+    /// namespace, its link to its parent Relay when it has one, routing, and
+    /// QUIC transport.
     node: Node,
 
-    /// Relay's advertised `node:<pid>` address, captured before carrier
-    /// ownership moved into the node.
+    /// Relay's advertised address, captured before carrier ownership moved
+    /// into the node: its UDP address with a UDP side, otherwise `node:<pid>`.
     advertised: DatagramAddr,
+
+    /// The addresses Relay reports at startup, as the Python Relay prints
+    /// them: its UDP address first when it has one, then its listen addresses.
+    addresses: Vec<String>,
 }
 
 impl Relay {
-    /// Creates Relay, the namespace root, and binds its child listeners.
+    /// Creates Relay and binds its carriers: as the namespace root on its vsock
+    /// listeners, or with a UDP mesh carrier, as the root or joined over UDP to
+    /// the parent Relay that `carriers` names, if it names one.
     ///
-    /// Returning means Relay's node is running and Alice and Bob can connect.
-    /// [`Self::serve`] owns the later serving and shutdown phase.
-    pub(crate) fn start(identity: QuicIdentity, listen: Vec<VsockListenAddr>) -> io::Result<Self> {
-        // Bind every address where Alice and Bob may connect. Name the logical
-        // carrier from Relay's certificate-derived PID.
-        let carrier = carrier(&identity, &listen)?;
-        // Save the logical `node:<pid>` address for the report before moving
-        // the carrier into Node.
+    /// With a UDP mesh carrier, Relay's carrier is a set whose first socket is
+    /// the UDP one, so the node advertises that socket's address and reaches
+    /// its parent through it; the vsock listeners serve Alice or Bob beside it.
+    /// Returning means Relay's node is running and its children can connect;
+    /// with a parent, the retrying link to it has started but need not have
+    /// connected. [`Self::serve`] owns the later serving and shutdown phase.
+    pub(crate) async fn start(identity: QuicIdentity, carriers: VmCarriers) -> io::Result<Self> {
+        // Bind every address where Alice or Bob may connect, and the UDP
+        // socket first when Relay has one. The vsock socket is named from
+        // Relay's certificate-derived PID.
+        let (carrier, bound) = carriers.bind_socket(identity.pid()).await?;
+        // The addresses Relay reports, its UDP address first when it has one,
+        // then its listen addresses.
+        let addresses = bound.iter().map(ToString::to_string).collect();
+        // Save the advertised address for the report before moving the carrier
+        // into Node.
         let advertised = carrier.local_addr().clone();
-        let transport = TransportConfig::new(carrier, identity);
-        // With no parent policy, Relay is the namespace root. Start its
-        // transport, namespace service, and child listener.
-        let node = Node::create(NodeConfig::new(transport)).map_err(io::Error::other)?;
-        Ok(Self { node, advertised })
+        let config = NodeConfig::new(TransportConfig::new(carrier, identity));
+        // With no parent policy, Relay is the namespace root. With one, it is
+        // that Relay's child, pinned to the parent's certificate-derived PID
+        // and reached at its UDP address. Start its transport, namespace
+        // service, and child listener.
+        let config = match carriers.parent_config() {
+            Some(parent) => config.with_parent(parent),
+            None => config,
+        };
+        let node = Node::create(config).map_err(io::Error::other)?;
+        Ok(Self {
+            node,
+            advertised,
+            addresses,
+        })
+    }
+
+    /// Returns the addresses Relay reports at startup: its UDP address first
+    /// when it has one, then its listen addresses.
+    pub(crate) fn addresses(&self) -> &[String] {
+        &self.addresses
     }
 
     /// Forwards traffic until `stop` completes.
@@ -435,7 +447,11 @@ impl Relay {
     where
         F: Future<Output = ()> + Send,
     {
-        let Self { node, advertised } = self;
+        let Self {
+            node,
+            advertised,
+            addresses: _,
+        } = self;
         stop.await;
         // Stop forwarding and wait for every node-owned task.
         node.shutdown();
@@ -478,20 +494,13 @@ impl Bob {
     /// Bob has no listening address: he opens the outbound parent connection
     /// to `parent` and later accepts Alice's end-to-end streams through that
     /// link. Returning does not require Relay to be listening yet.
-    pub(crate) fn start(
+    pub(crate) async fn start(
         identity: QuicIdentity,
-        parent_pid: Pid,
-        parent: VsockDialAddr,
+        parent: Parent<HostDialAddr>,
         alice: Pid,
     ) -> io::Result<Self> {
-        // ParentLink pins Relay's authenticated PID to the address Bob dials.
-        let (node, advertised) = create_node(
-            identity,
-            ParentLink {
-                pid: parent_pid,
-                address: parent,
-            },
-        )?;
+        // `parent` pins Relay's authenticated PID to the address Bob dials.
+        let (node, advertised) = create_node(identity, parent).await?;
         // Retain Alice's PID separately from the Relay parent policy: Relay is
         // the routing parent, while Alice is the authenticated application peer.
         Ok(Self {
@@ -640,12 +649,19 @@ pub(crate) fn stop_signal() -> io::Result<impl Future<Output = ()>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicU64;
     use std::sync::atomic::Ordering;
 
+    use chrysalis::GuestListeners;
+    use chrysalis::PidPrefix;
     use chrysalis::UnixSocketPath;
+    use chrysalis::VsockDatagramAddr;
+    use chrysalis::VsockDialAddr;
+    use chrysalis::VsockListenAddr;
+    use chrysalis::VsockNodeName;
     use tokio::sync::oneshot;
 
     use super::*;
@@ -673,12 +689,38 @@ mod tests {
         UnixSocketPath::try_from(path).expect("socket path")
     }
 
+    /// Relay as a child's parent: `pid`, dialled at the Unix stream `path`.
+    fn relay_parent(pid: Pid, path: &std::path::Path) -> Parent<HostDialAddr> {
+        let address = HostDialAddr::try_from(VsockDialAddr::UnixStream(unix_stream(path)))
+            .expect("a Unix stream stands in for the host");
+        Parent::try_new(pid, address).expect("Relay's PID can be a parent")
+    }
+
     #[test]
     fn identity_files_are_private_and_never_overwritten() {
-        let dir = test_dir("identities");
-        let identities = write_identities(&dir).expect("write identities");
-        assert_eq!(identities.len(), 3);
-        let original = ["alice", "relay", "bob"].map(|name| {
+        check_identities("identities", ONE_RELAY_ROLES);
+        check_identities("identities-two-relays", TWO_RELAY_ROLES);
+    }
+
+    /// Writes `roles`' bundles and checks there is one per role, in order,
+    /// each with its own PID, private, loadable and never overwritten.
+    fn check_identities<const N: usize>(label: &str, roles: [&'static str; N]) {
+        let dir = test_dir(label);
+        let identities = write_identities(&dir, roles).expect("write identities");
+        assert_eq!(
+            identities
+                .iter()
+                .map(|identity| identity.name)
+                .collect::<Vec<_>>(),
+            roles,
+            "one bundle per role, in the Python program's order"
+        );
+        let pids = identities
+            .iter()
+            .map(|identity| identity.pid)
+            .collect::<HashSet<_>>();
+        assert_eq!(pids.len(), N, "every role has its own PID");
+        let original = roles.map(|name| {
             let path = dir.join(format!("{name}.pem"));
             let metadata = path.metadata().expect("identity metadata");
             assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
@@ -687,12 +729,12 @@ mod tests {
             bundle
         });
         assert_eq!(
-            write_identities(&dir)
+            write_identities(&dir, roles)
                 .expect_err("existing identities must not be overwritten")
                 .kind(),
             io::ErrorKind::AlreadyExists
         );
-        for (name, expected) in ["alice", "relay", "bob"].into_iter().zip(original) {
+        for (name, expected) in roles.into_iter().zip(original) {
             assert_eq!(
                 std::fs::read_to_string(dir.join(format!("{name}.pem"))).expect("reread identity"),
                 expected
@@ -713,27 +755,27 @@ mod tests {
 
         let bob = Bob::start(
             bob_identity,
-            relay_pid,
-            VsockDialAddr::UnixStream(unix_stream(&relay_path)),
+            relay_parent(relay_pid, &relay_path),
             alice_pid,
         )
+        .await
         .expect("start Bob");
         let (stop_bob, bob_stop) = oneshot::channel();
         let bob_task = tokio::spawn(bob.serve(stop(bob_stop)));
 
         let alice_task = tokio::spawn(run_alice(
             alice_identity,
-            relay_pid,
-            VsockDialAddr::UnixStream(unix_stream(&relay_path)),
+            relay_parent(relay_pid, &relay_path),
             bob_pid,
         ));
         assert!(!relay_path.exists(), "Relay must not be listening yet");
 
-        let relay = Relay::start(
-            relay_identity,
-            vec![VsockListenAddr::UnixStream(unix_stream(&relay_path))],
-        )
-        .expect("start Relay");
+        let guests =
+            GuestListeners::try_from(vec![VsockListenAddr::UnixStream(unix_stream(&relay_path))])
+                .expect("one listener");
+        let relay = Relay::start(relay_identity, VmCarriers::LocalOnlyHost { guests })
+            .await
+            .expect("start Relay");
         let (stop_relay, relay_stop) = oneshot::channel();
         let relay_task = tokio::spawn(relay.serve(stop(relay_stop)));
 

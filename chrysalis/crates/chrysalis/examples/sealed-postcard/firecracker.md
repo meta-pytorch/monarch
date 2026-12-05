@@ -118,6 +118,8 @@ The control pane reports each stage as the demo:
      --listen "vsock:unix:$sealed_postcard_dir/b/v.sock_5001"
    ```
 
+   Relay prints one `relay address` line for each `--listen` address;
+
 3. boots VM A, whose agent runs Alice:
 
    ```sh
