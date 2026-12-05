@@ -179,7 +179,7 @@ monarch_bootstrap = "monarch._src.actor.bootstrap_main:invoke_main"
 monarch-dashboard = "monarch.monarch_dashboard.__main__:main"
 
 [tool.setuptools]
-packages = {find = {where = ["python"]}}
+packages = {find = {where = ["python"], exclude = ["examples", "examples.*"]}}
 
 [tool.setuptools.package-dir]
 "" = "python"
