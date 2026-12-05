@@ -1952,6 +1952,24 @@ pub(crate) mod tls {
     use rustls::ClientConfig;
     use rustls::RootCertStore;
     use rustls::ServerConfig;
+    #[cfg(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        target_os = "macos",
+        target_os = "windows"
+    ))]
+    use rustls::crypto::aws_lc_rs as crypto_provider;
+    #[cfg(not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        target_os = "macos",
+        target_os = "windows"
+    )))]
+    use rustls::crypto::ring as crypto_provider;
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::PrivateKeyDer;
     use rustls::pki_types::ServerName;
@@ -2032,9 +2050,9 @@ pub(crate) mod tls {
     }
 
     fn install_default_crypto_provider() {
-        // Ensure ring is installed as the process-level crypto provider.
+        // Ensure a process-level crypto provider is installed.
         // No-op when already installed (e.g. under Buck with native-tls).
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crypto_provider::default_provider().install_default();
     }
 
     /// Creates a Rustls server config using certificates from the provided PEM bundle.
@@ -2348,9 +2366,9 @@ u19txmtkiMEH+aNmekk=
 
         #[async_timed_test(timeout_secs = 30)]
         async fn test_tls_basic() {
-            // Ensure ring is installed as the default crypto provider
+            // Ensure a default crypto provider is installed
             // (no-op if already installed, e.g. under Buck with native-tls).
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
 
             // Set up TLS config using the standard override pattern
             let config = hyperactor_config::global::lock();
@@ -2391,7 +2409,7 @@ u19txmtkiMEH+aNmekk=
 
         #[async_timed_test(timeout_secs = 30)]
         async fn test_quic_basic() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
 
             let config = hyperactor_config::global::lock();
             let _guard_cert =
@@ -2413,7 +2431,7 @@ u19txmtkiMEH+aNmekk=
 
         #[async_timed_test(timeout_secs = 30)]
         async fn test_quic_unordered_basic() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
 
             let config = hyperactor_config::global::lock();
             let _guard_cert =
@@ -2441,7 +2459,7 @@ u19txmtkiMEH+aNmekk=
 
         #[async_timed_test(timeout_secs = 30)]
         async fn test_tls_multiple_messages() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
 
             // Set up TLS config using the standard override pattern
             let config = hyperactor_config::global::lock();
@@ -2519,9 +2537,9 @@ u19txmtkiMEH+aNmekk=
 
         #[test]
         fn test_tls_acceptor_creation() {
-            // Ensure ring is installed as the default crypto provider
+            // Ensure a default crypto provider is installed
             // (no-op if already installed, e.g. under Buck with native-tls).
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
 
             // Set up TLS config using the standard override pattern
             let config = hyperactor_config::global::lock();
@@ -2538,9 +2556,9 @@ u19txmtkiMEH+aNmekk=
 
         #[test]
         fn test_tls_connector_creation() {
-            // Ensure ring is installed as the default crypto provider
+            // Ensure a default crypto provider is installed
             // (no-op if already installed, e.g. under Buck with native-tls).
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
 
             // Set up TLS config using the standard override pattern
             let config = hyperactor_config::global::lock();

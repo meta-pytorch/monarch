@@ -10,6 +10,24 @@ use std::fs::File;
 use std::net::SocketAddr;
 use std::os::fd::OwnedFd;
 
+#[cfg(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos",
+    target_os = "windows"
+))]
+use rustls::crypto::aws_lc_rs as crypto_provider;
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    target_os = "macos",
+    target_os = "windows"
+)))]
+use rustls::crypto::ring as crypto_provider;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
@@ -2596,7 +2614,7 @@ fn spawn_silent_quic_server(addr: SocketAddr) -> u16 {
             .build()
             .expect("silent server runtime");
         rt.block_on(async move {
-            let _ = quinn::rustls::crypto::ring::default_provider().install_default();
+            let _ = crypto_provider::default_provider().install_default();
             let dir = cert_dir();
             let cert_data = std::fs::read(dir.join("cert.pem")).expect("read cert");
             let key_data = std::fs::read(dir.join("key.pem")).expect("read key");
