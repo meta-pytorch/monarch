@@ -48,6 +48,13 @@
 //! - **UDA-4 (binary-encoding).** Converting a peer address to a [`DatagramAddr`]
 //!   uses the same `udp` byte format that [`UdpSocket`] reads for send
 //!   destinations and writes when reporting the source of a received datagram.
+//! - **UDA-5 (endpoint-bind).** A [`UdpEndpointBind`] has a specific IP and any
+//!   port. Parsing text and converting a [`SocketAddr`] use the same check,
+//!   which treats IPv4-mapped wildcards as unspecified, so binding one keeps a
+//!   specific IP and its bound address is a [`UdpDatagramAddr`].
+//! - **UDA-6 (endpoint-bind-text).** Formatting a [`UdpEndpointBind`] and
+//!   parsing it back preserves the IP, port, and IPv6 scope ID. Text omits IPv6
+//!   flow information, so parsing sets it to zero.
 
 use std::io;
 use std::io::IoSliceMut;
@@ -74,7 +81,8 @@ use crate::shutdown::ShutdownState;
 ///
 /// A peer endpoint requires a specific IP and a nonzero port (UDA-1).
 /// Bind requests use [`SocketAddr`], where a wildcard can bind all local
-/// addresses and port 0 lets the system choose a port.
+/// addresses and port 0 lets the system choose a port. A bind whose bound
+/// address the node advertises is a [`UdpEndpointBind`].
 ///
 /// The text form starts with `udp://`. In `udp://127.0.0.1:5001`,
 /// the address points back to the host that sends to it. IPv6 addresses go
@@ -195,6 +203,105 @@ pub enum ParseUdpDatagramAddrError {
         /// Which part of the address was rejected.
         #[source]
         source: UdpDatagramAddrError,
+    },
+}
+
+/// A UDP bind request for a node that advertises its socket's bound address.
+///
+/// The IP must be specific (UDA-5). Port 0 lets the system choose a port.
+/// If Bob binds `127.0.0.1:0` and gets port 5001, he reads
+/// `127.0.0.1:5001` from [`UdpSocket::address`], converts it to a
+/// [`UdpDatagramAddr`], and advertises `udp://127.0.0.1:5001` to peers on
+/// the same host.
+///
+/// The bind request is written `ip:port`, with IPv6 addresses in brackets.
+/// Use a plain [`SocketAddr`] when binding a wildcard and learning the
+/// advertised address separately.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, derive_more::Display)]
+pub struct UdpEndpointBind(SocketAddr);
+
+impl UdpEndpointBind {
+    /// Returns the address to bind.
+    pub const fn socket_addr(self) -> SocketAddr {
+        self.0
+    }
+}
+
+impl TryFrom<SocketAddr> for UdpEndpointBind {
+    /// The rejected socket address.
+    type Error = UdpEndpointBindError;
+
+    /// Converts a socket address to an endpoint bind (UDA-5).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UdpEndpointBindError::UnspecifiedIp`] for a wildcard IP,
+    /// including `::ffff:0.0.0.0`.
+    fn try_from(address: SocketAddr) -> Result<Self, Self::Error> {
+        // UDA-5: the canonical form counts `::ffff:0.0.0.0`, which Linux binds
+        // as the IPv4 wildcard.
+        if address.ip().to_canonical().is_unspecified() {
+            return Err(UdpEndpointBindError::UnspecifiedIp(address));
+        }
+        Ok(Self(address))
+    }
+}
+
+impl FromStr for UdpEndpointBind {
+    /// The rejected text and why it could not be parsed as an endpoint bind.
+    type Err = ParseUdpEndpointBindError;
+
+    /// Parses an endpoint bind such as `127.0.0.1:0` (UDA-5, UDA-6).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseUdpEndpointBindError::InvalidSocketAddr`] if the text is
+    /// not a [`SocketAddr`]. If the address has a wildcard IP,
+    /// [`ParseUdpEndpointBindError::Rejected`] carries the error from
+    /// `TryFrom<SocketAddr>`.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let address = SocketAddr::from_str(text).map_err(|source| {
+            ParseUdpEndpointBindError::InvalidSocketAddr {
+                text: text.to_owned(),
+                source,
+            }
+        })?;
+        Self::try_from(address).map_err(|source| ParseUdpEndpointBindError::Rejected {
+            text: text.to_owned(),
+            source,
+        })
+    }
+}
+
+/// Why a [`SocketAddr`] is not a [`UdpEndpointBind`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum UdpEndpointBindError {
+    /// The IP is unspecified in canonical form, so the bound address would
+    /// name no host.
+    #[error("UDP bind {0} must name a specific IP")]
+    UnspecifiedIp(SocketAddr),
+}
+
+/// Why text is not a [`UdpEndpointBind`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ParseUdpEndpointBindError {
+    /// The text is not an IP and port.
+    #[error("UDP bind {text:?} does not name an IP and port")]
+    InvalidSocketAddr {
+        /// The rejected text.
+        text: String,
+        /// Why the socket address did not parse.
+        #[source]
+        source: AddrParseError,
+    },
+    /// The address is not one a node can advertise.
+    #[error("UDP bind {text:?} is not an endpoint bind")]
+    Rejected {
+        /// The rejected text.
+        text: String,
+        /// Which part of the address was rejected.
+        #[source]
+        source: UdpEndpointBindError,
     },
 }
 
@@ -491,6 +598,11 @@ mod tests {
     //        structural, both use `udp_addr`;
     //        round_trip_preserves_boundaries_and_source_addresses replies to
     //        a received source
+    // UDA-5: udp_endpoint_bind_accepts_specific_ips_with_any_port,
+    //        udp_endpoint_bind_rejects_unspecified_ips,
+    //        udp_endpoint_bind_binds_an_endpoint
+    // UDA-6: udp_endpoint_bind_accepts_specific_ips_with_any_port,
+    //        udp_endpoint_bind_text_drops_flow_information
 
     fn udp_datagram_addr(text: &str) -> crate::UdpDatagramAddr {
         crate::UdpDatagramAddr::try_from(text.parse::<SocketAddr>().expect("parse socket address"))
@@ -602,6 +714,113 @@ mod tests {
             .expect("no datagram arrived at the UDP endpoint")
             .expect("receive at UDP endpoint");
         assert_eq!(&buffer[..len], b"endpoint");
+    }
+
+    // UDA-5, UDA-6: a specific IP with port 0 or a nonzero port is accepted
+    // by both constructors, which agree, and its text round-trips.
+    #[test]
+    fn udp_endpoint_bind_accepts_specific_ips_with_any_port() {
+        for text in [
+            "127.0.0.1:0",
+            "127.0.0.1:5001",
+            "[::1]:0",
+            "[::1]:5001",
+            "[fe80::1%7]:0",
+            "[fe80::1%7]:5001",
+        ] {
+            let address = text.parse::<SocketAddr>().expect("parse socket address");
+            let bind = crate::UdpEndpointBind::try_from(address)
+                .expect("a specific IP with any port is an endpoint bind");
+            assert_eq!(bind.socket_addr(), address);
+            assert_eq!(
+                text.parse::<crate::UdpEndpointBind>()
+                    .expect("parse endpoint bind"),
+                bind
+            );
+            assert_eq!(bind.to_string(), text, "the text form is a plain ip:port");
+            assert_eq!(
+                bind.to_string()
+                    .parse::<crate::UdpEndpointBind>()
+                    .expect("reparse endpoint bind"),
+                bind
+            );
+        }
+    }
+
+    // UDA-6: the text form carries the scope ID but not flow information.
+    #[test]
+    fn udp_endpoint_bind_text_drops_flow_information() {
+        let ip = "fe80::1".parse().expect("parse IPv6 address");
+        let bind = crate::UdpEndpointBind::try_from(SocketAddr::V6(SocketAddrV6::new(ip, 0, 9, 7)))
+            .expect("construct IPv6 endpoint bind");
+        let reparsed = bind
+            .to_string()
+            .parse::<crate::UdpEndpointBind>()
+            .expect("reparse endpoint bind");
+        assert_eq!(
+            reparsed.socket_addr(),
+            SocketAddr::V6(SocketAddrV6::new(ip, 0, 0, 7))
+        );
+    }
+
+    // UDA-5: a wildcard IP, IPv4-mapped included, is rejected by both
+    // constructors with the same source; malformed text is rejected as such.
+    // Every message names the rejected address or text.
+    #[test]
+    fn udp_endpoint_bind_rejects_unspecified_ips() {
+        use crate::ParseUdpEndpointBindError;
+        use crate::UdpEndpointBindError;
+
+        for text in ["0.0.0.0:0", "[::]:0", "[::ffff:0.0.0.0]:0", "0.0.0.0:5001"] {
+            let address = text.parse::<SocketAddr>().expect("parse socket address");
+            let error =
+                crate::UdpEndpointBind::try_from(address).expect_err("a wildcard bind is rejected");
+            assert_eq!(error, UdpEndpointBindError::UnspecifiedIp(address));
+            assert!(error.to_string().contains(&address.to_string()), "{error}");
+            assert!(error.to_string().contains("specific IP"), "{error}");
+
+            let error = text
+                .parse::<crate::UdpEndpointBind>()
+                .expect_err("wildcard bind text is rejected");
+            assert_eq!(
+                error,
+                ParseUdpEndpointBindError::Rejected {
+                    text: text.to_owned(),
+                    source: UdpEndpointBindError::UnspecifiedIp(address),
+                }
+            );
+            assert!(error.to_string().contains(text), "{error}");
+        }
+        for text in ["bogus", "127.0.0.1", "udp://127.0.0.1:0"] {
+            let error = text
+                .parse::<crate::UdpEndpointBind>()
+                .expect_err("text that is not an IP and port is rejected");
+            assert!(
+                matches!(
+                    &error,
+                    ParseUdpEndpointBindError::InvalidSocketAddr { text: rejected, .. }
+                        if rejected == text
+                ),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains(text), "{error}");
+        }
+    }
+
+    // UDA-5: binding an endpoint bind with port 0 keeps its specific IP and
+    // gets a nonzero port, so the bound address is a peer endpoint.
+    #[tokio::test]
+    async fn udp_endpoint_bind_binds_an_endpoint() {
+        let bind = "127.0.0.1:0"
+            .parse::<crate::UdpEndpointBind>()
+            .expect("parse endpoint bind");
+        let socket = UdpSocket::bind(bind.socket_addr())
+            .await
+            .expect("bind UDP socket");
+        let endpoint = crate::UdpDatagramAddr::try_from(socket.address())
+            .expect("bound address is an endpoint");
+        assert_eq!(endpoint.socket_addr().ip(), bind.socket_addr().ip());
+        assert_ne!(endpoint.socket_addr().port(), 0, "the system chose a port");
     }
 
     // UDA-1: each rejection, on its own input, from both constructors; every

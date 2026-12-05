@@ -117,7 +117,6 @@
 use std::borrow::Cow;
 use std::fmt::Display;
 use std::io;
-use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -140,6 +139,7 @@ use chrysalis::SendStream;
 use chrysalis::Stream;
 use chrysalis::TransportConfig;
 use chrysalis::UdpDatagramAddr;
+use chrysalis::UdpEndpointBind;
 use chrysalis::UdpSocket;
 use chrysalis::VsockDatagramAddr;
 use chrysalis::VsockDatagramSocket;
@@ -444,7 +444,7 @@ fn parent_namespace(pid: PyPid, address: DatagramAddr) -> PyResult<NamespaceConf
 struct PyUdpCarrier {
     /// Requested local IP and port. The IP is specific; port 0 asks the system
     /// to choose an available port.
-    bind: SocketAddr,
+    bind: UdpEndpointBind,
 }
 
 #[pymethods]
@@ -458,17 +458,10 @@ impl PyUdpCarrier {
     #[pyo3(signature = (bind = DEFAULT_UDP_BIND))]
     fn new(bind: &str) -> PyResult<Self> {
         // CPY-3, CPY-7: other nodes can't reach an unspecified IP.
-        let bind = SocketAddr::from_str(bind).map_err(|error| {
-            PyValueError::new_err(format!("{bind:?} is not an IP and port: {error}"))
-        })?;
-        // The canonical form counts `::ffff:0.0.0.0`, which Linux binds as
-        // the IPv4 wildcard.
-        if bind.ip().to_canonical().is_unspecified() {
-            return Err(PyValueError::new_err(format!(
-                "a UDP carrier binds a specific IP, not {}",
-                bind.ip()
-            )));
-        }
+        // `UdpEndpointBind` counts `::ffff:0.0.0.0`, which Linux binds as the
+        // IPv4 wildcard.
+        let bind =
+            UdpEndpointBind::from_str(bind).map_err(|error| value_error_with_causes(&error))?;
         Ok(Self { bind })
     }
 }
@@ -534,7 +527,8 @@ impl OneCarrier {
     fn bind_transport(&self, identity: QuicIdentity) -> PyResult<(TransportConfig, Vec<String>)> {
         match self {
             Self::Udp(udp) => {
-                let socket = std::net::UdpSocket::bind(udp.bind).map_err(chrysalis_error)?;
+                let socket =
+                    std::net::UdpSocket::bind(udp.bind.socket_addr()).map_err(chrysalis_error)?;
                 let local = socket.local_addr().map_err(chrysalis_error)?;
                 let address = UdpDatagramAddr::try_from(local).map_err(chrysalis_error)?;
                 // CPY-9: a routed UDP transport forwards PID-routed packets for
@@ -558,7 +552,7 @@ impl OneCarrier {
                 // The bind completes at once; `block_on` only supplies the
                 // runtime whose reactor the socket registers with.
                 let socket = get_runtime()
-                    .block_on(UdpSocket::bind(udp.bind))
+                    .block_on(UdpSocket::bind(udp.bind.socket_addr()))
                     .map_err(chrysalis_error)?;
                 let address =
                     UdpDatagramAddr::try_from(socket.address()).map_err(chrysalis_error)?;
