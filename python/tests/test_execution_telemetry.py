@@ -13,7 +13,7 @@ import time
 from monarch._src.job.execution_history import ExecutionRecorder
 from monarch._src.job.telemetry_actor import TelemetryActor
 from monarch._src.job.telemetry_ingest import telemetry_socket_dir
-from monarch.actor import endpoint, HostMesh
+from monarch.actor import endpoint, HostMesh, ProcMesh
 from monarch.distributed_telemetry.engine import QueryEngine
 from monarch.job import ProcessJob
 
@@ -29,9 +29,24 @@ class ExecutionTelemetryRoot(TelemetryActor):
         )
 
 
+def _stop_then_kill(
+    job: ProcessJob, procs: ProcMesh | None, namespaces: list[str]
+) -> None:
+    """Stop the procs this client owns, then kill the job, even if the stop
+    fails. Meshes still owned when the job dies report their hosts as lost."""
+    try:
+        if procs is not None:
+            procs.stop().get(timeout=10.0)
+    finally:
+        job.kill()
+        for namespace in namespaces:
+            shutil.rmtree(telemetry_socket_dir(namespace), ignore_errors=True)
+
+
 def test_worker_local_command_records_are_queryable() -> None:
     created_ns = time.time_ns()
     job = ProcessJob({"workers": 1})
+    procs = None
     root = None
     namespaces = []
     try:
@@ -91,6 +106,4 @@ def test_worker_local_command_records_are_queryable() -> None:
             if root is not None:
                 root.stop_worker_collectors.call_one().get()
         finally:
-            job.kill()
-            for namespace in namespaces:
-                shutil.rmtree(telemetry_socket_dir(namespace), ignore_errors=True)
+            _stop_then_kill(job, procs, namespaces)

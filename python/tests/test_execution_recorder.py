@@ -89,8 +89,13 @@ def test_arrow_frames_capture_rank_failure_and_finish_after_heartbeats(
         {"host": 0, "gpu": 1},
         {"returncode": -9, "stdout": "", "stderr": "failed"},
     )
-    time.sleep(0.04)
-    recorder.finish(137)
+    try:
+        # The first running report plus at least one heartbeat.
+        wait_until(
+            lambda: sum(table == "execution_status_events" for table, _ in frames) >= 2
+        )
+    finally:
+        recorder.finish(137)
     recorder.finish(0)
     assert done.wait(3)
     events = [
