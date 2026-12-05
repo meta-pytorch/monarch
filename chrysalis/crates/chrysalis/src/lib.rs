@@ -106,6 +106,7 @@ pub use chrysalis_transport::LinkLocalMux;
 pub use chrysalis_transport::LinkLocalProtocol;
 pub use chrysalis_transport::LinkLocalProtocolId;
 pub use chrysalis_transport::ParseUdpDatagramAddrError;
+pub use chrysalis_transport::ParseUdpEndpointBindError;
 #[cfg(unix)]
 pub use chrysalis_transport::ParseUnixDatagramAddrError;
 pub use chrysalis_transport::QuicConfig;
@@ -126,6 +127,8 @@ pub use chrysalis_transport::Stream;
 pub use chrysalis_transport::SwitchSocket;
 pub use chrysalis_transport::UdpDatagramAddr;
 pub use chrysalis_transport::UdpDatagramAddrError;
+pub use chrysalis_transport::UdpEndpointBind;
+pub use chrysalis_transport::UdpEndpointBindError;
 pub use chrysalis_transport::UdpSocket;
 #[cfg(unix)]
 pub use chrysalis_transport::UnixDatagramAddr;

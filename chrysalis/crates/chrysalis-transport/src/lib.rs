@@ -60,8 +60,11 @@ pub use socket_set::DatagramSocketSet;
 pub use switch::DatagramSwitch;
 pub use switch::SwitchSocket;
 pub use udp::ParseUdpDatagramAddrError;
+pub use udp::ParseUdpEndpointBindError;
 pub use udp::UdpDatagramAddr;
 pub use udp::UdpDatagramAddrError;
+pub use udp::UdpEndpointBind;
+pub use udp::UdpEndpointBindError;
 pub use udp::UdpSocket;
 #[cfg(unix)]
 pub use unix::ParseUnixDatagramAddrError;

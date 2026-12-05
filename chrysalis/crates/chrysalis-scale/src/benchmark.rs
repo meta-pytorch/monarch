@@ -48,6 +48,7 @@ use chrysalis::ReceiveStatus;
 use chrysalis::ResolveConsistency;
 use chrysalis::TransportConfig;
 use chrysalis::UdpDatagramAddr;
+use chrysalis::UdpEndpointBind;
 use chrysalis::UdpSocket;
 use chrysalis::UnixDatagramAddr;
 use chrysalis::UnixDatagramSocket;
@@ -306,47 +307,23 @@ enum CarrierAddr {
 }
 
 mod worker_bind {
-    use std::net::SocketAddr;
     use std::str::FromStr;
 
     use anyhow::Context;
+    use chrysalis::ParseUdpEndpointBindError;
     use chrysalis::UdpDatagramAddr;
+    use chrysalis::UdpEndpointBind;
     use chrysalis::UnixDatagramAddr;
 
-    /// A worker's UDP bind request.
-    ///
-    /// The IP is specific, so the address the worker binds is an endpoint its
-    /// peers can send to; port 0 asks the system to choose one. Its only
-    /// constructor is `TryFrom<SocketAddr>`, for parsed and computed binds
-    /// alike.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq, derive_more::Display)]
-    pub(super) struct UdpBind(SocketAddr);
-
-    impl UdpBind {
-        pub(super) const fn socket_addr(self) -> SocketAddr {
-            self.0
-        }
-    }
-
-    impl TryFrom<SocketAddr> for UdpBind {
-        type Error = anyhow::Error;
-
-        fn try_from(address: SocketAddr) -> anyhow::Result<Self> {
-            // The canonical form counts `::ffff:0.0.0.0`, which Linux binds as
-            // the IPv4 wildcard.
-            anyhow::ensure!(
-                !address.ip().to_canonical().is_unspecified(),
-                "UDP worker bind {address} has an unspecified IP"
-            );
-            Ok(Self(address))
-        }
-    }
-
     /// The carrier a worker binds, written into its `--bind` argument.
+    ///
+    /// A UDP worker binds a specific IP, so the address it binds is an
+    /// endpoint its peers can send to; port 0 asks the system to choose one.
+    /// [`UdpEndpointBind`] enforces that for parsed and computed binds alike.
     #[derive(Clone, Debug, Eq, PartialEq, derive_more::Display)]
     pub(super) enum WorkerBind {
         #[display("{}{_0}", UdpDatagramAddr::PREFIX)]
-        Udp(UdpBind),
+        Udp(UdpEndpointBind),
         #[display("{_0}")]
         Unix(UnixDatagramAddr),
     }
@@ -356,10 +333,12 @@ mod worker_bind {
 
         fn from_str(value: &str) -> anyhow::Result<Self> {
             if let Some(address) = value.strip_prefix(UdpDatagramAddr::PREFIX) {
-                let address = address
-                    .parse::<SocketAddr>()
-                    .context("invalid UDP address")?;
-                return UdpBind::try_from(address).map(Self::Udp);
+                return match address.parse::<UdpEndpointBind>() {
+                    Ok(bind) => Ok(Self::Udp(bind)),
+                    // A parsed wildcard reports the same error as a computed one.
+                    Err(ParseUdpEndpointBindError::Rejected { source, .. }) => Err(source.into()),
+                    Err(error) => Err(error).context("invalid UDP address"),
+                };
             }
             if value.starts_with(UnixDatagramAddr::PREFIX) {
                 return Ok(Self::Unix(value.parse()?));
@@ -373,7 +352,6 @@ mod worker_bind {
     }
 }
 
-use worker_bind::UdpBind;
 use worker_bind::WorkerBind;
 
 #[derive(Debug)]
@@ -530,7 +508,7 @@ async fn run_mode(args: RunArgs, database_dir: Option<PathBuf>) -> Result<()> {
     );
     let root_address = UdpDatagramAddr::try_from(resolve_ipv6(&hosts[0], args.port).await?)
         .context("qualify the root UDP endpoint")?;
-    let local_bind_address = UdpBind::try_from(resolve_ipv6(&local_hostname, 0).await?)?;
+    let local_bind_address = UdpEndpointBind::try_from(resolve_ipv6(&local_hostname, 0).await?)?;
     let task = Arc::new(TaskMetadata {
         id: task_id,
         handle: mast_task_handle(task_id),
@@ -2264,6 +2242,7 @@ pub(crate) fn same_hostname(left: &str, right: &str) -> bool {
 mod tests {
     use chrysalis::DatagramSocket;
     use chrysalis::QuicIdentity;
+    use chrysalis::UdpEndpointBindError;
     use rcgen::BasicConstraints;
     use rcgen::CertificateParams;
     use rcgen::CertifiedIssuer;
@@ -2482,7 +2461,7 @@ mod tests {
 
     #[test]
     fn flat_udp_worker_binds_keep_port_zero_through_bind_text() {
-        let bind = UdpBind::try_from("[::1]:0".parse::<SocketAddr>().expect("parse bind"))
+        let bind = UdpEndpointBind::try_from("[::1]:0".parse::<SocketAddr>().expect("parse bind"))
             .expect("a specific IP with port 0 is a worker bind");
         assert_eq!(bind.socket_addr().port(), 0);
         assert_eq!(
@@ -2518,15 +2497,18 @@ mod tests {
     fn worker_binds_reject_unspecified_ips_on_both_paths() {
         for text in ["[::]:0", "0.0.0.0:0", "[::ffff:0.0.0.0]:0"] {
             let address = text.parse::<SocketAddr>().expect("parse bind");
-            let computed = UdpBind::try_from(address)
-                .expect_err("a computed wildcard bind is rejected")
-                .to_string();
+            let computed = UdpEndpointBind::try_from(address)
+                .expect_err("a computed wildcard bind is rejected");
             let parsed = format!("udp://{text}")
                 .parse::<WorkerBind>()
-                .expect_err("a parsed wildcard bind is rejected")
-                .to_string();
-            assert_eq!(computed, parsed);
-            assert!(computed.contains("unspecified IP"), "{computed}");
+                .expect_err("a parsed wildcard bind is rejected");
+            // The parsed path carries the same typed error, address included,
+            // not only the same text.
+            assert_eq!(
+                parsed.downcast_ref::<UdpEndpointBindError>(),
+                Some(&computed)
+            );
+            assert!(computed.to_string().contains("specific IP"), "{computed}");
         }
     }
 
