@@ -925,5 +925,7 @@ def gather_mount(
 
         with gather_mount(host_mesh, "/var/log/training", "/mnt/logs") as m:
             subprocess.run(["tail", "-f", "/mnt/logs/machine_0/train.log"])
+
+    See :doc:`/gather-mount` for a guide.
     """
     return GatherMount(host_mesh, remote_mount_point, local_mount_point)

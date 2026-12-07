@@ -7,6 +7,9 @@
 | **Getting Started Tutorial** | `docs/source/examples/getting_started.py` |
 | **Actors Complete Guide** | `docs/source/actors.md` |
 | **Cookbook** (task-oriented recipes) | `docs/source/cookbook.md` (snippets from `python/tests/test_cookbook.py`) |
+| **DevX** (features for faster iteration) | `docs/source/devx.md` |
+| **Remote Mount** (serve local code on workers) | `docs/source/remote-mount.md` |
+| **Gather Mount** (read worker files and logs locally) | `docs/source/gather-mount.md` |
 | **Debugging Guide** | `docs/source/examples/debugging.py` |
 | **Installation** | `docs/source/installation.md` |
 

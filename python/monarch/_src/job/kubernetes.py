@@ -92,7 +92,7 @@ class ImageSpec:
         ImageSpec("ghcr.io/meta-pytorch/monarch:latest",
                   resources={"nvidia.com/gpu": 4})
 
-        # With the FUSE device required by RemoteMount
+        # With the FUSE device required by remote mounts
         ImageSpec("ghcr.io/meta-pytorch/monarch:latest", enable_fuse=True)
 
         # With memory-backed shared memory for NCCL
@@ -109,7 +109,7 @@ class ImageSpec:
     <https://kubernetes.io/docs/concepts/security/pod-security-admission/>`_
     must allow privileged containers in the worker namespace, and its worker
     nodes must provide ``/dev/fuse``. The option defaults to ``False`` and does
-    not affect jobs that do not need FUSE.
+    not affect jobs that do not need FUSE. See :doc:`/remote-mount`.
     """
 
     image: str
@@ -322,7 +322,7 @@ class KubernetesJob(JobTrait):
                 pods of attach-only meshes need the same environment
                 variables (``HYPERACTOR_FORCE_FILE_LOG=true`` and
                 ``HYPERACTOR_MESH_ENABLE_FILE_CAPTURE=true``) from whoever
-                creates them. Example::
+                creates them. See :doc:`/gather-mount`. Example::
 
                     job = KubernetesJob("ns", capture_worker_logs=True)
                     job.add_mesh("workers", 2, image_spec=ImageSpec("img"))

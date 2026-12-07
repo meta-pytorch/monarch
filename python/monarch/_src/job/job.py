@@ -793,7 +793,8 @@ class JobTrait(ABC):
 
         This is configuration-only — no mount is established immediately.
         The mount is applied (and re-applied on reconnect) on the next call
-        to :meth:`state`.
+        to :meth:`state`. See :doc:`/remote-mount` for how the mount works
+        and what workers need.
 
         Args:
             source: Local directory path to mount.
@@ -823,7 +824,8 @@ class JobTrait(ABC):
 
         This is configuration-only — no mount is established immediately.
         The mount is applied (and re-applied on reconnect) on the next call
-        to :meth:`state`.
+        to :meth:`state`. See :doc:`/gather-mount` for how the mount works,
+        including reading worker logs.
 
         Args:
             remote_mount_point: Path on workers to expose. The token
