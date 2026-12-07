@@ -123,6 +123,7 @@ html_favicon = "_static/torch-monarch-icons.svg"
 html_css_files = ["custom.css"]
 
 html_sidebars = {
+    "index": [],
     "generated/examples/getting_started": [],
     "rust-api": [],
     "installation": [],
