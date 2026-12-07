@@ -91,6 +91,121 @@ forward, and stop the actor to close every forward it started.
 
 forward
 
+# File Mounts
+
+`JobTrait.remote_mount()` serves a local directory on every worker of a
+job. Declare it before calling `state()`; the job's sidecar keeps the mount
+open between runs, and each `state()` call refreshes it. See the
+[Remote Mount](../remote-mount.html) guide for how it works and what workers need.
+
+To mount a directory on a host mesh without a job, use `remotemount`
+directly:
+
+monarch.remotemount.remotemount(*host_mesh*, *sourcepath*, *mntpoint=None*)[[source]](../_modules/monarch/remotemount/remotemount.html#remotemount)
+
+Mount a local directory on remote hosts via FUSE, delivered on demand.
+
+The full directory tree (the FUSE meta) ships immediately, small "code"
+files are prefilled, and big libraries/data stream in when a read faults
+them. Each block is delivered down a pipelined broadcast chain sourced by the
+client (client -> w[0] -> ... -> w[N-1]), so the venv crosses the DC boundary once
+and the source egresses ~one copy regardless of worker count.
+`refresh()` advances the freshness fence. See [Remote Mount](../remote-mount.html) for a guide.
+
+*class*monarch.remotemount.remotemount.MountHandler(*host_mesh*, *sourcepath*, *mntpoint=None*)[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler)
+
+Owner-facing handle returned by `remotemount`: a thin wrapper that drives
+the spawned `MountHandlerClient` actor through plain method calls, so callers
+use the same `handler.open()` / `close()` / `refresh()` form as the other
+mount handlers instead of `handler.open.call_one(handler).get()`. The actor
+is the remote surface (the worker FUSEActors call its `enqueue` on a fault);
+this wrapper is the local owner's control surface.
+
+open(*via_gateway=False*)[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler.open)
+
+Spawn the workers, mount, wire the broadcast chain, and deliver the prefill.
+
+`via_gateway` says this caller reaches the workers only through a scheduler
+gateway and so cannot dial the broadcast chain's head; only the caller's job knows
+that. It rides the endpoint call, which already crosses into the client actor's
+own proc, so it needs no constructor argument of its own.
+
+close()[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler.close)
+
+Unmount the workers' FUSE mounts and tear the workers down.
+
+refresh(*sourcepath=None*)[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler.refresh)
+
+Re-sync the live mount to the current source, without unmounting.
+
+`sourcepath` is accepted for the mount-config interface (which calls
+`handler.refresh(handler.sourcepath)`) but is unused - the spawned actor
+already holds its own source path from `open()`.
+
+`JobTrait.gather_mount()` does the reverse: it shows a directory from every
+worker in one local directory, with one subdirectory per host. The job's sidecar
+keeps it mounted between runs. See the [Gather Mount](../gather-mount.html) guide, which also
+covers reading Kubernetes worker logs and `monarch exec` output. Without a
+job, use `gather_mount`:
+
+monarch.gather_mount.gather_mount(*host_mesh*, *remote_mount_point*, *local_mount_point*)[[source]](../_modules/monarch/_src/gather_mount/gather_mount.html#gather_mount)
+
+Mount the file systems of hosts in a Monarch mesh as a local directory.
+
+Uses FUSE on Linux and a read-only NFSv3 loopback server on macOS. The
+macOS server binds only to 127.0.0.1 and is stopped when the mount closes.
+
+The mount is live immediately on return. Use the returned
+`GatherMount` as a context manager to close it automatically, or
+call `close()` explicitly.
+
+Each host in *host_mesh* exposes its `remote_mount_point` as a
+read-only sub-directory of `local_mount_point` named after the host's
+mesh coordinates, e.g. `machine_3_gpu_2`. For a 0-dim mesh (single
+host) files are mounted directly inside `local_mount_point` with no
+sub-directory.
+
+The special token `$SUBDIR` in *remote_mount_point* is replaced on each
+remote host with that host's sub-directory key (e.g. `hosts_0`). Use
+this to serve a different path on each host:
+
+```
+gather_mount(host_mesh, "/data/$SUBDIR/train.log", "/mnt/logs")
+```
+
+Cached files are watched individually via inotify -- no directory scans or
+recursive tree walks. Stat entries are evicted and re-fetched only when
+inotify reports a change for that specific file. Invalidation
+notifications are delivered directly to the local `GatherClientActor`
+endpoint; no thread blocks waiting for events.
+
+Parameters:
+
+- **host_mesh** ([*HostMesh*](monarch.actor.html#monarch.actor.HostMesh)) - A [`HostMesh`](monarch.actor.html#monarch.actor.HostMesh) providing the remote
+hosts. One process per host is spawned internally.
+- **remote_mount_point** ([*str*](https://docs.python.org/3/builtins/stdtypes.html#str)) - The absolute path served from each remote host.
+The token `$SUBDIR` is replaced with the host's mesh-coordinate
+key (e.g. `hosts_0`).
+- **local_mount_point** ([*str*](https://docs.python.org/3/builtins/stdtypes.html#str)) - Local directory path where the filesystem is
+mounted. Created automatically if it does not exist.
+
+Returns:
+
+A `GatherMount` that is already mounted.
+
+Return type:
+
+*GatherMount*
+
+Example:
+
+```
+with gather_mount(host_mesh, "/var/log/training", "/mnt/logs") as m:
+ subprocess.run(["tail", "-f", "/mnt/logs/machine_0/train.log"])
+```
+
+See [Gather Mount](../gather-mount.html) for a guide.
+
 # Job Base Class
 
 All job implementations inherit from `JobTrait`, which defines the core
@@ -228,7 +343,8 @@ Declare a local directory to be mounted on workers via FUSE.
 
 This is configuration-only -- no mount is established immediately.
 The mount is applied (and re-applied on reconnect) on the next call
-to `state()`.
+to `state()`. See [Remote Mount](../remote-mount.html) for how the mount works
+and what workers need.
 
 Parameters:
 
@@ -247,7 +363,8 @@ Declare a remote directory to be mounted locally via gather mount.
 
 This is configuration-only -- no mount is established immediately.
 The mount is applied (and re-applied on reconnect) on the next call
-to `state()`.
+to `state()`. See [Gather Mount](../gather-mount.html) for how the mount works,
+including reading worker logs.
 
 Parameters:
 
@@ -570,7 +687,7 @@ ImageSpec("ghcr.io/meta-pytorch/monarch:latest")
 ImageSpec("ghcr.io/meta-pytorch/monarch:latest",
  resources={"nvidia.com/gpu": 4})
 
-# With the FUSE device required by RemoteMount
+# With the FUSE device required by remote mounts
 ImageSpec("ghcr.io/meta-pytorch/monarch:latest", enable_fuse=True)
 
 # With memory-backed shared memory for NCCL
@@ -586,7 +703,7 @@ Pass the resulting object to `KubernetesJob.add_mesh(image_spec=...)`.
 and mounts the host's `/dev/fuse` device. The cluster's [admission policy](https://kubernetes.io/docs/concepts/security/pod-security-admission/)
 must allow privileged containers in the worker namespace, and its worker
 nodes must provide `/dev/fuse`. The option defaults to `False` and does
-not affect jobs that do not need FUSE.
+not affect jobs that do not need FUSE. See [Remote Mount](../remote-mount.html).
 
 image*: [str](https://docs.python.org/3/builtins/stdtypes.html#str)*
 
