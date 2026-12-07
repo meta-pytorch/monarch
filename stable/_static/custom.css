@@ -13,3 +13,430 @@
 .navbar-header-items__mobile-logo .logo__image {
     max-height: 50px !important;
 }
+
+/* -------------------------------------------------------------------------
+ * Landing page layout & components (scoped via .monarch-* classes)
+ * ------------------------------------------------------------------------- */
+
+:root {
+    --monarch-accent: #de3412;
+    --monarch-accent-hover: #b8290d;
+    --monarch-hero-bg: #f5f6f8;
+    --monarch-hero-dot: rgba(24, 24, 27, 0.085);
+    --monarch-hero-border: #e2e4e9;
+    --monarch-hero-title: #18181b;
+    --monarch-hero-lead: #52525b;
+    --monarch-hero-muted: #52525b;
+    --monarch-hero-eyebrow: #de3412;
+    --monarch-hero-btn-bg: #ffffff;
+    --monarch-hero-btn-border: #d4d4d8;
+    --monarch-hero-btn-hover: #f4f4f5;
+    --monarch-hero-btn-text: #18181b;
+    --monarch-hero-divider: #e4e4e7;
+    --monarch-hero-shadow: 0 4px 20px rgba(0, 0, 0, 0.045);
+    --monarch-hero-code-bg: #18181b;
+    --monarch-hero-code-border: rgba(24, 24, 27, 0.12);
+    --monarch-surface: #fafafa;
+    --monarch-surface-border: #e5e7eb;
+    --monarch-muted: #52525b;
+    --monarch-code-bg: #18181b;
+    --monarch-code-fg: #f4f4f5;
+    --monarch-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+}
+
+html[data-theme="dark"] {
+    --monarch-accent: #f2765d;
+    --monarch-accent-hover: #ff8e77;
+    --monarch-hero-bg: #181c24;
+    --monarch-hero-dot: rgba(255, 255, 255, 0.08);
+    --monarch-hero-border: rgba(255, 255, 255, 0.12);
+    --monarch-hero-title: #ffffff;
+    --monarch-hero-lead: #d4d4d8;
+    --monarch-hero-muted: #a1a1aa;
+    --monarch-hero-eyebrow: #f2765d;
+    --monarch-hero-btn-bg: rgba(255, 255, 255, 0.06);
+    --monarch-hero-btn-border: rgba(255, 255, 255, 0.2);
+    --monarch-hero-btn-hover: rgba(255, 255, 255, 0.12);
+    --monarch-hero-btn-text: #ffffff;
+    --monarch-hero-divider: rgba(255, 255, 255, 0.12);
+    --monarch-hero-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    --monarch-hero-code-bg: #0c0e13;
+    --monarch-hero-code-border: rgba(255, 255, 255, 0.14);
+    --monarch-surface: rgba(255, 255, 255, 0.03);
+    --monarch-surface-border: rgba(255, 255, 255, 0.12);
+    --monarch-muted: #a1a1aa;
+    --monarch-code-bg: #0f1117;
+    --monarch-code-fg: #f4f4f5;
+    --monarch-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+/* Give the landing page generous breathing room when sidebars are hidden */
+.monarch-landing {
+    max-width: 1120px;
+    margin: 0 auto;
+}
+
+/* Hero banner — theme-adaptive architectural dot-grid surface */
+.monarch-hero {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--monarch-hero-bg);
+    background-image: radial-gradient(var(--monarch-hero-dot) 1px, transparent 1px);
+    background-size: 24px 24px;
+    border: 1px solid var(--monarch-hero-border);
+    border-radius: 14px;
+    padding: 3.1rem 2.85rem 2.35rem;
+    margin: 0.5rem 0 2.5rem;
+    box-shadow: var(--monarch-hero-shadow);
+}
+
+.monarch-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: url("torch-monarch-icons.svg");
+    background-repeat: no-repeat;
+    background-position: right 2.75rem center;
+    background-size: 225px auto;
+    opacity: 0.15;
+    pointer-events: none;
+}
+
+.monarch-hero > * {
+    position: relative;
+    z-index: 1;
+}
+
+.monarch-hero-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 650;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--monarch-hero-eyebrow);
+    margin-bottom: 0.9rem;
+}
+
+.monarch-hero h1 {
+    font-size: clamp(2.2rem, 4vw, 3.15rem);
+    font-weight: 750;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    color: var(--monarch-hero-title) !important;
+    margin: 0 0 1.1rem !important;
+    border: none !important;
+    padding: 0 !important;
+    max-width: 760px;
+}
+
+.monarch-hero-lead {
+    font-size: 1.16rem;
+    line-height: 1.6;
+    color: var(--monarch-hero-lead);
+    max-width: 680px;
+    margin: 0 0 1.85rem;
+}
+
+.monarch-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1.75rem;
+}
+
+.monarch-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    background-color: #ee4c2c;
+    color: #ffffff !important;
+    font-weight: 600;
+    font-size: 0.96rem;
+    padding: 0.72rem 1.35rem;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    text-decoration: none !important;
+    transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.monarch-btn-primary:hover {
+    background-color: #d63d1f;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+}
+
+.monarch-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    background-color: transparent;
+    color: var(--pst-color-text-base) !important;
+    font-weight: 600;
+    font-size: 0.95rem;
+    padding: 0.68rem 1.25rem;
+    border-radius: 8px;
+    border: 1px solid var(--monarch-surface-border);
+    text-decoration: none !important;
+    transition: border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.monarch-btn-secondary:hover {
+    border-color: var(--monarch-accent);
+    color: var(--monarch-accent) !important;
+    transform: translateY(-1px);
+}
+
+.monarch-hero .monarch-btn-secondary {
+    background-color: var(--monarch-hero-btn-bg);
+    color: var(--monarch-hero-btn-text) !important;
+    border-color: var(--monarch-hero-btn-border);
+}
+
+.monarch-hero .monarch-btn-secondary:hover {
+    background-color: var(--monarch-hero-btn-hover);
+    border-color: var(--monarch-accent);
+    color: var(--monarch-accent) !important;
+}
+
+.monarch-install-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.85rem 1.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--monarch-hero-divider);
+}
+
+.monarch-install-cmd {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    background: var(--monarch-hero-code-bg);
+    color: var(--monarch-code-fg);
+    border: 1px solid var(--monarch-hero-code-border);
+    font-family: var(--pst-font-family-monospace);
+    font-size: 0.88rem;
+    padding: 0.48rem 0.95rem;
+    border-radius: 7px;
+    user-select: all;
+}
+
+.monarch-install-cmd .monarch-prompt {
+    color: var(--monarch-hero-eyebrow);
+    user-select: none;
+}
+
+.monarch-platform-note {
+    font-size: 0.86rem;
+    color: var(--monarch-hero-muted);
+}
+
+/* Override pytorch_sphinx_theme2's narrow 30% width on .sd-card inside Monarch grids */
+.monarch-grid .sd-container-fluid {
+    max-width: 100% !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+
+.monarch-grid .sd-card {
+    width: 100% !important;
+    max-width: none !important;
+    border: 1px solid var(--monarch-surface-border) !important;
+    border-radius: 10px !important;
+    background-color: var(--monarch-surface);
+    padding: 0.25rem 0.2rem;
+    transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.monarch-grid .sd-card:hover {
+    border-color: var(--monarch-accent) !important;
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+}
+
+.monarch-grid .sd-card-title {
+    font-size: 1.02rem;
+    font-weight: 650;
+    margin-bottom: 0.4rem !important;
+}
+
+.monarch-grid .sd-card-text {
+    font-size: 0.92rem;
+    line-height: 1.5;
+    color: var(--monarch-muted);
+}
+
+/* Non-link pillar cards stay calm on hover */
+.monarch-pillars .sd-card:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: var(--monarch-surface-border) !important;
+}
+
+.monarch-pillars .sd-card:after {
+    display: none !important;
+}
+
+.monarch-pillar-icon {
+    color: var(--monarch-accent);
+    margin-right: 0.45rem;
+}
+
+/* Section spacing */
+.monarch-section {
+    margin-top: 2.75rem;
+}
+
+.monarch-section > h2 {
+    margin-top: 0 !important;
+    margin-bottom: 0.5rem;
+    font-size: 1.55rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+}
+
+.monarch-section-sub {
+    color: var(--monarch-muted);
+    font-size: 0.98rem;
+    margin-bottom: 1.25rem;
+}
+
+/* Tabbed code showcase */
+.monarch-tabs .sd-tab-set {
+    margin-top: 0.75rem;
+}
+
+.monarch-tabs .sd-tab-set > label {
+    font-weight: 600;
+    font-size: 0.92rem;
+    padding: 0.65rem 1.1rem;
+}
+
+.monarch-tabs .sd-tab-set > input:checked + label {
+    color: var(--monarch-accent) !important;
+    border-color: var(--monarch-accent) !important;
+}
+
+.monarch-tabs .sd-tab-content {
+    padding: 0.75rem 1rem 0.25rem !important;
+    border: 1px solid var(--monarch-surface-border) !important;
+    border-radius: 0 10px 10px 10px;
+    background: var(--monarch-surface);
+    box-shadow: none !important;
+}
+
+/* Visual observability showcase */
+.monarch-showcase {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: 2rem;
+    align-items: center;
+    background: var(--monarch-surface);
+    border: 1px solid var(--monarch-surface-border);
+    border-radius: 14px;
+    padding: 2rem;
+    margin-top: 2.75rem;
+}
+
+.monarch-showcase h2 {
+    margin: 0 0 0.75rem !important;
+    font-size: 1.45rem;
+    font-weight: 700;
+    line-height: 1.25;
+    border: none !important;
+}
+
+.monarch-showcase p {
+    color: var(--monarch-muted);
+    font-size: 0.96rem;
+    line-height: 1.6;
+    margin-bottom: 1rem;
+}
+
+.monarch-showcase ul {
+    padding-left: 1.15rem;
+    margin-bottom: 1.35rem;
+    font-size: 0.93rem;
+    color: var(--monarch-muted);
+}
+
+.monarch-showcase ul li {
+    margin-bottom: 0.35rem;
+}
+
+.monarch-showcase-media img {
+    width: 100%;
+    height: auto;
+    border-radius: 10px;
+    border: 1px solid var(--monarch-surface-border);
+    box-shadow: var(--monarch-shadow);
+    display: block;
+}
+
+/* Resource cards (Talks, Blogs, Tutorials) */
+.monarch-resources .sd-card {
+    padding: 0.35rem 0.25rem;
+}
+
+.monarch-resources .sd-card:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: var(--monarch-surface-border) !important;
+}
+
+.monarch-resources .sd-card:after {
+    display: none !important;
+}
+
+.monarch-resources ul {
+    padding-left: 1.1rem;
+    margin-bottom: 0;
+}
+
+.monarch-resources li {
+    font-size: 0.9rem;
+    line-height: 1.45;
+    margin-bottom: 0.55rem;
+}
+
+.monarch-resources li:last-child {
+    margin-bottom: 0;
+}
+
+/* Community / Citation footer band */
+.monarch-footer-band {
+    margin-top: 2.75rem;
+    padding-top: 1.75rem;
+    border-top: 1px solid var(--monarch-surface-border);
+}
+
+.monarch-footer-heading {
+    margin-top: 0 !important;
+    margin-bottom: 0.65rem;
+    font-size: 1.12rem;
+    font-weight: 700;
+}
+
+.monarch-footer-meta {
+    font-size: 0.92rem;
+    color: var(--monarch-muted);
+    line-height: 1.6;
+}
+
+@media (max-width: 900px) {
+    .monarch-hero {
+        padding: 2rem 1.4rem 1.75rem;
+    }
+
+    .monarch-hero::before {
+        display: none;
+    }
+
+    .monarch-showcase {
+        grid-template-columns: 1fr;
+        padding: 1.35rem;
+    }
+}

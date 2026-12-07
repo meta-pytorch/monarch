@@ -34,7 +34,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=6dd86c6c" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -899,11 +899,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -959,7 +985,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1043,15 +1069,6 @@ document.write(`
         
       </li>
     
-      <li class="nav-item">
-        
-          
-          <a class="nav-link nav-internal" href="cookbook.html">
-            Monarch Cookbook
-          </a>
-        
-      </li>
-    
 
     
     
@@ -1062,6 +1079,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="cookbook.html">
+                Monarch Cookbook
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="api/index.html">
@@ -1294,11 +1317,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1354,7 +1403,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1455,7 +1504,7 @@ document.write(`
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-6">
+          <ul class="dropdown-menu" id="dropdown-7">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1849,13 +1898,15 @@ document.write(`
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.Endpoint.choose">choose() (monarch.actor.Endpoint method)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.config.html#monarch.config.clear_runtime_config">clear_runtime_config() (in module monarch.config)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.job.html#monarch.job.TelemetryConfig.client_persist_dir">client_persist_dir (monarch.job.TelemetryConfig attribute)</a>
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.ClientHooks">ClientHooks (class in monarch.actor)</a>
+</li>
+      <li><a href="api/monarch.job.html#monarch.remotemount.remotemount.MountHandler.close">close() (monarch.remotemount.remotemount.MountHandler method)</a>
 </li>
       <li><a href="api/monarch.html#monarch.coalescing">coalescing() (in module monarch)</a>
 </li>
@@ -2031,8 +2082,12 @@ document.write(`
 <h2 id="G">G</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
-      <li><a href="api/monarch.job.html#monarch.job.JobTrait.gather_mount">gather_mount() (monarch.job.JobTrait method)</a>
+      <li><a href="api/monarch.job.html#monarch.gather_mount.gather_mount">gather_mount() (in module monarch.gather_mount)</a>
+
+      <ul>
+        <li><a href="api/monarch.job.html#monarch.job.JobTrait.gather_mount">(monarch.job.JobTrait method)</a>
 </li>
+      </ul></li>
       <li><a href="api/monarch.actor.html#monarch.actor.Future.get">get() (monarch.actor.Future method)</a>
 
       <ul>
@@ -2045,10 +2100,10 @@ document.write(`
 </li>
       <li><a href="api/monarch.html#monarch.get_active_stream">get_active_stream() (in module monarch)</a>
 </li>
-      <li><a href="api/monarch.config.html#monarch.config.get_global_config">get_global_config() (in module monarch.config)</a>
-</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="api/monarch.config.html#monarch.config.get_global_config">get_global_config() (in module monarch.config)</a>
+</li>
       <li><a href="api/monarch.spmd.html#monarch.spmd.SPMDActor.get_host_port">get_host_port (monarch.spmd.SPMDActor attribute)</a>
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.get_or_spawn_controller">get_or_spawn_controller() (in module monarch.actor)</a>
@@ -2211,10 +2266,10 @@ document.write(`
 </li>
       <li><a href="api/monarch.job.html#monarch.job.MeshAdminConfig">MeshAdminConfig (class in monarch.job)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.actor.html#monarch.actor.MeshFailure">MeshFailure (class in monarch.actor)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.actor.html#monarch.actor.Context.message_rank">message_rank (monarch.actor.Context attribute)</a>
 </li>
       <li>
@@ -2231,6 +2286,8 @@ document.write(`
         <li><a href="api/monarch.html#module-monarch.builtins">module</a>
 </li>
       </ul></li>
+      <li><a href="api/monarch.job.html#monarch.remotemount.remotemount.MountHandler">MountHandler (class in monarch.remotemount.remotemount)</a>
+</li>
   </ul></td>
 </tr></table>
 
@@ -2262,7 +2319,11 @@ document.write(`
       <li><a href="api/monarch.html#monarch.OpaqueRef">OpaqueRef (class in monarch)</a>
 </li>
       <li><a href="api/monarch.actor.html#monarch.actor.Channel.open">open() (monarch.actor.Channel static method)</a>
+
+      <ul>
+        <li><a href="api/monarch.job.html#monarch.remotemount.remotemount.MountHandler.open">(monarch.remotemount.remotemount.MountHandler method)</a>
 </li>
+      </ul></li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/monarch.actor.html#monarch.actor.Channel.open_ranked">open_ranked() (monarch.actor.Channel static method)</a>
@@ -2347,6 +2408,8 @@ document.write(`
       </ul></li>
       <li><a href="api/monarch.html#monarch.Tensor.ref">ref (monarch.Tensor attribute)</a>
 </li>
+      <li><a href="api/monarch.job.html#monarch.remotemount.remotemount.MountHandler.refresh">refresh() (monarch.remotemount.remotemount.MountHandler method)</a>
+</li>
       <li><a href="api/monarch.actor.html#monarch.actor.Extent.region">region (monarch.actor.Extent attribute)</a>
 
       <ul>
@@ -2362,6 +2425,8 @@ document.write(`
       <li><a href="api/monarch.html#monarch.remote">remote() (in module monarch)</a>
 </li>
       <li><a href="api/monarch.job.html#monarch.job.JobTrait.remote_mount">remote_mount() (monarch.job.JobTrait method)</a>
+</li>
+      <li><a href="api/monarch.job.html#monarch.remotemount.remotemount">remotemount() (in module monarch.remotemount)</a>
 </li>
       <li><a href="api/monarch.html#monarch.RemoteProcessGroup">RemoteProcessGroup (class in monarch)</a>
 </li>

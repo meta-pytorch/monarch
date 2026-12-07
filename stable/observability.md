@@ -168,3 +168,4 @@ That supports the TUI, but it does not provide the dashboard or SQL history.
 - [Use the Monarch Dashboard](monarch-dashboard.html)
 - [Diagnose a mesh with the Admin TUI](admin-tui.html)
 - [Export metrics and logs with OpenTelemetry](generated/examples/otel_collector.html)
+- [Read worker log files locally with a gather mount](gather-mount.html)

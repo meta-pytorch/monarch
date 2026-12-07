@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=6dd86c6c" />
+    <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=80b70688" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -552,11 +552,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="../devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../distributed-telemetry.html">
@@ -612,7 +638,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../generated/examples/ping_pong.html">
@@ -696,15 +722,6 @@ document.write(`
         
       </li>
     
-      <li class="nav-item">
-        
-          
-          <a class="nav-link nav-internal" href="../cookbook.html">
-            Monarch Cookbook
-          </a>
-        
-      </li>
-    
 
     
     
@@ -715,6 +732,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="../cookbook.html">
+                Monarch Cookbook
+              </a>
+            </li>
           
             <li class="current active">
               <a class="nav-link dropdown-item nav-internal" href="#">
@@ -949,11 +972,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="../devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../distributed-telemetry.html">
@@ -1009,7 +1058,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../generated/examples/ping_pong.html">
@@ -1110,7 +1159,7 @@ document.write(`
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-6">
+          <ul class="dropdown-menu" id="dropdown-7">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="monarch.actor.html">
@@ -1304,6 +1353,7 @@ document.write(`
 
 
 <li class="toctree-l1"><a class="reference internal" href="monarch.job.html">monarch.job</a></li>
+
 
 
 
@@ -1536,6 +1586,12 @@ The <a class="reference internal" href="monarch.spmd.html"><span class="doc">mon
 </li>
 <li class="toctree-l1"><a class="reference internal" href="monarch.job.html#port-forwarding">Port Forwarding</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="monarch.job.html#monarch.job.PortForwarder"><code class="docutils literal notranslate"><span class="pre">PortForwarder</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="monarch.job.html#file-mounts">File Mounts</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="monarch.job.html#monarch.remotemount.remotemount"><code class="docutils literal notranslate"><span class="pre">remotemount()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="monarch.job.html#monarch.remotemount.remotemount.MountHandler"><code class="docutils literal notranslate"><span class="pre">MountHandler</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="monarch.job.html#monarch.gather_mount.gather_mount"><code class="docutils literal notranslate"><span class="pre">gather_mount()</span></code></a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="monarch.job.html#job-base-class">Job Base Class</a><ul>
@@ -1904,7 +1960,7 @@ The <a class="reference internal" href="monarch.spmd.html"><span class="doc">mon
        "headline": "Python API",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/api/index.html",
-       "articleBody": "Python API# Note This documents Monarch\u2019s public APIs - the stable, supported interfaces. The actor API for monarch is accessed through the monarch.actor package. The monarch package contains APIs related to computing with distributed tensors. The monarch.job package provides a declarative interface for managing distributed job resources. The monarch.rdma package provides RDMA support for high-performance networking. The monarch.spmd package provides primitives for running torchrun-style SPMD scripts over Monarch meshes. monarch.actor Creating Actors HostMesh ProcMesh get_or_spawn_controller() this_host() this_proc() default_bootstrap_cmd() enable_transport() Defining Actors Actor endpoint() concurrent_endpoint() Delivery Failure Hooks Actor._handle_delivery_failure_event() Actor._handle_invalid_reference() Actor._handle_expired_delivery() Actor._handle_undeliverable_message() Failure Details Messaging Actor Endpoint Future ValueMesh ActorError Accumulator send() Channel Port PortReceiver as_endpoint() Context API current_actor_name() current_rank() current_size() context() Context Point Extent Client Shutdown shutdown_context() Supervision MeshFailure unhandled_fault_hook() ClientHooks set_client_hooks() Telemetry traced() monarch.config Configuration API configure() configured() get_global_config() get_runtime_config() clear_runtime_config() Configuration Keys Performance and Transport Timeouts Logging Message Handling Message Encoding Mesh Bootstrap Runtime and Buffering Mesh Configuration Mesh Admin Mesh Attach Validation and Error Handling Examples Basic Configuration Temporary Configuration (Testing) Nested Overrides Duration Formats Environment Variable Override See Also monarch.job Job Model Job State JobState Interactive Shell shell() Port Forwarding PortForwarder Job Base Class JobTrait Observability TelemetryConfig MeshAdminConfig Job Implementations LocalJob ProcessJob SlurmJob PBSJob KubernetesJob Serialization job_load() job_loads() SPMD Jobs monarch Tensor Stream remote() coalescing() get_active_mesh() no_mesh() to_mesh() slice_mesh() get_active_stream() reduce() reduce_() call_on_shard_and_fetch() fetch_shard() inspect() show() grad_function() grad_generator() timer() world_mesh() function_resolvers() Types Extent Shape Selection NDSlice OpaqueRef Future Distributed Computing RemoteProcessGroup Simulation Simulator set_meta() Builtins monarch.rdma RDMA Buffer RDMABuffer RDMA Actions RDMAAction Utility Functions is_ibverbs_available() is_rdma_available() get_rdma_backend() monarch.spmd Environment Setup SPMD Actor",
+       "articleBody": "Python API# Note This documents Monarch\u2019s public APIs - the stable, supported interfaces. The actor API for monarch is accessed through the monarch.actor package. The monarch package contains APIs related to computing with distributed tensors. The monarch.job package provides a declarative interface for managing distributed job resources. The monarch.rdma package provides RDMA support for high-performance networking. The monarch.spmd package provides primitives for running torchrun-style SPMD scripts over Monarch meshes. monarch.actor Creating Actors HostMesh ProcMesh get_or_spawn_controller() this_host() this_proc() default_bootstrap_cmd() enable_transport() Defining Actors Actor endpoint() concurrent_endpoint() Delivery Failure Hooks Actor._handle_delivery_failure_event() Actor._handle_invalid_reference() Actor._handle_expired_delivery() Actor._handle_undeliverable_message() Failure Details Messaging Actor Endpoint Future ValueMesh ActorError Accumulator send() Channel Port PortReceiver as_endpoint() Context API current_actor_name() current_rank() current_size() context() Context Point Extent Client Shutdown shutdown_context() Supervision MeshFailure unhandled_fault_hook() ClientHooks set_client_hooks() Telemetry traced() monarch.config Configuration API configure() configured() get_global_config() get_runtime_config() clear_runtime_config() Configuration Keys Performance and Transport Timeouts Logging Message Handling Message Encoding Mesh Bootstrap Runtime and Buffering Mesh Configuration Mesh Admin Mesh Attach Validation and Error Handling Examples Basic Configuration Temporary Configuration (Testing) Nested Overrides Duration Formats Environment Variable Override See Also monarch.job Job Model Job State JobState Interactive Shell shell() Port Forwarding PortForwarder File Mounts remotemount() MountHandler gather_mount() Job Base Class JobTrait Observability TelemetryConfig MeshAdminConfig Job Implementations LocalJob ProcessJob SlurmJob PBSJob KubernetesJob Serialization job_load() job_loads() SPMD Jobs monarch Tensor Stream remote() coalescing() get_active_mesh() no_mesh() to_mesh() slice_mesh() get_active_stream() reduce() reduce_() call_on_shard_and_fetch() fetch_shard() inspect() show() grad_function() grad_generator() timer() world_mesh() function_resolvers() Types Extent Shape Selection NDSlice OpaqueRef Future Distributed Computing RemoteProcessGroup Simulation Simulator set_meta() Builtins monarch.rdma RDMA Buffer RDMABuffer RDMA Actions RDMAAction Utility Functions is_ibverbs_available() is_rdma_available() get_rdma_backend() monarch.spmd Environment Setup SPMD Actor",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

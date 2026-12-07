@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=6dd86c6c" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -552,11 +552,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -612,7 +638,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -696,15 +722,6 @@ document.write(`
         
       </li>
     
-      <li class="nav-item current active">
-        
-          
-          <a class="nav-link nav-internal active" href="#">
-            Monarch Cookbook
-          </a>
-        
-      </li>
-    
 
     
     
@@ -715,6 +732,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="current active">
+              <a class="nav-link dropdown-item nav-internal" href="#">
+                Monarch Cookbook
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="api/index.html">
@@ -949,11 +972,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1009,7 +1058,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1110,7 +1159,7 @@ document.write(`
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-6">
+          <ul class="dropdown-menu" id="dropdown-7">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1396,7 +1445,7 @@ embed the region here with <code class="docutils literal notranslate"><span clas
 <p>You often need the rank-0 actor of a mesh, for example to use it as the coordinator
 of the SPMD job running on the mesh. Do:</p>
 <div class="literal-block-wrapper docutils container" id="id1">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L48-L49">View source</a></span><a class="headerlink" href="#id1" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L48-L49">View source</a></span><a class="headerlink" href="#id1" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">rank_0</span> <span class="o">=</span> <span class="n">counters</span><span class="o">.</span><span class="n">flatten</span><span class="p">(</span><span class="s2">&quot;rank&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">slice</span><span class="p">(</span><span class="n">rank</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 <span class="k">await</span> <span class="n">rank_0</span><span class="o">.</span><span class="n">increment</span><span class="o">.</span><span class="n">call_one</span><span class="p">()</span>
 </pre></div>
@@ -1420,7 +1469,7 @@ data-parallel (DP) group of the trainer its own batch.</p>
 <p>To do this, first find the DP groups by splitting the mesh into your trainer’s
 parallel dimensions:</p>
 <div class="literal-block-wrapper docutils container" id="id2">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L79-L82">View source</a></span><a class="headerlink" href="#id2" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L79-L82">View source</a></span><a class="headerlink" href="#id2" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">parallel_dims</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;pp&quot;</span><span class="p">:</span> <span class="mi">2</span><span class="p">,</span> <span class="s2">&quot;dp&quot;</span><span class="p">:</span> <span class="mi">2</span><span class="p">,</span> <span class="s2">&quot;tp&quot;</span><span class="p">:</span> <span class="mi">2</span><span class="p">}</span>
 <span class="n">trainer</span> <span class="o">=</span> <span class="n">procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;trainer&quot;</span><span class="p">,</span> <span class="n">Trainer</span><span class="p">,</span> <span class="n">parallel_dims</span><span class="p">)</span>
 <span class="n">mesh</span> <span class="o">=</span> <span class="n">trainer</span><span class="o">.</span><span class="n">flatten</span><span class="p">(</span><span class="s2">&quot;rank&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">rank</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">parallel_dims</span><span class="p">),</span> <span class="o">**</span><span class="n">parallel_dims</span><span class="p">)</span>
@@ -1430,7 +1479,7 @@ parallel dimensions:</p>
 </div>
 <p>Optionally, check the layout once at startup:</p>
 <div class="literal-block-wrapper docutils container" id="id3">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L86-L89">View source</a></span><a class="headerlink" href="#id3" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L86-L89">View source</a></span><a class="headerlink" href="#id3" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">for</span> <span class="n">dp_rank</span><span class="p">,</span> <span class="n">trainer_at_dp_rank</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">by_dp_rank</span><span class="p">):</span>
     <span class="n">reported</span> <span class="o">=</span> <span class="nb">set</span><span class="p">((</span><span class="k">await</span> <span class="n">trainer_at_dp_rank</span><span class="o">.</span><span class="n">get_dp_rank</span><span class="o">.</span><span class="n">call</span><span class="p">())</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
     <span class="k">if</span> <span class="n">reported</span> <span class="o">!=</span> <span class="p">{</span><span class="n">dp_rank</span><span class="p">}:</span>
@@ -1441,7 +1490,7 @@ parallel dimensions:</p>
 <p>Then send each DP group its batch. <code class="docutils literal notranslate"><span class="pre">asyncio.gather</span></code> issues the calls
 concurrently and returns one <code class="docutils literal notranslate"><span class="pre">ValueMesh</span></code> per group:</p>
 <div class="literal-block-wrapper docutils container" id="id4">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L93-L98">View source</a></span><a class="headerlink" href="#id4" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L93-L98">View source</a></span><a class="headerlink" href="#id4" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">await</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">gather</span><span class="p">(</span>
     <span class="o">*</span><span class="p">[</span>
         <span class="n">trainer_at_dp_rank</span><span class="o">.</span><span class="n">train_step</span><span class="o">.</span><span class="n">call</span><span class="p">(</span><span class="n">batches</span><span class="p">[</span><span class="n">dp_rank</span><span class="p">])</span>
@@ -1461,7 +1510,7 @@ concurrently and returns one <code class="docutils literal notranslate"><span cl
 coordinator at rank 0. Give each actor a handle to its mesh after spawning, then
 slice that handle to the target rank inside an endpoint:</p>
 <div class="literal-block-wrapper docutils container" id="id5">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L138-L139">View source</a></span><a class="headerlink" href="#id5" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L138-L139">View source</a></span><a class="headerlink" href="#id5" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">coordinator</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">mesh</span><span class="o">.</span><span class="n">flatten</span><span class="p">(</span><span class="s2">&quot;rank&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">slice</span><span class="p">(</span><span class="n">rank</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 <span class="k">return</span> <span class="k">await</span> <span class="n">coordinator</span><span class="o">.</span><span class="n">ping</span><span class="o">.</span><span class="n">call_one</span><span class="p">()</span>
 </pre></div>
@@ -1479,7 +1528,7 @@ back the endpoint’s return value inline. A port is the asynchronous counterpar
 The coordinator opens a <code class="docutils literal notranslate"><span class="pre">Channel</span></code> and <code class="docutils literal notranslate"><span class="pre">broadcast</span></code>s the sending half (a <code class="docutils literal notranslate"><span class="pre">Port</span></code>) to
 the other ranks, which send or stream results back to it whenever they are ready:</p>
 <div class="literal-block-wrapper docutils container" id="id6">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L170-L174">View source</a></span><a class="headerlink" href="#id6" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L170-L174">View source</a></span><a class="headerlink" href="#id6" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">port</span><span class="p">,</span> <span class="n">receiver</span> <span class="o">=</span> <span class="n">Channel</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span><span class="o">.</span><span class="n">open</span><span class="p">()</span>
 <span class="n">others</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">mesh</span><span class="o">.</span><span class="n">flatten</span><span class="p">(</span><span class="s2">&quot;rank&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">slice</span><span class="p">(</span><span class="n">rank</span><span class="o">=</span><span class="nb">slice</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="kc">None</span><span class="p">))</span>
 <span class="n">others</span><span class="o">.</span><span class="n">produce</span><span class="o">.</span><span class="n">broadcast</span><span class="p">(</span><span class="n">port</span><span class="p">)</span>
@@ -1491,7 +1540,7 @@ the other ranks, which send or stream results back to it whenever they are ready
 <p>Each rank’s <code class="docutils literal notranslate"><span class="pre">produce</span></code> endpoint launches a background task and returns
 immediately; the task sends its values to the port over time:</p>
 <div class="literal-block-wrapper docutils container" id="id7">
-<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L180-L186">View source</a></span><a class="headerlink" href="#id7" title="Link to this code">#</a></div>
+<div class="code-block-caption"><span class="caption-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L180-L186">View source</a></span><a class="headerlink" href="#id7" title="Link to this code">#</a></div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">rank</span> <span class="o">=</span> <span class="n">context</span><span class="p">()</span><span class="o">.</span><span class="n">actor_instance</span><span class="o">.</span><span class="n">rank</span><span class="p">[</span><span class="s2">&quot;gpus&quot;</span><span class="p">]</span>
 
 <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">stream</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>

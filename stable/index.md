@@ -1,59 +1,240 @@
-# Monarch 🦋
+PyTorch Ecosystem
 
-**Monarch** is a distributed programming framework for PyTorch based on scalable
-actor messaging. It provides:
+# PyTorch Monarch
 
-1. Remote actors with scalable messaging: Actors are grouped into collections called meshes and messages can be broadcast to all members.
-2. Fault tolerance through supervision trees: Actors and processes form a tree and failures propagate up the tree, providing good default error behavior and enabling fine-grained fault recovery.
-3. Point-to-point RDMA transfers: cheap registration of any GPU or CPU memory in a process, with the one-sided transfers based on libibverbs
-4. Distributed tensors: actors can work with tensor objects sharded across processes
+Program thousands of CPUs and GPUs portably from one Python script. Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike.
 
-Monarch code imperatively describes how to create processes and actors using a simple python API:
+[Get Started](generated/examples/getting_started.html)
+[Install](installation.html)
+[Examples](generated/examples/index.html)
+
+`$ pip install torchmonarch`
+Slurm · Kubernetes · Local · Custom | Linux · MacOS
+
+ Process Orchestration
+
+Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision.
+
+ Live Introspection
+
+Query live state with SQL, inspect meshes in the dashboard or TUI, gather logs, and capture `py-spy` or Perfetto traces.
+
+ Fast DevX
+
+Iterate faster; reuse hardware allocations, rapidly re-sync code changes, and leverage powerful debugging.
+
+ Batteries Included
+
+Fully portable FUSE filesystems, RDMA, metrics, profiling, and more; work across schedulers with ease.
+
+## See Monarch in action
+
+Orchestration
 
 ```
-from monarch.actor import Actor, endpoint, this_host
+from monarch.actor import Actor, context, endpoint, this_host
 
-# spawn 8 trainer processes one for each gpu
-training_procs = this_host().spawn_procs({"gpus": 8})
-
-# define the actor to run on each process
-class Trainer(Actor):
+class Generator(Actor):
  @endpoint
- def train(self, step: int): ...
+ def sample(self, prompt: str) -> str:
+ rank = context().actor_instance.rank["gpus"]
+ return f"rollout from gpu {rank}: {prompt}"
 
-# create the trainers
-trainers = training_procs.spawn("trainers", Trainer)
+class Trainer(Actor):
+ def __init__(self, generators: Generator):
+ self.generators = generators
 
-# tell all the trainers to take a step
-fut = trainers.train.call(step=0)
+ @endpoint
+ async def step(self, prompt: str) -> str:
+ rollout = await self.generators.sample.choose(prompt)
+ return f"trained on ({rollout})"
 
-# wait for all trainers to complete
-fut.get()
+gen_procs = this_host().spawn_procs(per_host={"gpus": 4})
+train_procs = this_host().spawn_procs(per_host={"gpus": 4})
+
+generators = gen_procs.spawn("generators", Generator)
+trainers = train_procs.spawn("trainers", Trainer, generators)
+results = trainers.step.call("hello monarch").get()
 ```
 
-Note: Monarch runs on Linux and macOS.
+Fault Tolerance
 
-- The CPU-only tensor engine works on macOS and on Linux hosts without a GPU
-- GPU features require Linux with a supported GPU toolchain
+```
+from monarch.actor import Actor, HostMesh, MeshFailure, endpoint
 
-## Getting Started
+class TrainerSupervisor(Actor):
+ def __init__(self, hosts: HostMesh, max_restarts: int = 3):
+ self.hosts = hosts
+ self.restarts_left = max_restarts
+ self.procs = hosts.spawn_procs(per_host={"gpus": 8})
+ self.trainers = self.procs.spawn("trainers", Trainer)
 
-Here are some suggested steps to get started with Monarch:
+ @endpoint
+ async def run_step(self, step: int):
+ return await self.trainers.train.call(step=step)
 
-1. **Installation**: Check out the [Install guide](installation.html) for getting monarch installed.
-2. **Getting Started**: The [getting started](generated/examples/getting_started.html) provides an introduction to Monarch's core API
-3. **Observe and Diagnose**: Start with the [Observability guide](observability.html), then query [Distributed Telemetry](distributed-telemetry.html), [profile actor activity](profiling.html), open the [Monarch Dashboard](monarch-dashboard.html), or diagnose a live mesh with the [Admin TUI](admin-tui.html).
-4. **Explore Examples**: Review the [Examples](generated/examples/index.html) to see Monarch in action
-5. **Cookbook**: Browse the [Cookbook](cookbook.html) for short, task-oriented recipes.
-6. **Dive Deeper**: Explore the API Documentation for more detailed information:
+ async def __supervise__(self, failure: MeshFailure) -> bool:
+ if self.restarts_left == 0:
+ return False # Escalate up the supervision tree
+ self.restarts_left -= 1
+ print(f"Recovering {failure.mesh_name}: {failure.report()}")
+ await self.procs.stop()
+ self.procs = self.hosts.spawn_procs(per_host={"gpus": 8})
+ self.trainers = self.procs.spawn("trainers", Trainer)
+ return True # Handled; stop propagating
+```
 
-- [Python API](api/index.html)
-- [Rust API](rust-api.html)
-7. **Deep Understanding of Actors**: Gain comprehensive knowledge of [Actors](actors.html), the foundational building blocks of Monarch.
+Observability & SQL
 
-## Citation
+```
+import urllib.request
+from monarch.job import ProcessJob, TelemetryConfig
 
-If you use Monarch in your research, please cite it as:
+job = ProcessJob({"workers": 2}).enable_telemetry(
+ TelemetryConfig(include_dashboard=True)
+)
+state = job.state(cached_path=None)
+
+# Check live actor message queue depths with DataFusion SQL
+queues = state.query_engine_client.query(
+ "SELECT actor, MAX(value_u64) AS max_depth "
+ "FROM metric_gauges WHERE name = 'actor.message_queue_size' "
+ "GROUP BY actor ORDER BY max_depth DESC"
+)["rows"]
+
+# Capture a live py-spy stack trace from any proc via the Admin API
+stack = urllib.request.urlopen(f"{state.admin_url}/v1/pyspy/{proc_ref}").read()
+```
+
+Portable Mounts
+
+```
+from monarch.job import SlurmJob
+
+job = SlurmJob(meshes={"trainers": 4}, partition="gpu", gpus_per_node=8)
+job.remote_mount("/home/me/project") # Sync local code & .venv on demand
+job.gather_mount("/tmp/logs", "./worker_logs") # Read every host's logs locally
+
+state = job.state() # Reuses cached allocation & refreshes edits on rerun
+```
+
+Native RDMA
+
+```
+import torch
+from monarch.actor import Actor, endpoint, this_host
+from monarch.rdma import RDMABuffer
+
+class ParameterServer(Actor):
+ def __init__(self):
+ self.weights = torch.rand(1000, 1000)
+ self.buf = RDMABuffer(self.weights.flatten())
+
+ @endpoint
+ def get_weights(self) -> RDMABuffer:
+ return self.buf # Lightweight handle over the control plane
+
+class Worker(Actor):
+ def __init__(self):
+ self.local = torch.zeros(1000, 1000)
+
+ @endpoint
+ def sync(self, server: ParameterServer):
+ ref = server.get_weights.call_one().get()
+ ref.read_into(self.local.flatten()).get() # One-sided RDMA
+
+server = this_host().spawn_procs().spawn("server", ParameterServer)
+worker = this_host().spawn_procs().spawn("worker", Worker)
+worker.sync.call_one(server).get()
+```
+
+## Understand your job and its performance
+
+Turn on telemetry once to inspect any live job. No external monitoring stack required, and built for both engineers and coding agents.
+
+- **Dashboard** -- live mesh topology, health, and message traffic.
+- **SQL Telemetry** -- DataFusion SQL over actors, queues, traces, and metrics.
+- **Admin API & TUI** -- HTTP introspection endpoints, terminal tree view, and live `py-spy` stack traces.
+- **Profiler** -- Perfetto traces linking controller calls to workers.
+
+[Observability guide](observability.html)
+
+[![Monarch Dashboard Topology showing Host, Proc, and Actor meshes](_static/dashboard-dag-meshes.png)](observability.html)
+
+## Explore the docs
+
+Also see [Installation](installation.html) and the [Rust API](rust-api.html).
+
+ Getting Started
+
+Core concepts: actors, meshes, supervision trees, and RDMA.
+
+[Getting Started](generated/examples/getting_started.html)
+
+ DevX
+
+Fast iteration with remote mounts and gather mounts.
+
+[DevX](devx.html)
+
+ Examples
+
+End-to-end DDP, GRPO, and multi-host PyTorch workloads.
+
+[Examples](generated/examples/index.html)
+
+ Cookbook
+
+Short, CI-tested recipes for common mesh patterns.
+
+[Monarch Cookbook](cookbook.html)
+
+ Actors Guide
+
+Lifecycles, mesh slicing, channels, and failure handling.
+
+[Monarch Actors: Complete Guide](actors.html)
+
+ Python API
+
+Full reference for actors, jobs, RDMA, and telemetry.
+
+[Python API](api/index.html)
+
+## Talks, blogs, and tutorials
+
+ Talks
+
+- [Monarch: Single-Machine DevX at Distributed Scale](https://www.youtube.com/watch?v=sg_9q7jjquw), PyTorch Conference North America 2026
+- [Monarch: An API to Your Supercomputer](https://www.youtube.com/watch?v=-HTfoNvqUiM) (lightning talk), PyTorch Conference Europe 2026
+- [Bringing PyTorch Monarch to AMD GPUs](https://www.youtube.com/watch?v=c1NfpLF8PcM), PyTorch Conference Europe 2026
+- [TorchStore: Distributed Storage for Async RL](https://www.youtube.com/watch?v=9F6hyfrAQq0), PyTorch Conference Europe 2026
+- [Monarch: A Distributed Execution Engine for PyTorch](https://www.youtube.com/watch?v=rX1ar5lcZy4), PyTorch Conference 2025
+- [PyTorch-Native Stack for Agents (TorchForge)](https://www.youtube.com/watch?v=oiAK4f3_o_0), PyTorch Conference 2025
+
+ Blog posts
+
+- [Monarch: An API to Your Supercomputer](https://pytorch.org/blog/monarch-an-api-to-your-supercomputer/), PyTorch blog, April 2026
+- [Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm](https://pytorch.org/blog/bringing-pytorch-monarch-to-amd-gpus-single-controller-distributed-training-on-rocm/), PyTorch blog
+- [Introducing PyTorch Monarch](https://pytorch.org/blog/introducing-pytorch-monarch/), PyTorch blog, October 2025
+- [Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training](https://pytorch.org/blog/integration-idea-monarch/), PyTorch blog, October 2025
+
+ Tutorials & notebooks
+
+- [Interactive Distributed Applications with Monarch](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html), PyTorch tutorials
+- [Monarch for GPU Mode](https://allenwang28.github.io/monarch-gpu-mode/), a hands-on walkthrough
+- [Large-scale interactive training with Monarch](https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch), Lightning AI Studio
+- [Demo notebook](https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb)
+
+### Community & License
+
+Contributions welcome on [GitHub](https://github.com/meta-pytorch/monarch) -- browse open issues or send a PR.
+
+BSD-3 licensed ([LICENSE](https://github.com/meta-pytorch/monarch/blob/main/LICENSE)) · [Terms of Use](https://opensource.fb.com/legal/terms) · [Privacy Policy](https://opensource.fb.com/legal/privacy)
+
+### Citation
+
+BibTeX citation for Monarch
 
 ```
 @software{monarch2025,
@@ -64,26 +245,3 @@ If you use Monarch in your research, please cite it as:
  year = {2025}
 }
 ```
-
-## License
-
-Monarch is BSD-3 licensed, as found in the [LICENSE](https://github.com/meta-pytorch/monarch/blob/main/LICENSE) file.
-
-- [Terms of Use](https://opensource.fb.com/legal/terms)
-- [Privacy Policy](https://opensource.fb.com/legal/privacy)
-
-## Community
-
-We welcome contributions from the community! If you're interested in contributing, please:
-
-1. Check the [GitHub repository](https://github.com/meta-pytorch/monarch)
-2. Review existing issues or create a new one
-3. Discuss your proposed changes before starting work
-4. Submit a pull request with your changes
-
-## Examples and blogs
-
-- [Pytorch blog](https://pytorch.org/blog/introducing-pytorch-monarch/)
-- [Demo notebook](https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb)
-- [DevX Pytorch tutorial](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html)
-- [Lightning Monarch blog](https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch)

@@ -1931,6 +1931,11 @@ The [monarch.spmd](monarch.spmd.html) package provides primitives for running to
 - [Port Forwarding](monarch.job.html#port-forwarding)
 
 - [`PortForwarder`](monarch.job.html#monarch.job.PortForwarder)
+- [File Mounts](monarch.job.html#file-mounts)
+
+- [`remotemount()`](monarch.job.html#monarch.remotemount.remotemount)
+- [`MountHandler`](monarch.job.html#monarch.remotemount.remotemount.MountHandler)
+- [`gather_mount()`](monarch.job.html#monarch.gather_mount.gather_mount)
 - [Job Base Class](monarch.job.html#job-base-class)
 
 - [`JobTrait`](monarch.job.html#monarch.job.JobTrait)
@@ -4845,6 +4850,121 @@ forward, and stop the actor to close every forward it started.
 
 forward
 
+# File Mounts
+
+`JobTrait.remote_mount()` serves a local directory on every worker of a
+job. Declare it before calling `state()`; the job's sidecar keeps the mount
+open between runs, and each `state()` call refreshes it. See the
+[Remote Mount](../remote-mount.html) guide for how it works and what workers need.
+
+To mount a directory on a host mesh without a job, use `remotemount`
+directly:
+
+monarch.remotemount.remotemount(*host_mesh*, *sourcepath*, *mntpoint=None*)[[source]](../_modules/monarch/remotemount/remotemount.html#remotemount)
+
+Mount a local directory on remote hosts via FUSE, delivered on demand.
+
+The full directory tree (the FUSE meta) ships immediately, small "code"
+files are prefilled, and big libraries/data stream in when a read faults
+them. Each block is delivered down a pipelined broadcast chain sourced by the
+client (client -> w[0] -> ... -> w[N-1]), so the venv crosses the DC boundary once
+and the source egresses ~one copy regardless of worker count.
+`refresh()` advances the freshness fence. See [Remote Mount](../remote-mount.html) for a guide.
+
+*class*monarch.remotemount.remotemount.MountHandler(*host_mesh*, *sourcepath*, *mntpoint=None*)[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler)
+
+Owner-facing handle returned by `remotemount`: a thin wrapper that drives
+the spawned `MountHandlerClient` actor through plain method calls, so callers
+use the same `handler.open()` / `close()` / `refresh()` form as the other
+mount handlers instead of `handler.open.call_one(handler).get()`. The actor
+is the remote surface (the worker FUSEActors call its `enqueue` on a fault);
+this wrapper is the local owner's control surface.
+
+open(*via_gateway=False*)[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler.open)
+
+Spawn the workers, mount, wire the broadcast chain, and deliver the prefill.
+
+`via_gateway` says this caller reaches the workers only through a scheduler
+gateway and so cannot dial the broadcast chain's head; only the caller's job knows
+that. It rides the endpoint call, which already crosses into the client actor's
+own proc, so it needs no constructor argument of its own.
+
+close()[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler.close)
+
+Unmount the workers' FUSE mounts and tear the workers down.
+
+refresh(*sourcepath=None*)[[source]](../_modules/monarch/remotemount/remotemount.html#MountHandler.refresh)
+
+Re-sync the live mount to the current source, without unmounting.
+
+`sourcepath` is accepted for the mount-config interface (which calls
+`handler.refresh(handler.sourcepath)`) but is unused - the spawned actor
+already holds its own source path from `open()`.
+
+`JobTrait.gather_mount()` does the reverse: it shows a directory from every
+worker in one local directory, with one subdirectory per host. The job's sidecar
+keeps it mounted between runs. See the [Gather Mount](../gather-mount.html) guide, which also
+covers reading Kubernetes worker logs and `monarch exec` output. Without a
+job, use `gather_mount`:
+
+monarch.gather_mount.gather_mount(*host_mesh*, *remote_mount_point*, *local_mount_point*)[[source]](../_modules/monarch/_src/gather_mount/gather_mount.html#gather_mount)
+
+Mount the file systems of hosts in a Monarch mesh as a local directory.
+
+Uses FUSE on Linux and a read-only NFSv3 loopback server on macOS. The
+macOS server binds only to 127.0.0.1 and is stopped when the mount closes.
+
+The mount is live immediately on return. Use the returned
+`GatherMount` as a context manager to close it automatically, or
+call `close()` explicitly.
+
+Each host in *host_mesh* exposes its `remote_mount_point` as a
+read-only sub-directory of `local_mount_point` named after the host's
+mesh coordinates, e.g. `machine_3_gpu_2`. For a 0-dim mesh (single
+host) files are mounted directly inside `local_mount_point` with no
+sub-directory.
+
+The special token `$SUBDIR` in *remote_mount_point* is replaced on each
+remote host with that host's sub-directory key (e.g. `hosts_0`). Use
+this to serve a different path on each host:
+
+```
+gather_mount(host_mesh, "/data/$SUBDIR/train.log", "/mnt/logs")
+```
+
+Cached files are watched individually via inotify -- no directory scans or
+recursive tree walks. Stat entries are evicted and re-fetched only when
+inotify reports a change for that specific file. Invalidation
+notifications are delivered directly to the local `GatherClientActor`
+endpoint; no thread blocks waiting for events.
+
+Parameters:
+
+- **host_mesh** ([*HostMesh*](monarch.actor.html#monarch.actor.HostMesh)) - A [`HostMesh`](monarch.actor.html#monarch.actor.HostMesh) providing the remote
+hosts. One process per host is spawned internally.
+- **remote_mount_point** ([*str*](https://docs.python.org/3/builtins/stdtypes.html#str)) - The absolute path served from each remote host.
+The token `$SUBDIR` is replaced with the host's mesh-coordinate
+key (e.g. `hosts_0`).
+- **local_mount_point** ([*str*](https://docs.python.org/3/builtins/stdtypes.html#str)) - Local directory path where the filesystem is
+mounted. Created automatically if it does not exist.
+
+Returns:
+
+A `GatherMount` that is already mounted.
+
+Return type:
+
+*GatherMount*
+
+Example:
+
+```
+with gather_mount(host_mesh, "/var/log/training", "/mnt/logs") as m:
+ subprocess.run(["tail", "-f", "/mnt/logs/machine_0/train.log"])
+```
+
+See [Gather Mount](../gather-mount.html) for a guide.
+
 # Job Base Class
 
 All job implementations inherit from `JobTrait`, which defines the core
@@ -4982,7 +5102,8 @@ Declare a local directory to be mounted on workers via FUSE.
 
 This is configuration-only -- no mount is established immediately.
 The mount is applied (and re-applied on reconnect) on the next call
-to `state()`.
+to `state()`. See [Remote Mount](../remote-mount.html) for how the mount works
+and what workers need.
 
 Parameters:
 
@@ -5001,7 +5122,8 @@ Declare a remote directory to be mounted locally via gather mount.
 
 This is configuration-only -- no mount is established immediately.
 The mount is applied (and re-applied on reconnect) on the next call
-to `state()`.
+to `state()`. See [Gather Mount](../gather-mount.html) for how the mount works,
+including reading worker logs.
 
 Parameters:
 
@@ -5324,7 +5446,7 @@ ImageSpec("ghcr.io/meta-pytorch/monarch:latest")
 ImageSpec("ghcr.io/meta-pytorch/monarch:latest",
  resources={"nvidia.com/gpu": 4})
 
-# With the FUSE device required by RemoteMount
+# With the FUSE device required by remote mounts
 ImageSpec("ghcr.io/meta-pytorch/monarch:latest", enable_fuse=True)
 
 # With memory-backed shared memory for NCCL
@@ -5340,7 +5462,7 @@ Pass the resulting object to `KubernetesJob.add_mesh(image_spec=...)`.
 and mounts the host's `/dev/fuse` device. The cluster's [admission policy](https://kubernetes.io/docs/concepts/security/pod-security-admission/)
 must allow privileged containers in the worker namespace, and its worker
 nodes must provide `/dev/fuse`. The option defaults to `False` and does
-not affect jobs that do not need FUSE.
+not affect jobs that do not need FUSE. See [Remote Mount](../remote-mount.html).
 
 image*: [str](https://docs.python.org/3/builtins/stdtypes.html#str)*
 
@@ -15395,7 +15517,7 @@ embed the region here with `literalinclude`.
 You often need the rank-0 actor of a mesh, for example to use it as the coordinator
 of the SPMD job running on the mesh. Do:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L48-L49)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L48-L49)
 
 ```
 rank_0 = counters.flatten("rank").slice(rank=0)
@@ -15420,7 +15542,7 @@ data-parallel (DP) group of the trainer its own batch.
 To do this, first find the DP groups by splitting the mesh into your trainer's
 parallel dimensions:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L79-L82)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L79-L82)
 
 ```
 parallel_dims = {"pp": 2, "dp": 2, "tp": 2}
@@ -15431,7 +15553,7 @@ by_dp_rank = [mesh.slice(dp=i) for i in range(mesh.size("dp"))]
 
 Optionally, check the layout once at startup:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L86-L89)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L86-L89)
 
 ```
 for dp_rank, trainer_at_dp_rank in enumerate(by_dp_rank):
@@ -15443,7 +15565,7 @@ for dp_rank, trainer_at_dp_rank in enumerate(by_dp_rank):
 Then send each DP group its batch. `asyncio.gather` issues the calls
 concurrently and returns one `ValueMesh` per group:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L93-L98)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L93-L98)
 
 ```
 await asyncio.gather(
@@ -15462,7 +15584,7 @@ An actor often needs to reach another rank of its own mesh -- for example, a
 coordinator at rank 0. Give each actor a handle to its mesh after spawning, then
 slice that handle to the target rank inside an endpoint:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L138-L139)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L138-L139)
 
 ```
 coordinator = self.mesh.flatten("rank").slice(rank=0)
@@ -15481,7 +15603,7 @@ back the endpoint's return value inline. A port is the asynchronous counterpart.
 The coordinator opens a `Channel` and `broadcast`s the sending half (a `Port`) to
 the other ranks, which send or stream results back to it whenever they are ready:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L170-L174)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L170-L174)
 
 ```
 port, receiver = Channel[int].open()
@@ -15494,7 +15616,7 @@ return sorted([await receiver.recv() for _ in range(expected)])
 Each rank's `produce` endpoint launches a background task and returns
 immediately; the task sends its values to the port over time:
 
-[View source](https://github.com/meta-pytorch/monarch/blob/a9769462fdd922e2ef5c5b74ffab9e90a9b787eb/python/tests/test_cookbook.py#L180-L186)
+[View source](https://github.com/meta-pytorch/monarch/blob/1e4d1fb82887d0a3437c5c61fbcff80f59e93269/python/tests/test_cookbook.py#L180-L186)
 
 ```
 rank = context().actor_instance.rank["gpus"]
@@ -15505,6 +15627,17 @@ async def stream() -> None:
 
 self.task = asyncio.create_task(stream())
 ```
+
+---
+
+# DevX
+
+Features that help agents and users iterate on solutions faster and more easily.
+
+| Feature | What it does |
+| --- | --- |
+| [Remote Mount](remote-mount.html) | Syncs local code and artifacts to every worker efficiently, so you can edit locally and rerun on an existing allocation without building an image |
+| [Gather Mount](gather-mount.html) | Shows worker logs and files on the client as they change, in one directory with a subdirectory per host |
 
 ---
 
@@ -15878,6 +16011,252 @@ Examples demonstrating Distributed Data Parallel (DDP) training with Monarch.
 # GRPO Examples
 
 Examples demonstrating Group Relative Policy Optimization (GRPO) training with Monarch.
+
+---
+
+# Gather Mount
+
+View worker logs and files on the client as they change. The client is the
+machine that runs your Monarch script, such as your laptop or devserver. A gather
+mount shows a directory from every host of a job as one read-only directory on
+the client, with one subdirectory per host. Use it to read logs, profiler
+output, or `monarch exec` results there with ordinary tools such as `tail -f`,
+`grep`, and `less`, or to let a coding agent read them.
+
+A gather mount moves files from the workers to the client. For the opposite
+direction, serving your code on the workers, see [Remote mount](remote-mount.html).
+
+## Quick start
+
+Declare the mount on the job before calling `state()`:
+
+```
+from monarch.job import SlurmJob
+
+job = SlurmJob(meshes={"trainers": 4}, partition="gpu")
+job.gather_mount("/tmp/logs", "./worker_logs")
+state = job.state()
+```
+
+Each host's `/tmp/logs` appears under a subdirectory named after the host's mesh
+coordinates:
+
+```
+worker_logs/
+├── hosts_0/ /tmp/logs on host 0
+├── hosts_1/ /tmp/logs on host 1
+├── hosts_2/
+└── hosts_3/
+```
+
+On the client, read it like any local directory:
+
+```
+tail -f worker_logs/hosts_0/train.log
+grep -h "loss" worker_logs/hosts_*/train.log
+```
+
+The mount lives in the job's sidecar process, so it stays mounted after your
+script exits and between runs on a cached job. Killing the job (`job.kill()` or
+`monarch kill`) unmounts it.
+
+### Options
+
+| `gather_mount` argument | Default | Effect |
+| --- | --- | --- |
+| `remote_mount_point` | Required | Path to serve from each host. `$SUBDIR` is replaced with the host's subdirectory name, so `/data/$SUBDIR` serves `/data/hosts_3` on host 3. |
+| `local_mount_point` | Required | Directory on the client to mount on. With one mesh, the host subdirectories go directly inside it; with several, each mesh gets `<local_mount_point>/<mesh name>/`. |
+| `meshes` | All meshes | Names of the meshes to gather from |
+
+A mesh with a single host and no dimensions mounts its files directly in
+`local_mount_point`, without a subdirectory.
+
+### Without a job
+
+Use `gather_mount` directly with any host mesh. It returns a mount that is
+already live; use it as a context manager to unmount on exit:
+
+```
+import subprocess
+
+from monarch.gather_mount import gather_mount
+
+with gather_mount(host_mesh, "/tmp/logs", "/tmp/worker_logs"):
+ subprocess.run(["tail", "-n", "20", "/tmp/worker_logs/hosts_0/train.log"])
+```
+
+## Recipes
+
+### Read Kubernetes worker logs
+
+Kubernetes sends a pod's output to its log stream (`kubectl logs`), not to a
+file inside the pod. `KubernetesJob(capture_worker_logs=True)` also writes the
+output of every process Monarch starts in a pod to files in that pod, and a
+gather mount brings those files to the client:
+
+```
+from monarch.job.kubernetes import ImageSpec, KubernetesJob
+
+job = KubernetesJob(namespace="monarch", capture_worker_logs=True)
+job.add_mesh("workers", 4, image_spec=ImageSpec("ghcr.io/meta-pytorch/monarch:latest"))
+job.gather_mount("/tmp/root", "./worker_logs")
+```
+
+Each `worker_logs/hosts_<N>/` directory then contains:
+
+- `monarch_log_<pod>__<id>.stdout` and `.stderr`: the output of every process in
+the pod, with each line prefixed by the process's rank, for example
+`[3] step=60 loss=0.0164`.
+- `monarch_log.log`: Monarch's internal log for the pod.
+
+`kubectl logs` keeps receiving the same output. The files live in the
+container's filesystem under `/tmp/<user>` (`/tmp/root` in the stock images), so
+a container restart loses them; use `kubectl logs --previous` for a container
+that crashed. For pods that you create yourself rather than through
+`add_mesh(image_spec=...)`, still pass `capture_worker_logs=True`, and set
+`HYPERACTOR_FORCE_FILE_LOG=true` and `HYPERACTOR_MESH_ENABLE_FILE_CAPTURE=true`
+in the pod spec.
+
+### Find `monarch exec` output
+
+When a job has a gather mount, `monarch exec` writes each process's stdout and
+stderr under the first gather mount's remote path and prints where to find them
+on the client:
+
+```
+$ monarch exec --all -- hostname
+Output → ./worker_logs/<host>/exec_outputs/bad1b8c3/<process>/
+ e.g. ./worker_logs/hosts_0/exec_outputs/bad1b8c3/hosts_0/stdout.txt
+```
+
+Without a gather mount, the output stays on each worker under
+`/tmp/monarch_exec_<id>/`.
+
+## Requirements
+
+- **Client:** Linux with FUSE (`/dev/fuse` and `fusermount3`; in a
+container, run privileged with `/dev/fuse`), or macOS. On macOS the mount is a
+read-only NFSv3 server bound to `127.0.0.1` that the built-in NFS client
+mounts, so it needs no extra software.
+- **Hosts:** Linux, because change notification uses inotify, and read access to
+the served path. Hosts do not need FUSE.
+
+## How it works
+
+Two kinds of actors implement a mount:
+
+- `GatherSourceActor`, one per host in its own process, serves files and watches
+the ones the client has cached.
+- `GatherClientActor`, on the client in the process that created the mount
+(the job sidecar when you use the job API), owns the caches and answers every
+filesystem request. The FUSE (Linux) and NFS (macOS) front ends keep no cache
+of their own: each kernel request becomes one or more calls to this actor.
+
+```
+flowchart LR
+ subgraph local["Client"]
+ tools["tail, grep, less, agents"] --> fs["FUSE (Linux)<br/>NFS loopback (macOS)"]
+ fs --> client["GatherClientActor<br/>attribute and data cache"]
+ end
+ subgraph cluster["Worker hosts"]
+ s0["GatherSourceActor<br/>host 0"]
+ s1["GatherSourceActor<br/>host 1"]
+ sn["GatherSourceActor<br/>host N-1"]
+ end
+ client <-->|"stat, list, read;<br/>change notices"| s0
+ client <-->|"stat, list, read;<br/>change notices"| s1
+ client <-->|"stat, list, read;<br/>change notices"| sn
+```
+
+Every link is point to point: the client talks to each host directly, and
+hosts never talk to each other.
+
+### Push invalidation
+
+The client caches file attributes and data until the file changes, and the hosts
+tell it when that happens:
+
+```
+sequenceDiagram
+ participant T as Tool on the client
+ participant C as GatherClientActor
+ participant S as GatherSourceActor (host)
+ T->>C: open and read train.log
+ C->>S: stat and watch train.log
+ Note over S: inotify watch on that file only
+ S-->>C: size, mtime, mode
+ C->>S: read bytes
+ S-->>C: bytes
+ T->>C: later reads
+ Note over C: served from the cache
+ Note over S: train.log is appended to
+ S->>C: invalidate [train.log] (batched)
+ Note over C: drop train.log's cache entry
+ T->>C: next stat or read
+ C->>S: stat and watch again (re-arms the watch)
+ C->>S: read the bytes it needs
+```
+
+- The first lookup of a file registers an inotify watch for that one file on its
+host. Listing a directory looks up every entry in it, so each listed file gets
+its own watch. There are no recursive watches and no periodic scans.
+- When watched files change, the host collects the changes briefly and pushes
+the changed paths to the client, which drops their cache entries. A watch fires
+once; the next lookup of the file registers it again. Nothing polls.
+- The names in a directory are fetched from the host on every listing; each
+entry's attributes come from the cache when it holds them.
+
+New lines in a growing log therefore appear almost immediately.
+
+### Large files
+
+- A small file is fetched whole on its first read, in one transfer. One round
+trip suits high-latency links.
+- For a large file, the client keeps only a bounded window at the end of the
+file (the tail window) plus a few fixed-size blocks, discarding the least
+recently used block first, and prefetches the next block during sequential
+reads. Tail reads, such as `tail -f`, fetch only the new bytes, and reading a
+multi-gigabyte file holds a bounded amount of memory on each side.
+
+### Transport
+
+Large transfers use Monarch RDMA buffers: with RDMA NICs on both ends, the bytes
+move by RDMA; otherwise, the buffers fall back to TCP. Small transfers, and every
+transfer to a macOS client, use ordinary actor messages.
+
+## Limits
+
+- The mount is read-only.
+- Each kernel read request is one round trip to `GatherClientActor`, and one
+client actor serves every host, so throughput is well below local-disk speed.
+Reading several hosts at once shares that rate.
+- The large-file cache is per file. Re-reading a large file fetches it again.
+- Each file you look up, including every file in a listed directory, holds one
+inotify watch on its host until it changes. A directory with more files than
+the host's inotify watch limit (`fs.inotify.max_user_watches`) shows the
+files past the limit as missing.
+- If a host dies or its container restarts, its subdirectory returns `EIO` until
+the job is applied again.
+
+## Troubleshooting
+
+- **`gather_mount target ... is already mounted`:** an earlier mount at that path
+is still there, for example after a crash. Unmount it (`fusermount3 -u <path>`
+on Linux, `umount <path>` on macOS) and retry.
+- **Reads of large files fail with `EIO`, but small files work:** the client
+has RDMA NICs that cannot reach the hosts' RDMA network, such as a workstation
+outside a cluster's isolated training fabric. Set
+`MONARCH_RDMA_DISABLE_IBVERBS=1` before starting your client script so
+transfers use TCP.
+- **Kubernetes capture files exist but stay empty:** the pods have the capture
+variables, but the client does not. Pass `capture_worker_logs=True` to
+`KubernetesJob`.
+
+## Related documentation
+
+- [Remote mount](remote-mount.html)
+- [Observability](observability.html)
+- [`monarch.job` API reference](api/monarch.job.html)
 
 ---
 
@@ -22753,62 +23132,243 @@ if __name__ == "__main__":
 
 ---
 
-# Monarch 🦋
+PyTorch Ecosystem
 
-**Monarch** is a distributed programming framework for PyTorch based on scalable
-actor messaging. It provides:
+# PyTorch Monarch
 
-1. Remote actors with scalable messaging: Actors are grouped into collections called meshes and messages can be broadcast to all members.
-2. Fault tolerance through supervision trees: Actors and processes form a tree and failures propagate up the tree, providing good default error behavior and enabling fine-grained fault recovery.
-3. Point-to-point RDMA transfers: cheap registration of any GPU or CPU memory in a process, with the one-sided transfers based on libibverbs
-4. Distributed tensors: actors can work with tensor objects sharded across processes
+Program thousands of CPUs and GPUs portably from one Python script. Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike.
 
-Monarch code imperatively describes how to create processes and actors using a simple python API:
+[Get Started](generated/examples/getting_started.html)
+[Install](installation.html)
+[Examples](generated/examples/index.html)
+
+`$ pip install torchmonarch`
+Slurm · Kubernetes · Local · Custom | Linux · MacOS
+
+ Process Orchestration
+
+Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision.
+
+ Live Introspection
+
+Query live state with SQL, inspect meshes in the dashboard or TUI, gather logs, and capture `py-spy` or Perfetto traces.
+
+ Fast DevX
+
+Iterate faster; reuse hardware allocations, rapidly re-sync code changes, and leverage powerful debugging.
+
+ Batteries Included
+
+Fully portable FUSE filesystems, RDMA, metrics, profiling, and more; work across schedulers with ease.
+
+## See Monarch in action
+
+Orchestration
 
 ```
-from monarch.actor import Actor, endpoint, this_host
+from monarch.actor import Actor, context, endpoint, this_host
 
-# spawn 8 trainer processes one for each gpu
-training_procs = this_host().spawn_procs({"gpus": 8})
-
-# define the actor to run on each process
-class Trainer(Actor):
+class Generator(Actor):
  @endpoint
- def train(self, step: int): ...
+ def sample(self, prompt: str) -> str:
+ rank = context().actor_instance.rank["gpus"]
+ return f"rollout from gpu {rank}: {prompt}"
 
-# create the trainers
-trainers = training_procs.spawn("trainers", Trainer)
+class Trainer(Actor):
+ def __init__(self, generators: Generator):
+ self.generators = generators
 
-# tell all the trainers to take a step
-fut = trainers.train.call(step=0)
+ @endpoint
+ async def step(self, prompt: str) -> str:
+ rollout = await self.generators.sample.choose(prompt)
+ return f"trained on ({rollout})"
 
-# wait for all trainers to complete
-fut.get()
+gen_procs = this_host().spawn_procs(per_host={"gpus": 4})
+train_procs = this_host().spawn_procs(per_host={"gpus": 4})
+
+generators = gen_procs.spawn("generators", Generator)
+trainers = train_procs.spawn("trainers", Trainer, generators)
+results = trainers.step.call("hello monarch").get()
 ```
 
-Note: Monarch runs on Linux and macOS.
+Fault Tolerance
 
-- The CPU-only tensor engine works on macOS and on Linux hosts without a GPU
-- GPU features require Linux with a supported GPU toolchain
+```
+from monarch.actor import Actor, HostMesh, MeshFailure, endpoint
 
-## Getting Started
+class TrainerSupervisor(Actor):
+ def __init__(self, hosts: HostMesh, max_restarts: int = 3):
+ self.hosts = hosts
+ self.restarts_left = max_restarts
+ self.procs = hosts.spawn_procs(per_host={"gpus": 8})
+ self.trainers = self.procs.spawn("trainers", Trainer)
 
-Here are some suggested steps to get started with Monarch:
+ @endpoint
+ async def run_step(self, step: int):
+ return await self.trainers.train.call(step=step)
 
-1. **Installation**: Check out the [Install guide](installation.html) for getting monarch installed.
-2. **Getting Started**: The [getting started](generated/examples/getting_started.html) provides an introduction to Monarch's core API
-3. **Observe and Diagnose**: Start with the [Observability guide](observability.html), then query [Distributed Telemetry](distributed-telemetry.html), [profile actor activity](profiling.html), open the [Monarch Dashboard](monarch-dashboard.html), or diagnose a live mesh with the [Admin TUI](admin-tui.html).
-4. **Explore Examples**: Review the [Examples](generated/examples/index.html) to see Monarch in action
-5. **Cookbook**: Browse the [Cookbook](cookbook.html) for short, task-oriented recipes.
-6. **Dive Deeper**: Explore the API Documentation for more detailed information:
+ async def __supervise__(self, failure: MeshFailure) -> bool:
+ if self.restarts_left == 0:
+ return False # Escalate up the supervision tree
+ self.restarts_left -= 1
+ print(f"Recovering {failure.mesh_name}: {failure.report()}")
+ await self.procs.stop()
+ self.procs = self.hosts.spawn_procs(per_host={"gpus": 8})
+ self.trainers = self.procs.spawn("trainers", Trainer)
+ return True # Handled; stop propagating
+```
 
-- [Python API](api/index.html)
-- [Rust API](rust-api.html)
-7. **Deep Understanding of Actors**: Gain comprehensive knowledge of [Actors](actors.html), the foundational building blocks of Monarch.
+Observability & SQL
 
-## Citation
+```
+import urllib.request
+from monarch.job import ProcessJob, TelemetryConfig
 
-If you use Monarch in your research, please cite it as:
+job = ProcessJob({"workers": 2}).enable_telemetry(
+ TelemetryConfig(include_dashboard=True)
+)
+state = job.state(cached_path=None)
+
+# Check live actor message queue depths with DataFusion SQL
+queues = state.query_engine_client.query(
+ "SELECT actor, MAX(value_u64) AS max_depth "
+ "FROM metric_gauges WHERE name = 'actor.message_queue_size' "
+ "GROUP BY actor ORDER BY max_depth DESC"
+)["rows"]
+
+# Capture a live py-spy stack trace from any proc via the Admin API
+stack = urllib.request.urlopen(f"{state.admin_url}/v1/pyspy/{proc_ref}").read()
+```
+
+Portable Mounts
+
+```
+from monarch.job import SlurmJob
+
+job = SlurmJob(meshes={"trainers": 4}, partition="gpu", gpus_per_node=8)
+job.remote_mount("/home/me/project") # Sync local code & .venv on demand
+job.gather_mount("/tmp/logs", "./worker_logs") # Read every host's logs locally
+
+state = job.state() # Reuses cached allocation & refreshes edits on rerun
+```
+
+Native RDMA
+
+```
+import torch
+from monarch.actor import Actor, endpoint, this_host
+from monarch.rdma import RDMABuffer
+
+class ParameterServer(Actor):
+ def __init__(self):
+ self.weights = torch.rand(1000, 1000)
+ self.buf = RDMABuffer(self.weights.flatten())
+
+ @endpoint
+ def get_weights(self) -> RDMABuffer:
+ return self.buf # Lightweight handle over the control plane
+
+class Worker(Actor):
+ def __init__(self):
+ self.local = torch.zeros(1000, 1000)
+
+ @endpoint
+ def sync(self, server: ParameterServer):
+ ref = server.get_weights.call_one().get()
+ ref.read_into(self.local.flatten()).get() # One-sided RDMA
+
+server = this_host().spawn_procs().spawn("server", ParameterServer)
+worker = this_host().spawn_procs().spawn("worker", Worker)
+worker.sync.call_one(server).get()
+```
+
+## Understand your job and its performance
+
+Turn on telemetry once to inspect any live job. No external monitoring stack required, and built for both engineers and coding agents.
+
+- **Dashboard** -- live mesh topology, health, and message traffic.
+- **SQL Telemetry** -- DataFusion SQL over actors, queues, traces, and metrics.
+- **Admin API & TUI** -- HTTP introspection endpoints, terminal tree view, and live `py-spy` stack traces.
+- **Profiler** -- Perfetto traces linking controller calls to workers.
+
+[Observability guide](observability.html)
+
+[![Monarch Dashboard Topology showing Host, Proc, and Actor meshes](_static/dashboard-dag-meshes.png)](observability.html)
+
+## Explore the docs
+
+Also see [Installation](installation.html) and the [Rust API](rust-api.html).
+
+ Getting Started
+
+Core concepts: actors, meshes, supervision trees, and RDMA.
+
+[Getting Started](generated/examples/getting_started.html)
+
+ DevX
+
+Fast iteration with remote mounts and gather mounts.
+
+[DevX](devx.html)
+
+ Examples
+
+End-to-end DDP, GRPO, and multi-host PyTorch workloads.
+
+[Examples](generated/examples/index.html)
+
+ Cookbook
+
+Short, CI-tested recipes for common mesh patterns.
+
+[Monarch Cookbook](cookbook.html)
+
+ Actors Guide
+
+Lifecycles, mesh slicing, channels, and failure handling.
+
+[Monarch Actors: Complete Guide](actors.html)
+
+ Python API
+
+Full reference for actors, jobs, RDMA, and telemetry.
+
+[Python API](api/index.html)
+
+## Talks, blogs, and tutorials
+
+ Talks
+
+- [Monarch: Single-Machine DevX at Distributed Scale](https://www.youtube.com/watch?v=sg_9q7jjquw), PyTorch Conference North America 2026
+- [Monarch: An API to Your Supercomputer](https://www.youtube.com/watch?v=-HTfoNvqUiM) (lightning talk), PyTorch Conference Europe 2026
+- [Bringing PyTorch Monarch to AMD GPUs](https://www.youtube.com/watch?v=c1NfpLF8PcM), PyTorch Conference Europe 2026
+- [TorchStore: Distributed Storage for Async RL](https://www.youtube.com/watch?v=9F6hyfrAQq0), PyTorch Conference Europe 2026
+- [Monarch: A Distributed Execution Engine for PyTorch](https://www.youtube.com/watch?v=rX1ar5lcZy4), PyTorch Conference 2025
+- [PyTorch-Native Stack for Agents (TorchForge)](https://www.youtube.com/watch?v=oiAK4f3_o_0), PyTorch Conference 2025
+
+ Blog posts
+
+- [Monarch: An API to Your Supercomputer](https://pytorch.org/blog/monarch-an-api-to-your-supercomputer/), PyTorch blog, April 2026
+- [Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm](https://pytorch.org/blog/bringing-pytorch-monarch-to-amd-gpus-single-controller-distributed-training-on-rocm/), PyTorch blog
+- [Introducing PyTorch Monarch](https://pytorch.org/blog/introducing-pytorch-monarch/), PyTorch blog, October 2025
+- [Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training](https://pytorch.org/blog/integration-idea-monarch/), PyTorch blog, October 2025
+
+ Tutorials & notebooks
+
+- [Interactive Distributed Applications with Monarch](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html), PyTorch tutorials
+- [Monarch for GPU Mode](https://allenwang28.github.io/monarch-gpu-mode/), a hands-on walkthrough
+- [Large-scale interactive training with Monarch](https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch), Lightning AI Studio
+- [Demo notebook](https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb)
+
+### Community & License
+
+Contributions welcome on [GitHub](https://github.com/meta-pytorch/monarch) -- browse open issues or send a PR.
+
+BSD-3 licensed ([LICENSE](https://github.com/meta-pytorch/monarch/blob/main/LICENSE)) · [Terms of Use](https://opensource.fb.com/legal/terms) · [Privacy Policy](https://opensource.fb.com/legal/privacy)
+
+### Citation
+
+BibTeX citation for Monarch
 
 ```
 @software{monarch2025,
@@ -22820,63 +23380,136 @@ If you use Monarch in your research, please cite it as:
 }
 ```
 
-## License
-
-Monarch is BSD-3 licensed, as found in the [LICENSE](https://github.com/meta-pytorch/monarch/blob/main/LICENSE) file.
-
-- [Terms of Use](https://opensource.fb.com/legal/terms)
-- [Privacy Policy](https://opensource.fb.com/legal/privacy)
-
-## Community
-
-We welcome contributions from the community! If you're interested in contributing, please:
-
-1. Check the [GitHub repository](https://github.com/meta-pytorch/monarch)
-2. Review existing issues or create a new one
-3. Discuss your proposed changes before starting work
-4. Submit a pull request with your changes
-
-## Examples and blogs
-
-- [Pytorch blog](https://pytorch.org/blog/introducing-pytorch-monarch/)
-- [Demo notebook](https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb)
-- [DevX Pytorch tutorial](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html)
-- [Lightning Monarch blog](https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch)
-
 ---
 
 # Installation
 
-## Prerequisites
+Monarch ships pre-built wheels on PyPI (`torchmonarch`) for **Linux** (`x86_64`, `aarch64`) and **macOS** (`universal2`) on **Python 3.11+**. No PyTorch dependency is required--you can install Monarch standalone or alongside any PyTorch build.
 
-Before installing Monarch, ensure you have:
+## Quick Install
 
-- Linux or macOS.
+pip
 
-- The CPU-only tensor engine builds on both; GPU features require Linux with a supported GPU toolchain
-- Python 3.11 or later
-- Optional: CUDA-compatible GPU(s) for distributed tensor and RDMA features
-- Basic familiarity with PyTorch
+```
+# Latest stable release
+pip install torchmonarch
 
-See [README](https://github.com/meta-pytorch/monarch?tab=readme-ov-file#installation) for install instructions.
+# Nightly build
+pip install --pre torchmonarch
 
-# Next Steps
+# Specific nightly (replace YYYYMMDD with the build date)
+pip install torchmonarch==0.9.0.devYYYYMMDD
+```
 
-Now that you've got the basics, you can:
+uv
 
-1. Read the [getting started](generated/examples/getting_started.html) guide to understand the core concepts.
-2. Check out the [Examples](generated/examples/index.html) directory for more detailed demonstrations
-3. Explore the [API documentation](api/index.html) for a complete reference
+```
+# Add to a uv project (or use `uv pip install ...` with the pip commands)
+uv add torchmonarch
 
-# Troubleshooting
+# Nightly build
+uv add --prerelease=allow torchmonarch
 
-If you encounter issues:
+# Specific nightly (replace YYYYMMDD with the build date)
+uv add torchmonarch==0.9.0.devYYYYMMDD
+```
 
-- Make sure your CUDA environment is properly set up
-- Check that you're using a compatible version of PyTorch
-- Verify that all dependencies are installed correctly
-- Consult the [GitHub repository](https://github.com/meta-pytorch/monarch) for known issues
-- If you don't find an existing issue that matches, please [file a new one](https://github.com/meta-pytorch/monarch/issues/new)
+Browse all available stable and nightly releases on [PyPI](https://pypi.org/project/torchmonarch/#history).
+
+Installing `torchmonarch` also puts the `monarch` CLI, `monarch-tui`, and `monarch-dashboard` commands on your `PATH`.
+
+## PyTorch and Optional Extras
+
+`torchmonarch` does **not** pull in `torch` as a dependency, so it works with whichever PyTorch version you already have installed--or without PyTorch if you only need actor and process orchestration.
+
+- **Linux GPU (x86_64 or ARM64):** Install PyTorch alongside Monarch:
+
+```
+pip install torch torchmonarch
+```
+
+For a specific CUDA or ROCm index, see [pytorch.org/get-started](https://pytorch.org/get-started/locally/).
+- **CPU-only (Linux without a GPU, or macOS):**
+
+```
+pip install torchmonarch
+# Optional: add CPU-only PyTorch
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+- **Kubernetes job support:** `KubernetesJob` requires the Python `kubernetes` client, which is packaged as an optional extra:
+
+```
+pip install "torchmonarch[kubernetes]"
+```
+
+## Docker Images
+
+Pre-built `x86_64` container images (Python 3.12 with PyTorch CUDA 13.2 runtime) are published to GitHub Container Registry and work out of the box with `KubernetesJob` and cluster schedulers:
+
+```
+# Latest stable release
+docker pull ghcr.io/meta-pytorch/monarch:latest
+
+# Specific stable version
+docker pull ghcr.io/meta-pytorch/monarch:0.8.1-cuda13.2
+
+# Latest nightly
+docker pull ghcr.io/meta-pytorch/monarch-nightly:latest
+```
+
+Browse available image tags on GitHub Container Registry: [monarch](https://github.com/meta-pytorch/monarch/pkgs/container/monarch) (stable) and [monarch-nightly](https://github.com/meta-pytorch/monarch/pkgs/container/monarch-nightly) (nightly).
+
+## Verify Your Installation
+
+Run a quick two-process actor check locally:
+
+```
+from monarch.actor import Actor, endpoint, this_host
+
+class Greeter(Actor):
+ @endpoint
+ def hello(self, name: str) -> str:
+ return f"hello {name}"
+
+procs = this_host().spawn_procs(per_host={"procs": 2})
+greeters = procs.spawn("greeters", Greeter)
+print(list(greeters.hello.call("monarch").get().values()))
+procs.stop().get()
+```
+
+Expected output:
+
+```
+['hello monarch', 'hello monarch']
+```
+
+You can also confirm the CLI and TUI are on your `PATH`:
+
+```
+monarch --help
+monarch-tui --help
+```
+
+## Supported Platforms
+
+| Platform | Architectures | Python | Notes |
+| --- | --- | --- | --- |
+| Linux | `x86_64`, `aarch64` | 3.11-3.14 | Full support: CPU, CUDA/ROCm GPUs, and RDMA (InfiniBand, AWS EFA, ROCm) |
+| macOS | Apple Silicon & Intel (`universal2`) | 3.11-3.14 | CPU-only; GPU and RDMA features require Linux |
+
+## Building from Source
+
+End users should use the pre-built wheels or Docker images above. If you are contributing to Monarch or need a custom build (`USE_TENSOR_ENGINE=0`, `MONARCH_GPU_PLATFORM=cuda|rocm|none`), see the [Build and Install from Source](https://github.com/meta-pytorch/monarch?tab=readme-ov-file#build-and-install-from-source) section of the GitHub README.
+
+## Next Steps
+
+- Walk through actors, meshes, supervision, and RDMA in [Getting Started](generated/examples/getting_started.html).
+- Set up fast remote iteration with [DevX](devx.html) (`remote_mount` and `gather_mount`).
+- Explore live SQL telemetry, the dashboard, and the TUI in [Observability](observability.html).
+- Browse runnable workloads in [Examples](generated/examples/index.html) and recipes in the [Cookbook](cookbook.html).
+- Explore the [Python API](api/index.html) and [Rust API](rust-api.html) reference documentation.
+
+If you hit an issue, check existing reports or [file a new issue on GitHub](https://github.com/meta-pytorch/monarch/issues/new).
 
 ---
 
@@ -23545,6 +24178,7 @@ That supports the TUI, but it does not provide the dashboard or SQL history.
 - [Use the Monarch Dashboard](monarch-dashboard.html)
 - [Diagnose a mesh with the Admin TUI](admin-tui.html)
 - [Export metrics and logs with OpenTelemetry](generated/examples/otel_collector.html)
+- [Read worker log files locally with a gather mount](gather-mount.html)
 
 ---
 
@@ -23754,6 +24388,239 @@ trace coverage.
 - [Distributed telemetry](distributed-telemetry.html)
 - [Monarch Dashboard](monarch-dashboard.html)
 - [Mesh Admin TUI](admin-tui.html)
+
+---
+
+# Remote Mount
+
+Sync local code and artifacts to workers efficiently. A remote mount serves a
+directory from your machine, such as your code and its virtual environment, as a
+read-only directory on every host of a job. Workers read files on demand, so you
+can edit code locally and rerun it on an existing allocation without building or
+pushing an image.
+
+Distribution stays efficient however many hosts the job has: your machine sends
+each piece of data once, and the hosts pass it along a chain, each forwarding it
+to the next as it arrives. See Chain broadcast for details.
+
+A remote mount moves files from you to the workers. For the opposite direction,
+reading every host's files locally, see [Gather mount](gather-mount.html).
+
+## Quick start
+
+Declare the mount on the job before calling `state()`:
+
+```
+from monarch.job import SlurmJob
+
+job = SlurmJob(meshes={"trainers": 4}, partition="gpu")
+job.remote_mount("/home/me/project") # serves /home/me/project/.venv too
+state = job.state()
+
+procs = state.trainers.spawn_procs(per_host={"gpus": 8})
+```
+
+The directory appears at the same path on every worker. Processes spawned on
+`state.trainers` run `/home/me/project/.venv/bin/python` from the mount, so they
+use the packages installed in that environment exactly as they are on your
+machine. Worker processes do not start in the mounted directory, so to import
+the project's own modules, install the project into the environment (for
+example, `pip install -e .`), which puts its path on every process's
+`sys.path`.
+
+The mount lives in the job's sidecar process, which outlives your script. A
+later run that reconnects to the cached job (`.monarch/job_state.pkl`) reuses
+the mount, and each `state()` call re-syncs it with your edits. The iteration
+loop is:
+
+```
+edit locally ──> rerun your script (job.state() refreshes the mount) ──> workers see the edits
+```
+
+Killing the job (`job.kill()` or `monarch kill`) unmounts it.
+
+### Options
+
+| `remote_mount` argument | Default | Effect |
+| --- | --- | --- |
+| `source` | Required | Local directory to serve |
+| `mntpoint` | `source` | Path of the mount on the workers |
+| `meshes` | All meshes | Names of the meshes to mount on |
+| `python_exe` | `".venv/bin/python"` | Interpreter, relative to the mount, that processes spawned on the mesh run. It must exist locally, or `remote_mount` raises `ValueError`. Pass `None` to mount files only. |
+
+### Without a job
+
+Use `remotemount` directly with any host mesh:
+
+```
+from monarch.remotemount import remotemount
+
+mount = remotemount(host_mesh, "/home/me/project")
+mount.open() # mount on every host and deliver the code files
+... # spawn processes and run work
+mount.refresh() # pick up local edits
+mount.close() # unmount and stop the mount's worker processes
+```
+
+## Requirements
+
+- **Workers:** Linux with FUSE (`/dev/fuse` and `fusermount3`). On Kubernetes,
+set `ImageSpec(..., enable_fuse=True)`, which runs worker pods privileged
+with the node's `/dev/fuse`.
+- **Matching platforms:** workers run binaries from your directory, such as the
+virtual environment's interpreter and compiled extensions, so your machine and
+the workers need the same CPU architecture and compatible system libraries.
+- **Symlinks:** the mount keeps symlinks as symlinks. A target outside the
+source directory, such as a virtual environment's `bin/python` that points to
+a system interpreter, must exist at the same path on the workers.
+
+## How it works
+
+Three actors implement a mount:
+
+- `MountHandlerClient` runs in its own process on your machine, which the job
+sidecar starts when you use the job API. It indexes the source directory and
+reads file contents only to send blocks: small files when the mount opens, and
+everything else when a worker reads it.
+- `FUSEActor`, one per host, serves the mount from memory through a FUSE
+filesystem written in Rust.
+- `RemoteMountLeader`, on host 0, collects block requests from every host and
+forwards each one to the client at most once.
+
+```
+flowchart TB
+ subgraph local["Your machine"]
+ direction LR
+ src[("Source directory")] --> client["MountHandlerClient"]
+ end
+ subgraph cluster["Worker hosts"]
+ direction LR
+ h0["Host 0<br/>FUSEActor<br/>RemoteMountLeader"] --> h1["Host 1<br/>FUSEActor"] --> hn["Host N-1<br/>FUSEActor"]
+ h1 -.-> h0
+ hn -. "block requests" .-> h0
+ end
+ client == "blocks, sent once" ==> h0
+ h0 -. "block requests,<br/>deduplicated" .-> client
+```
+
+Solid arrows carry block data down the chain; dotted arrows carry block
+requests.
+
+### On-demand delivery
+
+The client lays the directory out as one virtual byte range, split into
+fixed-size blocks. Opening the mount ships the directory tree (names, sizes, and
+permissions) and every block that holds a small file, which covers your code and
+configuration. Large files, such as shared libraries, model weights, and
+datasets, stay on your machine until a worker reads them. `ls` and `find` work
+at once, and importing a large package fetches only the blocks the import
+touches.
+
+```
+sequenceDiagram
+ participant P as Worker process
+ participant F as FUSEActor (each host)
+ participant L as RemoteMountLeader
+ participant C as MountHandlerClient
+ P->>F: read a file in block b
+ F->>L: request block b
+ Note over L: drop requests for blocks<br/>already requested
+ L->>C: request block b
+ C->>C: read block b from the source
+ C->>F: send block b to host 0,<br/>which relays it host to host
+ C->>L: wait for block b
+ L->>F: wait until every host holds b
+ F-->>L: block b committed
+ F-->>P: file bytes
+ L-->>C: block b delivered
+ Note over C: one block in flight at a time
+```
+
+Each host keeps every block it receives in memory for the life of the mount, so
+later reads of that block on any host stay local.
+
+### Chain broadcast
+
+The client sends each block once, into the head of a pipelined chain:
+
+```
+flowchart LR
+ c["Client<br/>sends one copy"] -- "chunks" --> h0["Host 0"]
+ h0 -- "forward on arrival" --> h1["Host 1"]
+ h1 -- "forward on arrival" --> h2["Host 2"]
+ h2 -.-> hn["Host N-1"]
+```
+
+Each host forwards every chunk to its successor the moment the chunk arrives, so
+all hosts receive a block at nearly the same time, and your machine sends about
+one copy no matter how many hosts there are. This is the same bandwidth-optimal
+pattern as NCCL's ring and MPI's pipelined broadcast. It helps most when your
+machine sits across a slow or distant link from the cluster: the slow hop
+carries one copy, and the cluster's own network carries the rest.
+
+A few details keep the chain fast:
+
+- Each hop that is a direct connection uses many parallel streams, and a block
+travels as small chunks spread across them, which fills high-latency links.
+- When your machine can connect to host 0 directly, its hop uses BBR congestion
+control, which suits long-haul links. Hops inside the cluster keep the system
+default.
+- A block that files only partly fill is sent only up to its last used byte.
+- When the client reaches the workers only through a gateway, such as the
+automatic port-forward of an out-of-cluster `KubernetesJob`, host 0 receives
+through a Monarch mailbox port, which the gateway routes, instead of a direct
+connection. That hop skips the stream and congestion-control tuning.
+
+### Refresh
+
+`refresh()`, and every `state()` call on a job, rescans the source directory.
+Unchanged files keep their place in the layout, and new or changed files are
+appended in fresh blocks, so blocks the hosts already hold stay valid and
+nothing is invalidated. A refresh ships only the new directory tree. Changed
+files reach the hosts when something reads them, and a refresh that finds no
+change sends nothing. Open files stay valid across a refresh, and reads through
+them see the new data.
+
+### Consistency
+
+The mount serves the directory as of the last refresh. Before delivering a
+block, the client checks each file's size and modification time against that
+snapshot. A file that changed since then is not served: reads of it fail with
+`EIO` until the next refresh, so a worker never sees a mix of old and new bytes.
+Other files in the same block are not affected.
+
+## Limits
+
+- The mount is read-only on the workers.
+- Every host keeps the blocks it has received in memory until the mount closes.
+Reading a 20 GiB dataset through the mount holds 20 GiB of memory on each host,
+so keep large data on shared storage.
+- The client delivers one block at a time.
+- The directory scan does not cross into other filesystems: a mount point inside
+the source directory appears as an empty directory. The `.monarch` directory,
+which holds cached job state, is never mounted.
+- The layout grows with each change. Reopening the mount, for example on a new
+allocation, lays the directory out from scratch.
+
+## Troubleshooting
+
+- **`ValueError: python_exe '.venv/bin/python' not found locally`:** create the
+virtual environment inside the source directory, or pass `python_exe=None`.
+- **The mount fails on the workers with a FUSE error:** the workers lack
+`/dev/fuse` or `fusermount3`. On Kubernetes, set `enable_fuse=True` on the
+mesh's `ImageSpec`.
+- **Reads fail with `EIO`:** the file changed after the last refresh. Call
+`state()` or `refresh()` again.
+- **Workers cannot start the interpreter:** check that symlink targets outside
+the source directory exist on the workers, and that the workers match your
+machine's architecture.
+
+## Related documentation
+
+- [DevX](devx.html)
+- [Gather mount](gather-mount.html)
+- [`monarch.job` API reference](api/monarch.job.html)
+- [Observability](observability.html)
 
 ---
 
