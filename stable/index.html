@@ -7,16 +7,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta property="og:title" content="Monarch 🦋" />
+<meta property="og:title" content="PyTorch Monarch" />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="http://pytorch.org/index.html" />
 <meta property="og:site_name" content="Monarch" />
-<meta property="og:description" content="Monarch is a distributed programming framework for PyTorch based on scalable actor messaging. It provides: Remote actors with scalable messaging: Actors are grouped into collections called meshes a..." />
+<meta property="og:description" content="PyTorch Monarch Process Orchestration Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision. Live Introspection Query live state with SQL, inspect m..." />
 <meta property="og:image" content="https://pytorch.org/assets/images/social-share.jpg" />
 <meta property="og:image:alt" content="Monarch" />
-<meta name="description" content="Monarch is a distributed programming framework for PyTorch based on scalable actor messaging. It provides: Remote actors with scalable messaging: Actors are grouped into collections called meshes a..." />
+<meta name="description" content="PyTorch Monarch Process Orchestration Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision. Live Introspection Query live state with SQL, inspect m..." />
 
-    <title>Monarch 🦋 &#8212; Monarch v0.8.1 documentation</title>
+    <title>PyTorch Monarch &#8212; Monarch v0.8.1 documentation</title>
   
   
   
@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=6dd86c6c" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -77,7 +77,7 @@
 <meta name="llm:site-type" content="documentation">
 <meta name="llm:framework" content="PyTorch">
 
-<meta name="llm:description" content="Monarch 🦋 - Documentation for Monarch, part of the PyTorch ecosystem.">
+<meta name="llm:description" content="PyTorch Monarch - Documentation for Monarch, part of the PyTorch ecosystem.">
 
 
 
@@ -551,11 +551,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -611,7 +637,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -695,15 +721,6 @@ document.write(`
         
       </li>
     
-      <li class="nav-item">
-        
-          
-          <a class="nav-link nav-internal" href="cookbook.html">
-            Monarch Cookbook
-          </a>
-        
-      </li>
-    
 
     
     
@@ -714,6 +731,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="cookbook.html">
+                Monarch Cookbook
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="api/index.html">
@@ -848,10 +871,6 @@ document.write(`
   
 
   
-    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
-      <span class="fa-solid fa-outdent"></span>
-    </button>
-  
 </div>
 
     </header>
@@ -950,11 +969,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1010,7 +1055,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1111,7 +1156,7 @@ document.write(`
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-6">
+          <ul class="dropdown-menu" id="dropdown-7">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1309,7 +1354,7 @@ document.write(`
   <div style="display:none;" itemscope itemtype="https://schema.org/BreadcrumbList">
     
     <div itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-      <meta itemprop="name" content="Monarch 🦋">
+      <meta itemprop="name" content="PyTorch Monarch">
       <meta itemprop="position" content="1">
     </div>
   </div>
@@ -1323,67 +1368,353 @@ document.write(`
 <div id="searchbox"></div>
                 <article class="bd-article">
                   
-  <section id="monarch">
-<h1>Monarch 🦋<a class="headerlink" href="#monarch" title="Link to this heading">#</a></h1>
-<p><strong>Monarch</strong> is a distributed programming framework for PyTorch based on scalable
-actor messaging. It provides:</p>
-<ol class="arabic simple">
-<li><p>Remote actors with scalable messaging: Actors are grouped into collections called meshes and messages can be broadcast to all members.</p></li>
-<li><p>Fault tolerance through supervision trees: Actors and processes form a tree and failures propagate up the tree, providing good default error behavior and enabling fine-grained fault recovery.</p></li>
-<li><p>Point-to-point RDMA transfers: cheap registration of any GPU or CPU memory in a process, with the one-sided transfers based on libibverbs</p></li>
-<li><p>Distributed tensors: actors can work with tensor objects sharded across processes</p></li>
-</ol>
-<p>Monarch code imperatively describes how to create processes and actors using a simple python API:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">monarch.actor</span><span class="w"> </span><span class="kn">import</span> <span class="n">Actor</span><span class="p">,</span> <span class="n">endpoint</span><span class="p">,</span> <span class="n">this_host</span>
+  <div class="monarch-landing docutils">
+<div class="monarch-hero docutils">
+<div class="monarch-hero-eyebrow"><i class="fa-solid fa-diagram-project"></i> PyTorch Ecosystem</div>
+<h1 class="rubric" id="pytorch-monarch">PyTorch Monarch</h1>
+<p class="monarch-hero-lead">
+Program thousands of CPUs and GPUs portably from one Python script. Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike.
+</p>
+<div class="monarch-hero-actions">
+  <a class="monarch-btn-primary" href="generated/examples/getting_started.html">Get Started <i class="fa-solid fa-arrow-right"></i></a>
+  <a class="monarch-btn-secondary" href="installation.html"><i class="fa-solid fa-download"></i> Install</a>
+  <a class="monarch-btn-secondary" href="generated/examples/index.html"><i class="fa-solid fa-code"></i> Examples</a>
+</div>
+<div class="monarch-install-row">
+  <code class="monarch-install-cmd"><span class="monarch-prompt">$</span> pip install torchmonarch</code>
+  <span class="monarch-platform-note">Slurm &middot; Kubernetes &middot; Local &middot; Custom &nbsp;|&nbsp; Linux &middot; MacOS</span>
+</div>
+</div>
+<div class="monarch-grid monarch-pillars docutils">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-2 sd-row-cols-lg-4 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-cubes monarch-pillar-icon"></i> Process Orchestration</div>
+<p class="sd-card-text">Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision.</p>
+</div>
+</div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-magnifying-glass-chart monarch-pillar-icon"></i> Live Introspection</div>
+<p class="sd-card-text">Query live state with SQL, inspect meshes in the dashboard or TUI, gather logs, and capture <code>py-spy</code> or Perfetto traces.</p>
+</div>
+</div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-terminal monarch-pillar-icon"></i> Fast DevX</div>
+<p class="sd-card-text">Iterate faster; reuse hardware allocations, rapidly re-sync code changes, and leverage powerful debugging.</p>
+</div>
+</div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-bolt monarch-pillar-icon"></i> Batteries Included</div>
+<p class="sd-card-text">Fully portable FUSE filesystems, RDMA, metrics, profiling, and more; work across schedulers with ease.</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="monarch-section monarch-tabs docutils">
+<h2 class="rubric" id="see-monarch-in-action">See Monarch in action</h2>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-0" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-0">
+Orchestration</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">monarch.actor</span><span class="w"> </span><span class="kn">import</span> <span class="n">Actor</span><span class="p">,</span> <span class="n">context</span><span class="p">,</span> <span class="n">endpoint</span><span class="p">,</span> <span class="n">this_host</span>
 
-<span class="c1"># spawn 8 trainer processes one for each gpu</span>
-<span class="n">training_procs</span> <span class="o">=</span> <span class="n">this_host</span><span class="p">()</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">({</span><span class="s2">&quot;gpus&quot;</span><span class="p">:</span> <span class="mi">8</span><span class="p">})</span>
 
-
-<span class="c1"># define the actor to run on each process</span>
-<span class="k">class</span><span class="w"> </span><span class="nc">Trainer</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Generator</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
     <span class="nd">@endpoint</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">train</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">step</span><span class="p">:</span> <span class="nb">int</span><span class="p">):</span> <span class="o">...</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">sample</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">prompt</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="n">rank</span> <span class="o">=</span> <span class="n">context</span><span class="p">()</span><span class="o">.</span><span class="n">actor_instance</span><span class="o">.</span><span class="n">rank</span><span class="p">[</span><span class="s2">&quot;gpus&quot;</span><span class="p">]</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;rollout from gpu </span><span class="si">{</span><span class="n">rank</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">prompt</span><span class="si">}</span><span class="s2">&quot;</span>
 
 
-<span class="c1"># create the trainers</span>
-<span class="n">trainers</span> <span class="o">=</span> <span class="n">training_procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;trainers&quot;</span><span class="p">,</span> <span class="n">Trainer</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Trainer</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">generators</span><span class="p">:</span> <span class="n">Generator</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">generators</span> <span class="o">=</span> <span class="n">generators</span>
 
-<span class="c1"># tell all the trainers to take a step</span>
-<span class="n">fut</span> <span class="o">=</span> <span class="n">trainers</span><span class="o">.</span><span class="n">train</span><span class="o">.</span><span class="n">call</span><span class="p">(</span><span class="n">step</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="nd">@endpoint</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">prompt</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="n">rollout</span> <span class="o">=</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">generators</span><span class="o">.</span><span class="n">sample</span><span class="o">.</span><span class="n">choose</span><span class="p">(</span><span class="n">prompt</span><span class="p">)</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;trained on (</span><span class="si">{</span><span class="n">rollout</span><span class="si">}</span><span class="s2">)&quot;</span>
 
-<span class="c1"># wait for all trainers to complete</span>
-<span class="n">fut</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+
+<span class="n">gen_procs</span> <span class="o">=</span> <span class="n">this_host</span><span class="p">()</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">(</span><span class="n">per_host</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;gpus&quot;</span><span class="p">:</span> <span class="mi">4</span><span class="p">})</span>
+<span class="n">train_procs</span> <span class="o">=</span> <span class="n">this_host</span><span class="p">()</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">(</span><span class="n">per_host</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;gpus&quot;</span><span class="p">:</span> <span class="mi">4</span><span class="p">})</span>
+
+<span class="n">generators</span> <span class="o">=</span> <span class="n">gen_procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;generators&quot;</span><span class="p">,</span> <span class="n">Generator</span><span class="p">)</span>
+<span class="n">trainers</span> <span class="o">=</span> <span class="n">train_procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;trainers&quot;</span><span class="p">,</span> <span class="n">Trainer</span><span class="p">,</span> <span class="n">generators</span><span class="p">)</span>
+<span class="n">results</span> <span class="o">=</span> <span class="n">trainers</span><span class="o">.</span><span class="n">step</span><span class="o">.</span><span class="n">call</span><span class="p">(</span><span class="s2">&quot;hello monarch&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
 </pre></div>
 </div>
-<p>Note: Monarch runs on Linux and macOS.</p>
-<ul class="simple">
-<li><p>The CPU-only tensor engine works on macOS and on Linux hosts without a GPU</p></li>
-<li><p>GPU features require Linux with a supported GPU toolchain</p></li>
-</ul>
-<section id="getting-started">
-<h2>Getting Started<a class="headerlink" href="#getting-started" title="Link to this heading">#</a></h2>
-<p>Here are some suggested steps to get started with Monarch:</p>
-<ol class="arabic simple">
-<li><p><strong>Installation</strong>: Check out the <a class="reference internal" href="installation.html"><span class="doc std std-doc">Install guide</span></a> for getting monarch installed.</p></li>
-<li><p><strong>Getting Started</strong>: The <a class="reference internal" href="generated/examples/getting_started.html"><span class="doc std std-doc">getting started</span></a> provides an introduction to Monarch’s core API</p></li>
-<li><p><strong>Observe and Diagnose</strong>: Start with the <a class="reference internal" href="observability.html"><span class="doc std std-doc">Observability guide</span></a>, then query <a class="reference internal" href="distributed-telemetry.html"><span class="doc std std-doc">Distributed Telemetry</span></a>, <a class="reference internal" href="profiling.html"><span class="doc std std-doc">profile actor activity</span></a>, open the <a class="reference internal" href="monarch-dashboard.html"><span class="doc std std-doc">Monarch Dashboard</span></a>, or diagnose a live mesh with the <a class="reference internal" href="admin-tui.html"><span class="doc std std-doc">Admin TUI</span></a>.</p></li>
-<li><p><strong>Explore Examples</strong>: Review the <a class="reference internal" href="generated/examples/index.html"><span class="doc std std-doc">Examples</span></a> to see Monarch in action</p></li>
-<li><p><strong>Cookbook</strong>: Browse the <a class="reference internal" href="cookbook.html"><span class="doc std std-doc">Cookbook</span></a> for short, task-oriented recipes.</p></li>
-<li><p><strong>Dive Deeper</strong>: Explore the API Documentation for more detailed information:</p>
-<ul class="simple">
-<li><p><a class="reference internal" href="api/index.html"><span class="doc std std-doc">Python API</span></a></p></li>
-<li><p><a class="reference internal" href="rust-api.html"><span class="doc std std-doc">Rust API</span></a></p></li>
-</ul>
-</li>
-<li><p><strong>Deep Understanding of Actors</strong>: Gain comprehensive knowledge of <a class="reference internal" href="actors.html"><span class="doc std std-doc">Actors</span></a>, the foundational building blocks of Monarch.</p></li>
-</ol>
-<div class="toctree-wrapper compound">
 </div>
-</section>
-<section id="citation">
-<h2>Citation<a class="headerlink" href="#citation" title="Link to this heading">#</a></h2>
-<p>If you use Monarch in your research, please cite it as:</p>
+<input id="sd-tab-item-1" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-1">
+Fault Tolerance</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">monarch.actor</span><span class="w"> </span><span class="kn">import</span> <span class="n">Actor</span><span class="p">,</span> <span class="n">HostMesh</span><span class="p">,</span> <span class="n">MeshFailure</span><span class="p">,</span> <span class="n">endpoint</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TrainerSupervisor</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">hosts</span><span class="p">:</span> <span class="n">HostMesh</span><span class="p">,</span> <span class="n">max_restarts</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">3</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hosts</span> <span class="o">=</span> <span class="n">hosts</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">restarts_left</span> <span class="o">=</span> <span class="n">max_restarts</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">procs</span> <span class="o">=</span> <span class="n">hosts</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">(</span><span class="n">per_host</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;gpus&quot;</span><span class="p">:</span> <span class="mi">8</span><span class="p">})</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">trainers</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;trainers&quot;</span><span class="p">,</span> <span class="n">Trainer</span><span class="p">)</span>
+
+    <span class="nd">@endpoint</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">run_step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">step</span><span class="p">:</span> <span class="nb">int</span><span class="p">):</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">trainers</span><span class="o">.</span><span class="n">train</span><span class="o">.</span><span class="n">call</span><span class="p">(</span><span class="n">step</span><span class="o">=</span><span class="n">step</span><span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">__supervise__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">failure</span><span class="p">:</span> <span class="n">MeshFailure</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">restarts_left</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span>  <span class="c1"># Escalate up the supervision tree</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">restarts_left</span> <span class="o">-=</span> <span class="mi">1</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Recovering </span><span class="si">{</span><span class="n">failure</span><span class="o">.</span><span class="n">mesh_name</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">failure</span><span class="o">.</span><span class="n">report</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">procs</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">procs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hosts</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">(</span><span class="n">per_host</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;gpus&quot;</span><span class="p">:</span> <span class="mi">8</span><span class="p">})</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">trainers</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;trainers&quot;</span><span class="p">,</span> <span class="n">Trainer</span><span class="p">)</span>
+        <span class="k">return</span> <span class="kc">True</span>  <span class="c1"># Handled; stop propagating</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-2" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-2">
+Observability &amp; SQL</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">urllib.request</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">monarch.job</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessJob</span><span class="p">,</span> <span class="n">TelemetryConfig</span>
+
+<span class="n">job</span> <span class="o">=</span> <span class="n">ProcessJob</span><span class="p">({</span><span class="s2">&quot;workers&quot;</span><span class="p">:</span> <span class="mi">2</span><span class="p">})</span><span class="o">.</span><span class="n">enable_telemetry</span><span class="p">(</span>
+    <span class="n">TelemetryConfig</span><span class="p">(</span><span class="n">include_dashboard</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="p">)</span>
+<span class="n">state</span> <span class="o">=</span> <span class="n">job</span><span class="o">.</span><span class="n">state</span><span class="p">(</span><span class="n">cached_path</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+
+<span class="c1"># Check live actor message queue depths with DataFusion SQL</span>
+<span class="n">queues</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">query_engine_client</span><span class="o">.</span><span class="n">query</span><span class="p">(</span>
+    <span class="s2">&quot;SELECT actor, MAX(value_u64) AS max_depth &quot;</span>
+    <span class="s2">&quot;FROM metric_gauges WHERE name = &#39;actor.message_queue_size&#39; &quot;</span>
+    <span class="s2">&quot;GROUP BY actor ORDER BY max_depth DESC&quot;</span>
+<span class="p">)[</span><span class="s2">&quot;rows&quot;</span><span class="p">]</span>
+
+<span class="c1"># Capture a live py-spy stack trace from any proc via the Admin API</span>
+<span class="n">stack</span> <span class="o">=</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlopen</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">state</span><span class="o">.</span><span class="n">admin_url</span><span class="si">}</span><span class="s2">/v1/pyspy/</span><span class="si">{</span><span class="n">proc_ref</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-3" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-3">
+Portable Mounts</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">monarch.job</span><span class="w"> </span><span class="kn">import</span> <span class="n">SlurmJob</span>
+
+<span class="n">job</span> <span class="o">=</span> <span class="n">SlurmJob</span><span class="p">(</span><span class="n">meshes</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;trainers&quot;</span><span class="p">:</span> <span class="mi">4</span><span class="p">},</span> <span class="n">partition</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span> <span class="n">gpus_per_node</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
+<span class="n">job</span><span class="o">.</span><span class="n">remote_mount</span><span class="p">(</span><span class="s2">&quot;/home/me/project&quot;</span><span class="p">)</span>  <span class="c1"># Sync local code &amp; .venv on demand</span>
+<span class="n">job</span><span class="o">.</span><span class="n">gather_mount</span><span class="p">(</span><span class="s2">&quot;/tmp/logs&quot;</span><span class="p">,</span> <span class="s2">&quot;./worker_logs&quot;</span><span class="p">)</span>  <span class="c1"># Read every host&#39;s logs locally</span>
+
+<span class="n">state</span> <span class="o">=</span> <span class="n">job</span><span class="o">.</span><span class="n">state</span><span class="p">()</span>  <span class="c1"># Reuses cached allocation &amp; refreshes edits on rerun</span>
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-4" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-4">
+Native RDMA</label><div class="sd-tab-content docutils">
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">monarch.actor</span><span class="w"> </span><span class="kn">import</span> <span class="n">Actor</span><span class="p">,</span> <span class="n">endpoint</span><span class="p">,</span> <span class="n">this_host</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">monarch.rdma</span><span class="w"> </span><span class="kn">import</span> <span class="n">RDMABuffer</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">ParameterServer</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">weights</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">rand</span><span class="p">(</span><span class="mi">1000</span><span class="p">,</span> <span class="mi">1000</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">buf</span> <span class="o">=</span> <span class="n">RDMABuffer</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">weights</span><span class="o">.</span><span class="n">flatten</span><span class="p">())</span>
+
+    <span class="nd">@endpoint</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_weights</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">RDMABuffer</span><span class="p">:</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">buf</span>  <span class="c1"># Lightweight handle over the control plane</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Worker</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">local</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1000</span><span class="p">,</span> <span class="mi">1000</span><span class="p">)</span>
+
+    <span class="nd">@endpoint</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">sync</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">server</span><span class="p">:</span> <span class="n">ParameterServer</span><span class="p">):</span>
+        <span class="n">ref</span> <span class="o">=</span> <span class="n">server</span><span class="o">.</span><span class="n">get_weights</span><span class="o">.</span><span class="n">call_one</span><span class="p">()</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+        <span class="n">ref</span><span class="o">.</span><span class="n">read_into</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">local</span><span class="o">.</span><span class="n">flatten</span><span class="p">())</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>  <span class="c1"># One-sided RDMA</span>
+
+
+<span class="n">server</span> <span class="o">=</span> <span class="n">this_host</span><span class="p">()</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">()</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;server&quot;</span><span class="p">,</span> <span class="n">ParameterServer</span><span class="p">)</span>
+<span class="n">worker</span> <span class="o">=</span> <span class="n">this_host</span><span class="p">()</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">()</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;worker&quot;</span><span class="p">,</span> <span class="n">Worker</span><span class="p">)</span>
+<span class="n">worker</span><span class="o">.</span><span class="n">sync</span><span class="o">.</span><span class="n">call_one</span><span class="p">(</span><span class="n">server</span><span class="p">)</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</pre></div>
+</div>
+</div>
+</div>
+</div>
+<div class="monarch-showcase">
+  <div>
+    <h2>Understand your job and its performance</h2>
+    <p>
+      Turn on telemetry once to inspect any live job. No external monitoring stack required, and built for both engineers and coding agents.
+    </p>
+    <ul>
+      <li><strong>Dashboard</strong> &mdash; live mesh topology, health, and message traffic.</li>
+      <li><strong>SQL Telemetry</strong> &mdash; DataFusion SQL over actors, queues, traces, and metrics.</li>
+      <li><strong>Admin API &amp; TUI</strong> &mdash; HTTP introspection endpoints, terminal tree view, and live <code>py-spy</code> stack traces.</li>
+      <li><strong>Profiler</strong> &mdash; Perfetto traces linking controller calls to workers.</li>
+    </ul>
+    <a class="monarch-btn-secondary" href="observability.html">Observability guide <i class="fa-solid fa-arrow-right"></i></a>
+  </div>
+  <div class="monarch-showcase-media">
+    <a href="observability.html">
+      <img src="_static/dashboard-dag-meshes.png" alt="Monarch Dashboard Topology showing Host, Proc, and Actor meshes" />
+    </a>
+  </div>
+</div>
+<div class="monarch-section monarch-grid docutils">
+<h2 class="rubric" id="explore-the-docs">Explore the docs</h2>
+<p class="monarch-section-sub">
+Also see <a href="installation.html">Installation</a> and the <a href="rust-api.html">Rust API</a>.
+</p>
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-rocket monarch-pillar-icon"></i> Getting Started</div>
+<p class="sd-card-text">Core concepts: actors, meshes, supervision trees, and RDMA.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="generated/examples/getting_started.html"><span class="doc">Getting Started</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-terminal monarch-pillar-icon"></i> DevX</div>
+<p class="sd-card-text">Fast iteration with remote mounts and gather mounts.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="devx.html"><span class="doc">DevX</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-flask monarch-pillar-icon"></i> Examples</div>
+<p class="sd-card-text">End-to-end DDP, GRPO, and multi-host PyTorch workloads.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="generated/examples/index.html"><span class="doc">Examples</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-book-open monarch-pillar-icon"></i> Cookbook</div>
+<p class="sd-card-text">Short, CI-tested recipes for common mesh patterns.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="cookbook.html"><span class="doc">Monarch Cookbook</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-diagram-project monarch-pillar-icon"></i> Actors Guide</div>
+<p class="sd-card-text">Lifecycles, mesh slicing, channels, and failure handling.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="actors.html"><span class="doc">Monarch Actors: Complete Guide</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-code monarch-pillar-icon"></i> Python API</div>
+<p class="sd-card-text">Full reference for actors, jobs, RDMA, and telemetry.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="api/index.html"><span class="doc">Python API</span></a></div>
+</div>
+</div>
+</div>
+</div>
+<div class="monarch-section monarch-grid monarch-resources docutils">
+<h2 class="rubric" id="talks-blogs-and-tutorials">Talks, blogs, and tutorials</h2>
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-brands fa-youtube monarch-pillar-icon"></i> Talks</div>
+<ul class="simple">
+<li><p class="sd-card-text"><a class="reference external" href="https://www.youtube.com/watch?v=sg_9q7jjquw">Monarch: Single-Machine DevX at Distributed Scale</a>, PyTorch Conference North America 2026</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://www.youtube.com/watch?v=-HTfoNvqUiM">Monarch: An API to Your Supercomputer</a> (lightning talk), PyTorch Conference Europe 2026</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://www.youtube.com/watch?v=c1NfpLF8PcM">Bringing PyTorch Monarch to AMD GPUs</a>, PyTorch Conference Europe 2026</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://www.youtube.com/watch?v=9F6hyfrAQq0">TorchStore: Distributed Storage for Async RL</a>, PyTorch Conference Europe 2026</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://www.youtube.com/watch?v=rX1ar5lcZy4">Monarch: A Distributed Execution Engine for PyTorch</a>, PyTorch Conference 2025</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://www.youtube.com/watch?v=oiAK4f3_o_0">PyTorch-Native Stack for Agents (TorchForge)</a>, PyTorch Conference 2025</p></li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-newspaper monarch-pillar-icon"></i> Blog posts</div>
+<ul class="simple">
+<li><p class="sd-card-text"><a class="reference external" href="https://pytorch.org/blog/monarch-an-api-to-your-supercomputer/">Monarch: An API to Your Supercomputer</a>, PyTorch blog, April 2026</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://pytorch.org/blog/bringing-pytorch-monarch-to-amd-gpus-single-controller-distributed-training-on-rocm/">Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm</a>, PyTorch blog</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://pytorch.org/blog/introducing-pytorch-monarch/">Introducing PyTorch Monarch</a>, PyTorch blog, October 2025</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://pytorch.org/blog/integration-idea-monarch/">Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training</a>, PyTorch blog, October 2025</p></li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-graduation-cap monarch-pillar-icon"></i> Tutorials &amp; notebooks</div>
+<ul class="simple">
+<li><p class="sd-card-text"><a class="reference external" href="https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html">Interactive Distributed Applications with Monarch</a>, PyTorch tutorials</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://allenwang28.github.io/monarch-gpu-mode/">Monarch for GPU Mode</a>, a hands-on walkthrough</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch">Large-scale interactive training with Monarch</a>, Lightning AI Studio</p></li>
+<li><p class="sd-card-text"><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb">Demo notebook</a></p></li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="monarch-footer-band docutils">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-4 sd-g-xs-4 sd-g-sm-4 sd-g-md-4 sd-g-lg-4 docutils">
+<div class="sd-col sd-d-flex-column docutils">
+<h3 class="monarch-footer-heading">Community &amp; License</h3>
+<p class="monarch-footer-meta">
+Contributions welcome on <a href="https://github.com/meta-pytorch/monarch">GitHub</a> &mdash; browse open issues or send a PR.
+</p>
+<p class="monarch-footer-meta">
+BSD-3 licensed (<a href="https://github.com/meta-pytorch/monarch/blob/main/LICENSE">LICENSE</a>) &middot; <a href="https://opensource.fb.com/legal/terms">Terms of Use</a> &middot; <a href="https://opensource.fb.com/legal/privacy">Privacy Policy</a>
+</p>
+</div>
+<div class="sd-col sd-d-flex-column docutils">
+<h3 class="monarch-footer-heading">Citation</h3>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">BibTeX citation for Monarch</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <div class="highlight-bibtex notranslate"><div class="highlight"><pre><span></span><span class="nc">@software</span><span class="p">{</span><span class="nl">monarch2025</span><span class="p">,</span>
 <span class="w">  </span><span class="na">title</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s">{Monarch: A distributed programming framework for PyTorch}</span><span class="p">,</span>
 <span class="w">  </span><span class="na">author</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s">{{Monarch maintainers and contributors}}</span><span class="p">,</span>
@@ -1393,35 +1724,14 @@ actor messaging. It provides:</p>
 <span class="p">}</span>
 </pre></div>
 </div>
-</section>
-<section id="license">
-<h2>License<a class="headerlink" href="#license" title="Link to this heading">#</a></h2>
-<p>Monarch is BSD-3 licensed, as found in the <a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/main/LICENSE">LICENSE</a> file.</p>
-<ul class="simple">
-<li><p><a class="reference external" href="https://opensource.fb.com/legal/terms">Terms of Use</a></p></li>
-<li><p><a class="reference external" href="https://opensource.fb.com/legal/privacy">Privacy Policy</a></p></li>
-</ul>
-</section>
-<section id="community">
-<h2>Community<a class="headerlink" href="#community" title="Link to this heading">#</a></h2>
-<p>We welcome contributions from the community! If you’re interested in contributing, please:</p>
-<ol class="arabic simple">
-<li><p>Check the <a class="reference external" href="https://github.com/meta-pytorch/monarch">GitHub repository</a></p></li>
-<li><p>Review existing issues or create a new one</p></li>
-<li><p>Discuss your proposed changes before starting work</p></li>
-<li><p>Submit a pull request with your changes</p></li>
-</ol>
-</section>
-<section id="examples-and-blogs">
-<h2>Examples and blogs<a class="headerlink" href="#examples-and-blogs" title="Link to this heading">#</a></h2>
-<ul class="simple">
-<li><p><a class="reference external" href="https://pytorch.org/blog/introducing-pytorch-monarch/">Pytorch blog</a></p></li>
-<li><p><a class="reference external" href="https://github.com/meta-pytorch/monarch/blob/main/examples/presentation/presentation.ipynb">Demo notebook</a></p></li>
-<li><p><a class="reference external" href="https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html">DevX Pytorch tutorial</a></p></li>
-<li><p><a class="reference external" href="https://lightning.ai/meta-ai/environments/large-scale-interactive-training-with-monarch">Lightning Monarch blog</a></p></li>
-</ul>
-</section>
-</section>
+</div>
+</details></div>
+</div>
+</div>
+</div>
+</div>
+<div class="toctree-wrapper compound">
+</div>
 
 
                 </article>
@@ -1450,83 +1760,6 @@ actor messaging. It provides:</p>
             </div>
             
             
-              
-                <div class="bd-sidebar-secondary bd-toc">
-<div class="sidebar-secondary-items sidebar-secondary__inner">
-    
-       <div class="sidebar-secondary-item">
-<div
-    id="pst-page-navigation-heading-2"
-    class="page-toc tocsection onthispage">
-    <i class="fa-solid fa-list"></i> On this page
-  </div>
-  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
-    <ul class="visible nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#getting-started">Getting Started</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#citation">Citation</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#license">License</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#community">Community</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#examples-and-blogs">Examples and blogs</a></li>
-</ul>
-  </nav></div>
-    
-       <div class="sidebar-secondary-item">
-
-  
-  <div class="tocsection editthispage">
-    <a href="https://github.com/meta-pytorch/monarch/edit/main/docs/source/index.md">
-      <i class="fa-solid fa-pencil"></i>
-      
-      
-        
-          Edit on GitHub
-        
-      
-    </a>
-  </div>
-</div>
-    
-       <div class="sidebar-secondary-item">
-    <div class="tocsection sourcelink">
-      <a href="_sources/index.md.txt">
-        <i class="fa-solid fa-file-lines"></i> Show Source
-      </a>
-    </div>
-</div>
-    
-
-
-
-
-<div class="sidebar-secondary-item">
-  <div class="sidebar-heading">PyTorch Libraries</div>
-  <ul style="list-style-type: none; padding: 0; padding-bottom: 80px;">
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/executorch" style="color: var(--pst-color-text-muted)">ExecuTorch</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/helion" style="color: var(--pst-color-text-muted)">Helion</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/ao" style="color: var(--pst-color-text-muted)">torchao</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://github.com/pytorch/kineto" style="color: var(--pst-color-text-muted)">kineto</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://github.com/pytorch/torchtitan" style="color: var(--pst-color-text-muted)">torchtitan</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/rl" style="color: var(--pst-color-text-muted)">TorchRL</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/vision" style="color: var(--pst-color-text-muted)">torchvision</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/audio" style="color: var(--pst-color-text-muted)">torchaudio</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/tensordict" style="color: var(--pst-color-text-muted)">tensordict</a></li>
-  
-   <li><a class="nav-link nav-external" href="https://docs.pytorch.org/xla" style="color: var(--pst-color-text-muted)">PyTorch on XLA Devices</a></li>
-  
-  </ul>
-</div>
-
-</div>
-</div>
               
             
           </div>
@@ -1634,11 +1867,11 @@ actor messaging. It provides:</p>
     {
        "@context": "https://schema.org",
        "@type": "Article",
-       "name": "Monarch \ud83e\udd8b",
-       "headline": "Monarch \ud83e\udd8b",
+       "name": "PyTorch Monarch",
+       "headline": "PyTorch Monarch",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/index.html",
-       "articleBody": "Monarch \ud83e\udd8b# Monarch is a distributed programming framework for PyTorch based on scalable actor messaging. It provides: Remote actors with scalable messaging: Actors are grouped into collections called meshes and messages can be broadcast to all members. Fault tolerance through supervision trees: Actors and processes form a tree and failures propagate up the tree, providing good default error behavior and enabling fine-grained fault recovery. Point-to-point RDMA transfers: cheap registration of any GPU or CPU memory in a process, with the one-sided transfers based on libibverbs Distributed tensors: actors can work with tensor objects sharded across processes Monarch code imperatively describes how to create processes and actors using a simple python API: from monarch.actor import Actor, endpoint, this_host # spawn 8 trainer processes one for each gpu training_procs = this_host().spawn_procs({\"gpus\": 8}) # define the actor to run on each process class Trainer(Actor): @endpoint def train(self, step: int): ... # create the trainers trainers = training_procs.spawn(\"trainers\", Trainer) # tell all the trainers to take a step fut = trainers.train.call(step=0) # wait for all trainers to complete fut.get() Note: Monarch runs on Linux and macOS. The CPU-only tensor engine works on macOS and on Linux hosts without a GPU GPU features require Linux with a supported GPU toolchain Getting Started# Here are some suggested steps to get started with Monarch: Installation: Check out the Install guide for getting monarch installed. Getting Started: The getting started provides an introduction to Monarch\u2019s core API Observe and Diagnose: Start with the Observability guide, then query Distributed Telemetry, profile actor activity, open the Monarch Dashboard, or diagnose a live mesh with the Admin TUI. Explore Examples: Review the Examples to see Monarch in action Cookbook: Browse the Cookbook for short, task-oriented recipes. Dive Deeper: Explore the API Documentation for more detailed information: Python API Rust API Deep Understanding of Actors: Gain comprehensive knowledge of Actors, the foundational building blocks of Monarch. Citation# If you use Monarch in your research, please cite it as: @software{monarch2025, title = {Monarch: A distributed programming framework for PyTorch}, author = {{Monarch maintainers and contributors}}, url = {https://github.com/meta-pytorch/monarch}, license = {BSD-3-Clause}, year = {2025} } License# Monarch is BSD-3 licensed, as found in the LICENSE file. Terms of Use Privacy Policy Community# We welcome contributions from the community! If you\u2019re interested in contributing, please: Check the GitHub repository Review existing issues or create a new one Discuss your proposed changes before starting work Submit a pull request with your changes Examples and blogs# Pytorch blog Demo notebook DevX Pytorch tutorial Lightning Monarch blog",
+       "articleBody": "PyTorch Ecosystem PyTorch Monarch Program thousands of CPUs and GPUs portably from one Python script. Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike. Get Started Install Examples $ pip install torchmonarch Slurm \u00b7 Kubernetes \u00b7 Local \u00b7 Custom \u00a0|\u00a0 Linux \u00b7 MacOS Process Orchestration Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision. Live Introspection Query live state with SQL, inspect meshes in the dashboard or TUI, gather logs, and capture py-spy or Perfetto traces. Fast DevX Iterate faster; reuse hardware allocations, rapidly re-sync code changes, and leverage powerful debugging. Batteries Included Fully portable FUSE filesystems, RDMA, metrics, profiling, and more; work across schedulers with ease. See Monarch in action Orchestration from monarch.actor import Actor, context, endpoint, this_host class Generator(Actor): @endpoint def sample(self, prompt: str) -\u003e str: rank = context().actor_instance.rank[\"gpus\"] return f\"rollout from gpu {rank}: {prompt}\" class Trainer(Actor): def __init__(self, generators: Generator): self.generators = generators @endpoint async def step(self, prompt: str) -\u003e str: rollout = await self.generators.sample.choose(prompt) return f\"trained on ({rollout})\" gen_procs = this_host().spawn_procs(per_host={\"gpus\": 4}) train_procs = this_host().spawn_procs(per_host={\"gpus\": 4}) generators = gen_procs.spawn(\"generators\", Generator) trainers = train_procs.spawn(\"trainers\", Trainer, generators) results = trainers.step.call(\"hello monarch\").get() Fault Tolerance from monarch.actor import Actor, HostMesh, MeshFailure, endpoint class TrainerSupervisor(Actor): def __init__(self, hosts: HostMesh, max_restarts: int = 3): self.hosts = hosts self.restarts_left = max_restarts self.procs = hosts.spawn_procs(per_host={\"gpus\": 8}) self.trainers = self.procs.spawn(\"trainers\", Trainer) @endpoint async def run_step(self, step: int): return await self.trainers.train.call(step=step) async def __supervise__(self, failure: MeshFailure) -\u003e bool: if self.restarts_left == 0: return False # Escalate up the supervision tree self.restarts_left -= 1 print(f\"Recovering {failure.mesh_name}: {failure.report()}\") await self.procs.stop() self.procs = self.hosts.spawn_procs(per_host={\"gpus\": 8}) self.trainers = self.procs.spawn(\"trainers\", Trainer) return True # Handled; stop propagating Observability \u0026 SQL import urllib.request from monarch.job import ProcessJob, TelemetryConfig job = ProcessJob({\"workers\": 2}).enable_telemetry( TelemetryConfig(include_dashboard=True) ) state = job.state(cached_path=None) # Check live actor message queue depths with DataFusion SQL queues = state.query_engine_client.query( \"SELECT actor, MAX(value_u64) AS max_depth \" \"FROM metric_gauges WHERE name = \u0027actor.message_queue_size\u0027 \" \"GROUP BY actor ORDER BY max_depth DESC\" )[\"rows\"] # Capture a live py-spy stack trace from any proc via the Admin API stack = urllib.request.urlopen(f\"{state.admin_url}/v1/pyspy/{proc_ref}\").read() Portable Mounts from monarch.job import SlurmJob job = SlurmJob(meshes={\"trainers\": 4}, partition=\"gpu\", gpus_per_node=8) job.remote_mount(\"/home/me/project\") # Sync local code \u0026 .venv on demand job.gather_mount(\"/tmp/logs\", \"./worker_logs\") # Read every host\u0027s logs locally state = job.state() # Reuses cached allocation \u0026 refreshes edits on rerun Native RDMA import torch from monarch.actor import Actor, endpoint, this_host from monarch.rdma import RDMABuffer class ParameterServer(Actor): def __init__(self): self.weights = torch.rand(1000, 1000) self.buf = RDMABuffer(self.weights.flatten()) @endpoint def get_weights(self) -\u003e RDMABuffer: return self.buf # Lightweight handle over the control plane class Worker(Actor): def __init__(self): self.local = torch.zeros(1000, 1000) @endpoint def sync(self, server: ParameterServer): ref = server.get_weights.call_one().get() ref.read_into(self.local.flatten()).get() # One-sided RDMA server = this_host().spawn_procs().spawn(\"server\", ParameterServer) worker = this_host().spawn_procs().spawn(\"worker\", Worker) worker.sync.call_one(server).get() Understand your job and its performance Turn on telemetry once to inspect any live job. No external monitoring stack required, and built for both engineers and coding agents. Dashboard \u2014 live mesh topology, health, and message traffic. SQL Telemetry \u2014 DataFusion SQL over actors, queues, traces, and metrics. Admin API \u0026 TUI \u2014 HTTP introspection endpoints, terminal tree view, and live py-spy stack traces. Profiler \u2014 Perfetto traces linking controller calls to workers. Observability guide Explore the docs Also see Installation and the Rust API. Getting Started Core concepts: actors, meshes, supervision trees, and RDMA. Getting Started DevX Fast iteration with remote mounts and gather mounts. DevX Examples End-to-end DDP, GRPO, and multi-host PyTorch workloads. Examples Cookbook Short, CI-tested recipes for common mesh patterns. Monarch Cookbook Actors Guide Lifecycles, mesh slicing, channels, and failure handling. Monarch Actors: Complete Guide Python API Full reference for actors, jobs, RDMA, and telemetry. Python API Talks, blogs, and tutorials Talks Monarch: Single-Machine DevX at Distributed Scale, PyTorch Conference North America 2026 Monarch: An API to Your Supercomputer (lightning talk), PyTorch Conference Europe 2026 Bringing PyTorch Monarch to AMD GPUs, PyTorch Conference Europe 2026 TorchStore: Distributed Storage for Async RL, PyTorch Conference Europe 2026 Monarch: A Distributed Execution Engine for PyTorch, PyTorch Conference 2025 PyTorch-Native Stack for Agents (TorchForge), PyTorch Conference 2025 Blog posts Monarch: An API to Your Supercomputer, PyTorch blog, April 2026 Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm, PyTorch blog Introducing PyTorch Monarch, PyTorch blog, October 2025 Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training, PyTorch blog, October 2025 Tutorials \u0026 notebooks Interactive Distributed Applications with Monarch, PyTorch tutorials Monarch for GPU Mode, a hands-on walkthrough Large-scale interactive training with Monarch, Lightning AI Studio Demo notebook Community \u0026 License Contributions welcome on GitHub \u2014 browse open issues or send a PR. BSD-3 licensed (LICENSE) \u00b7 Terms of Use \u00b7 Privacy Policy Citation BibTeX citation for Monarch @software{monarch2025, title = {Monarch: A distributed programming framework for PyTorch}, author = {{Monarch maintainers and contributors}}, url = {https://github.com/meta-pytorch/monarch}, license = {BSD-3-Clause}, year = {2025} }",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",
