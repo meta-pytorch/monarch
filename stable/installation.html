@@ -11,10 +11,10 @@
 <meta property="og:type" content="website" />
 <meta property="og:url" content="http://pytorch.org/installation.html" />
 <meta property="og:site_name" content="Monarch" />
-<meta property="og:description" content="Prerequisites: Before installing Monarch, ensure you have: Linux or macOS.- The CPU-only tensor engine builds on both; GPU features require Linux with a supported GPU toolchain., Python 3.11 or lat..." />
+<meta property="og:description" content="Monarch ships pre-built wheels on PyPI ( torchmonarch) for Linux( x86_64, aarch64) and macOS( universal2) on Python 3.11+. No PyTorch dependency is required—you can install Monarch standalone or al..." />
 <meta property="og:image" content="https://pytorch.org/assets/images/social-share.jpg" />
 <meta property="og:image:alt" content="Monarch" />
-<meta name="description" content="Prerequisites: Before installing Monarch, ensure you have: Linux or macOS.- The CPU-only tensor engine builds on both; GPU features require Linux with a supported GPU toolchain., Python 3.11 or lat..." />
+<meta name="description" content="Monarch ships pre-built wheels on PyPI ( torchmonarch) for Linux( x86_64, aarch64) and macOS( universal2) on Python 3.11+. No PyTorch dependency is required—you can install Monarch standalone or al..." />
 
     <title>Installation &#8212; Monarch v0.8.1 documentation</title>
   
@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=6dd86c6c" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -68,7 +68,7 @@
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
     <link rel="next" title="Getting Started" href="generated/examples/getting_started.html" />
-    <link rel="prev" title="Monarch 🦋" href="index.html" />
+    <link rel="prev" title="PyTorch Monarch" href="index.html" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
@@ -552,11 +552,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -612,7 +638,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -696,15 +722,6 @@ document.write(`
         
       </li>
     
-      <li class="nav-item">
-        
-          
-          <a class="nav-link nav-internal" href="cookbook.html">
-            Monarch Cookbook
-          </a>
-        
-      </li>
-    
 
     
     
@@ -715,6 +732,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="cookbook.html">
+                Monarch Cookbook
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="api/index.html">
@@ -949,11 +972,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1009,7 +1058,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1110,7 +1159,7 @@ document.write(`
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-6">
+          <ul class="dropdown-menu" id="dropdown-7">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1373,41 +1422,151 @@ document.write(`
                   
   <section id="installation">
 <h1>Installation<a class="headerlink" href="#installation" title="Link to this heading">#</a></h1>
-<section id="prerequisites">
-<h2>Prerequisites<a class="headerlink" href="#prerequisites" title="Link to this heading">#</a></h2>
-<p>Before installing Monarch, ensure you have:</p>
-<ul class="simple">
-<li><p>Linux or macOS.</p>
-<ul>
-<li><p>The CPU-only tensor engine builds on both; GPU features require Linux with a supported GPU toolchain</p></li>
-</ul>
-</li>
-<li><p>Python 3.11 or later</p></li>
-<li><p>Optional: CUDA-compatible GPU(s) for distributed tensor and RDMA features</p></li>
-<li><p>Basic familiarity with PyTorch</p></li>
-</ul>
-<p>See <a class="reference external" href="https://github.com/meta-pytorch/monarch?tab=readme-ov-file#installation">README</a> for install instructions.</p>
+<p>Monarch ships pre-built wheels on PyPI (<code class="docutils literal notranslate"><span class="pre">torchmonarch</span></code>) for <strong>Linux</strong> (<code class="docutils literal notranslate"><span class="pre">x86_64</span></code>, <code class="docutils literal notranslate"><span class="pre">aarch64</span></code>) and <strong>macOS</strong> (<code class="docutils literal notranslate"><span class="pre">universal2</span></code>) on <strong>Python 3.11+</strong>. No PyTorch dependency is required—you can install Monarch standalone or alongside any PyTorch build.</p>
+<section id="quick-install">
+<h2>Quick Install<a class="headerlink" href="#quick-install" title="Link to this heading">#</a></h2>
+<div class="monarch-tabs docutils">
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-0" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-0">
+pip</label><div class="sd-tab-content docutils">
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Latest stable release</span>
+pip<span class="w"> </span>install<span class="w"> </span>torchmonarch
+
+<span class="c1"># Nightly build</span>
+pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>torchmonarch
+
+<span class="c1"># Specific nightly (replace YYYYMMDD with the build date)</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torchmonarch</span><span class="o">==</span><span class="m">0</span>.9.0.devYYYYMMDD
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-1" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-1">
+uv</label><div class="sd-tab-content docutils">
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Add to a uv project (or use `uv pip install ...` with the pip commands)</span>
+uv<span class="w"> </span>add<span class="w"> </span>torchmonarch
+
+<span class="c1"># Nightly build</span>
+uv<span class="w"> </span>add<span class="w"> </span>--prerelease<span class="o">=</span>allow<span class="w"> </span>torchmonarch
+
+<span class="c1"># Specific nightly (replace YYYYMMDD with the build date)</span>
+uv<span class="w"> </span>add<span class="w"> </span><span class="nv">torchmonarch</span><span class="o">==</span><span class="m">0</span>.9.0.devYYYYMMDD
+</pre></div>
+</div>
+</div>
+</div>
+</div>
+<p>Browse all available stable and nightly releases on <a class="reference external" href="https://pypi.org/project/torchmonarch/#history">PyPI</a>.</p>
+<p>Installing <code class="docutils literal notranslate"><span class="pre">torchmonarch</span></code> also puts the <code class="docutils literal notranslate"><span class="pre">monarch</span></code> CLI, <code class="docutils literal notranslate"><span class="pre">monarch-tui</span></code>, and <code class="docutils literal notranslate"><span class="pre">monarch-dashboard</span></code> commands on your <code class="docutils literal notranslate"><span class="pre">PATH</span></code>.</p>
 </section>
+<section id="pytorch-and-optional-extras">
+<h2>PyTorch and Optional Extras<a class="headerlink" href="#pytorch-and-optional-extras" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">torchmonarch</span></code> does <strong>not</strong> pull in <code class="docutils literal notranslate"><span class="pre">torch</span></code> as a dependency, so it works with whichever PyTorch version you already have installed—or without PyTorch if you only need actor and process orchestration.</p>
+<ul>
+<li><p><strong>Linux GPU (x86_64 or ARM64):</strong> Install PyTorch alongside Monarch:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>torch<span class="w"> </span>torchmonarch
+</pre></div>
+</div>
+<p>For a specific CUDA or ROCm index, see <a class="reference external" href="https://pytorch.org/get-started/locally/">pytorch.org/get-started</a>.</p>
+</li>
+<li><p><strong>CPU-only (Linux without a GPU, or macOS):</strong></p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>torchmonarch
+<span class="c1"># Optional: add CPU-only PyTorch</span>
+pip<span class="w"> </span>install<span class="w"> </span>torch<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cpu
+</pre></div>
+</div>
+</li>
+<li><p><strong>Kubernetes job support:</strong> <code class="docutils literal notranslate"><span class="pre">KubernetesJob</span></code> requires the Python <code class="docutils literal notranslate"><span class="pre">kubernetes</span></code> client, which is packaged as an optional extra:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">&quot;torchmonarch[kubernetes]&quot;</span>
+</pre></div>
+</div>
+</li>
+</ul>
+</section>
+<section id="docker-images">
+<h2>Docker Images<a class="headerlink" href="#docker-images" title="Link to this heading">#</a></h2>
+<p>Pre-built <code class="docutils literal notranslate"><span class="pre">x86_64</span></code> container images (Python 3.12 with PyTorch CUDA 13.2 runtime) are published to GitHub Container Registry and work out of the box with <code class="docutils literal notranslate"><span class="pre">KubernetesJob</span></code> and cluster schedulers:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Latest stable release</span>
+docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/meta-pytorch/monarch:latest
+
+<span class="c1"># Specific stable version</span>
+docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/meta-pytorch/monarch:0.8.1-cuda13.2
+
+<span class="c1"># Latest nightly</span>
+docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/meta-pytorch/monarch-nightly:latest
+</pre></div>
+</div>
+<p>Browse available image tags on GitHub Container Registry: <a class="reference external" href="https://github.com/meta-pytorch/monarch/pkgs/container/monarch">monarch</a> (stable) and <a class="reference external" href="https://github.com/meta-pytorch/monarch/pkgs/container/monarch-nightly">monarch-nightly</a> (nightly).</p>
+</section>
+<section id="verify-your-installation">
+<h2>Verify Your Installation<a class="headerlink" href="#verify-your-installation" title="Link to this heading">#</a></h2>
+<p>Run a quick two-process actor check locally:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">monarch.actor</span><span class="w"> </span><span class="kn">import</span> <span class="n">Actor</span><span class="p">,</span> <span class="n">endpoint</span><span class="p">,</span> <span class="n">this_host</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Greeter</span><span class="p">(</span><span class="n">Actor</span><span class="p">):</span>
+    <span class="nd">@endpoint</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">hello</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;hello </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">&quot;</span>
+
+
+<span class="n">procs</span> <span class="o">=</span> <span class="n">this_host</span><span class="p">()</span><span class="o">.</span><span class="n">spawn_procs</span><span class="p">(</span><span class="n">per_host</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;procs&quot;</span><span class="p">:</span> <span class="mi">2</span><span class="p">})</span>
+<span class="n">greeters</span> <span class="o">=</span> <span class="n">procs</span><span class="o">.</span><span class="n">spawn</span><span class="p">(</span><span class="s2">&quot;greeters&quot;</span><span class="p">,</span> <span class="n">Greeter</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">greeters</span><span class="o">.</span><span class="n">hello</span><span class="o">.</span><span class="n">call</span><span class="p">(</span><span class="s2">&quot;monarch&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">get</span><span class="p">()</span><span class="o">.</span><span class="n">values</span><span class="p">()))</span>
+<span class="n">procs</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>Expected output:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[&#39;hello monarch&#39;, &#39;hello monarch&#39;]
+</pre></div>
+</div>
+<p>You can also confirm the CLI and TUI are on your <code class="docutils literal notranslate"><span class="pre">PATH</span></code>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>monarch<span class="w"> </span>--help
+monarch-tui<span class="w"> </span>--help
+</pre></div>
+</div>
+</section>
+<section id="supported-platforms">
+<h2>Supported Platforms<a class="headerlink" href="#supported-platforms" title="Link to this heading">#</a></h2>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Platform</p></th>
+<th class="head"><p>Architectures</p></th>
+<th class="head"><p>Python</p></th>
+<th class="head"><p>Notes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Linux</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">x86_64</span></code>, <code class="docutils literal notranslate"><span class="pre">aarch64</span></code></p></td>
+<td><p>3.11–3.14</p></td>
+<td><p>Full support: CPU, CUDA/ROCm GPUs, and RDMA (InfiniBand, AWS EFA, ROCm)</p></td>
+</tr>
+<tr class="row-odd"><td><p>macOS</p></td>
+<td><p>Apple Silicon &amp; Intel (<code class="docutils literal notranslate"><span class="pre">universal2</span></code>)</p></td>
+<td><p>3.11–3.14</p></td>
+<td><p>CPU-only; GPU and RDMA features require Linux</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="building-from-source">
+<h2>Building from Source<a class="headerlink" href="#building-from-source" title="Link to this heading">#</a></h2>
+<p>End users should use the pre-built wheels or Docker images above. If you are contributing to Monarch or need a custom build (<code class="docutils literal notranslate"><span class="pre">USE_TENSOR_ENGINE=0</span></code>, <code class="docutils literal notranslate"><span class="pre">MONARCH_GPU_PLATFORM=cuda|rocm|none</span></code>), see the <a class="reference external" href="https://github.com/meta-pytorch/monarch?tab=readme-ov-file#build-and-install-from-source">Build and Install from Source</a> section of the GitHub README.</p>
 </section>
 <section id="next-steps">
-<h1>Next Steps<a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h1>
-<p>Now that you’ve got the basics, you can:</p>
-<ol class="arabic simple">
-<li><p>Read the <a class="reference internal" href="generated/examples/getting_started.html"><span class="doc std std-doc">getting started</span></a> guide to understand the core concepts.</p></li>
-<li><p>Check out the <a class="reference internal" href="generated/examples/index.html"><span class="doc std std-doc">Examples</span></a> directory for more detailed demonstrations</p></li>
-<li><p>Explore the <a class="reference internal" href="api/index.html"><span class="doc std std-doc">API documentation</span></a> for a complete reference</p></li>
-</ol>
-</section>
-<section id="troubleshooting">
-<h1>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h1>
-<p>If you encounter issues:</p>
+<h2>Next Steps<a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
 <ul class="simple">
-<li><p>Make sure your CUDA environment is properly set up</p></li>
-<li><p>Check that you’re using a compatible version of PyTorch</p></li>
-<li><p>Verify that all dependencies are installed correctly</p></li>
-<li><p>Consult the <a class="reference external" href="https://github.com/meta-pytorch/monarch">GitHub repository</a> for known issues</p></li>
-<li><p>If you don’t find an existing issue that matches, please <a class="reference external" href="https://github.com/meta-pytorch/monarch/issues/new">file a new one</a></p></li>
+<li><p>Walk through actors, meshes, supervision, and RDMA in <a class="reference internal" href="generated/examples/getting_started.html"><span class="doc std std-doc">Getting Started</span></a>.</p></li>
+<li><p>Set up fast remote iteration with <a class="reference internal" href="devx.html"><span class="doc std std-doc">DevX</span></a> (<code class="docutils literal notranslate"><span class="pre">remote_mount</span></code> and <code class="docutils literal notranslate"><span class="pre">gather_mount</span></code>).</p></li>
+<li><p>Explore live SQL telemetry, the dashboard, and the TUI in <a class="reference internal" href="observability.html"><span class="doc std std-doc">Observability</span></a>.</p></li>
+<li><p>Browse runnable workloads in <a class="reference internal" href="generated/examples/index.html"><span class="doc std std-doc">Examples</span></a> and recipes in the <a class="reference internal" href="cookbook.html"><span class="doc std std-doc">Cookbook</span></a>.</p></li>
+<li><p>Explore the <a class="reference internal" href="api/index.html"><span class="doc std std-doc">Python API</span></a> and <a class="reference internal" href="rust-api.html"><span class="doc std std-doc">Rust API</span></a> reference documentation.</p></li>
 </ul>
+<p>If you hit an issue, check existing reports or <a class="reference external" href="https://github.com/meta-pytorch/monarch/issues/new">file a new issue on GitHub</a>.</p>
+</section>
 </section>
 
 
@@ -1458,7 +1617,7 @@ document.write(`
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Monarch 🦋</p>
+        <p class="prev-next-title">PyTorch Monarch</p>
       </div>
     </a>
     <a class="right-next"
@@ -1497,7 +1656,7 @@ document.write(`
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Monarch 🦋</p>
+        <p class="prev-next-title">PyTorch Monarch</p>
       </div>
     </a>
     <a class="right-next"
@@ -1527,14 +1686,14 @@ document.write(`
   </div>
   <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="visible nav section-nav flex-column">
-<li class="toc-h1 nav-item toc-entry"><a class="reference internal nav-link" href="#">Installation</a><ul class="visible nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#prerequisites">Prerequisites</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-install">Quick Install</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#pytorch-and-optional-extras">PyTorch and Optional Extras</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#docker-images">Docker Images</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#verify-your-installation">Verify Your Installation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#supported-platforms">Supported Platforms</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#building-from-source">Building from Source</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#next-steps">Next Steps</a></li>
 </ul>
-</li>
-<li class="toc-h1 nav-item toc-entry"><a class="reference internal nav-link" href="#next-steps">Next Steps</a></li>
-<li class="toc-h1 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
-</ul>
-
   </nav></div>
     
        <div class="sidebar-secondary-item">
@@ -1705,7 +1864,7 @@ document.write(`
        "headline": "Installation",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/installation.html",
-       "articleBody": "Installation# Prerequisites# Before installing Monarch, ensure you have: Linux or macOS. The CPU-only tensor engine builds on both; GPU features require Linux with a supported GPU toolchain Python 3.11 or later Optional: CUDA-compatible GPU(s) for distributed tensor and RDMA features Basic familiarity with PyTorch See README for install instructions. Next Steps# Now that you\u2019ve got the basics, you can: Read the getting started guide to understand the core concepts. Check out the Examples directory for more detailed demonstrations Explore the API documentation for a complete reference Troubleshooting# If you encounter issues: Make sure your CUDA environment is properly set up Check that you\u2019re using a compatible version of PyTorch Verify that all dependencies are installed correctly Consult the GitHub repository for known issues If you don\u2019t find an existing issue that matches, please file a new one",
+       "articleBody": "Installation# Monarch ships pre-built wheels on PyPI (torchmonarch) for Linux (x86_64, aarch64) and macOS (universal2) on Python 3.11+. No PyTorch dependency is required\u2014you can install Monarch standalone or alongside any PyTorch build. Quick Install# pip # Latest stable release pip install torchmonarch # Nightly build pip install --pre torchmonarch # Specific nightly (replace YYYYMMDD with the build date) pip install torchmonarch==0.9.0.devYYYYMMDD uv # Add to a uv project (or use `uv pip install ...` with the pip commands) uv add torchmonarch # Nightly build uv add --prerelease=allow torchmonarch # Specific nightly (replace YYYYMMDD with the build date) uv add torchmonarch==0.9.0.devYYYYMMDD Browse all available stable and nightly releases on PyPI. Installing torchmonarch also puts the monarch CLI, monarch-tui, and monarch-dashboard commands on your PATH. PyTorch and Optional Extras# torchmonarch does not pull in torch as a dependency, so it works with whichever PyTorch version you already have installed\u2014or without PyTorch if you only need actor and process orchestration. Linux GPU (x86_64 or ARM64): Install PyTorch alongside Monarch: pip install torch torchmonarch For a specific CUDA or ROCm index, see pytorch.org/get-started. CPU-only (Linux without a GPU, or macOS): pip install torchmonarch # Optional: add CPU-only PyTorch pip install torch --index-url https://download.pytorch.org/whl/cpu Kubernetes job support: KubernetesJob requires the Python kubernetes client, which is packaged as an optional extra: pip install \"torchmonarch[kubernetes]\" Docker Images# Pre-built x86_64 container images (Python 3.12 with PyTorch CUDA 13.2 runtime) are published to GitHub Container Registry and work out of the box with KubernetesJob and cluster schedulers: # Latest stable release docker pull ghcr.io/meta-pytorch/monarch:latest # Specific stable version docker pull ghcr.io/meta-pytorch/monarch:0.8.1-cuda13.2 # Latest nightly docker pull ghcr.io/meta-pytorch/monarch-nightly:latest Browse available image tags on GitHub Container Registry: monarch (stable) and monarch-nightly (nightly). Verify Your Installation# Run a quick two-process actor check locally: from monarch.actor import Actor, endpoint, this_host class Greeter(Actor): @endpoint def hello(self, name: str) -\u003e str: return f\"hello {name}\" procs = this_host().spawn_procs(per_host={\"procs\": 2}) greeters = procs.spawn(\"greeters\", Greeter) print(list(greeters.hello.call(\"monarch\").get().values())) procs.stop().get() Expected output: [\u0027hello monarch\u0027, \u0027hello monarch\u0027] You can also confirm the CLI and TUI are on your PATH: monarch --help monarch-tui --help Supported Platforms# Platform Architectures Python Notes Linux x86_64, aarch64 3.11\u20133.14 Full support: CPU, CUDA/ROCm GPUs, and RDMA (InfiniBand, AWS EFA, ROCm) macOS Apple Silicon \u0026 Intel (universal2) 3.11\u20133.14 CPU-only; GPU and RDMA features require Linux Building from Source# End users should use the pre-built wheels or Docker images above. If you are contributing to Monarch or need a custom build (USE_TENSOR_ENGINE=0, MONARCH_GPU_PLATFORM=cuda|rocm|none), see the Build and Install from Source section of the GitHub README. Next Steps# Walk through actors, meshes, supervision, and RDMA in Getting Started. Set up fast remote iteration with DevX (remote_mount and gather_mount). Explore live SQL telemetry, the dashboard, and the TUI in Observability. Browse runnable workloads in Examples and recipes in the Cookbook. Explore the Python API and Rust API reference documentation. If you hit an issue, check existing reports or file a new issue on GitHub.",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

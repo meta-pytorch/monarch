@@ -34,7 +34,7 @@
     <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=6dd86c6c" />
+    <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=80b70688" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -899,11 +899,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="../devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../distributed-telemetry.html">
@@ -959,7 +985,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../generated/examples/ping_pong.html">
@@ -1043,15 +1069,6 @@ document.write(`
         
       </li>
     
-      <li class="nav-item">
-        
-          
-          <a class="nav-link nav-internal" href="../cookbook.html">
-            Monarch Cookbook
-          </a>
-        
-      </li>
-    
 
     
     
@@ -1062,6 +1079,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="../cookbook.html">
+                Monarch Cookbook
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="../api/index.html">
@@ -1294,11 +1317,37 @@ document.write(`
         
           
           <div class="nav-item-with-toggle">
+            <a class="nav-link nav-internal" href="../devx.html">
+              DevX
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-3">
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../remote-mount.html">
+                  Remote Mount
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../gather-mount.html">
+                  Gather Mount
+                </a>
+              </li>
+            
+          </ul>
+        
+      </li>
+    
+      <li class="nav-item dropdown">
+        
+          
+          <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../distributed-telemetry.html">
@@ -1354,7 +1403,7 @@ document.write(`
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../generated/examples/ping_pong.html">
@@ -1455,7 +1504,7 @@ document.write(`
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-6">
+          <ul class="dropdown-menu" id="dropdown-7">
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../api/monarch.actor.html">
@@ -1729,6 +1778,7 @@ document.write(`
 <li><a href="monarch/_src/actor/proc_mesh.html">monarch._src.actor.proc_mesh</a></li>
 <li><a href="monarch/_src/actor/supervision.html">monarch._src.actor.supervision</a></li>
 <li><a href="monarch/_src/actor/telemetry.html">monarch._src.actor.telemetry</a></li>
+<li><a href="monarch/_src/gather_mount/gather_mount.html">monarch._src.gather_mount.gather_mount</a></li>
 <li><a href="monarch/_src/job/job.html">monarch._src.job.job</a></li>
 <li><a href="monarch/_src/job/job_components.html">monarch._src.job.job_components</a></li>
 <li><a href="monarch/_src/job/job_state.html">monarch._src.job.job_state</a></li>
@@ -1752,6 +1802,7 @@ document.write(`
 <li><a href="monarch/config.html">monarch.config</a></li>
 <li><a href="monarch/fetch.html">monarch.fetch</a></li>
 <li><a href="monarch/gradient_generator.html">monarch.gradient_generator</a></li>
+<li><a href="monarch/remotemount/remotemount.html">monarch.remotemount.remotemount</a></li>
 <li><a href="monarch/simulator/config.html">monarch.simulator.config</a></li>
 <li><a href="monarch/simulator/interface.html">monarch.simulator.interface</a></li>
 <li><a href="monarch/world_mesh.html">monarch.world_mesh</a></li>
@@ -1936,7 +1987,7 @@ document.write(`
        "headline": "Overview: module code",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/_modules/index.html",
-       "articleBody": "All modules for which code is available monarch._rust_bindings.monarch_hyperactor.mailbox monarch._rust_bindings.monarch_hyperactor.selection monarch._rust_bindings.monarch_hyperactor.shape monarch._rust_bindings.monarch_hyperactor.supervision monarch._src.actor.actor_mesh monarch._src.actor.concurrent monarch._src.actor.endpoint monarch._src.actor.future monarch._src.actor.host_mesh monarch._src.actor.proc_mesh monarch._src.actor.supervision monarch._src.actor.telemetry monarch._src.job.job monarch._src.job.job_components monarch._src.job.job_state monarch._src.job.kubernetes monarch._src.job.pbs monarch._src.job.port_forward monarch._src.job.process monarch._src.job.shell monarch._src.job.slurm monarch._src.job.telemetry_config monarch._src.rdma.rdma monarch._src.spmd monarch._src.spmd.actor monarch.common._coalescing monarch.common.device_mesh monarch.common.future monarch.common.opaque_ref monarch.common.remote monarch.common.stream monarch.common.tensor monarch.config monarch.fetch monarch.gradient_generator monarch.simulator.config monarch.simulator.interface monarch.world_mesh",
+       "articleBody": "All modules for which code is available monarch._rust_bindings.monarch_hyperactor.mailbox monarch._rust_bindings.monarch_hyperactor.selection monarch._rust_bindings.monarch_hyperactor.shape monarch._rust_bindings.monarch_hyperactor.supervision monarch._src.actor.actor_mesh monarch._src.actor.concurrent monarch._src.actor.endpoint monarch._src.actor.future monarch._src.actor.host_mesh monarch._src.actor.proc_mesh monarch._src.actor.supervision monarch._src.actor.telemetry monarch._src.gather_mount.gather_mount monarch._src.job.job monarch._src.job.job_components monarch._src.job.job_state monarch._src.job.kubernetes monarch._src.job.pbs monarch._src.job.port_forward monarch._src.job.process monarch._src.job.shell monarch._src.job.slurm monarch._src.job.telemetry_config monarch._src.rdma.rdma monarch._src.spmd monarch._src.spmd.actor monarch.common._coalescing monarch.common.device_mesh monarch.common.future monarch.common.opaque_ref monarch.common.remote monarch.common.stream monarch.common.tensor monarch.config monarch.fetch monarch.gradient_generator monarch.remotemount.remotemount monarch.simulator.config monarch.simulator.interface monarch.world_mesh",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

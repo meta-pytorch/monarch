@@ -105,6 +105,11 @@ The [monarch.spmd](monarch.spmd.html) package provides primitives for running to
 - [Port Forwarding](monarch.job.html#port-forwarding)
 
 - [`PortForwarder`](monarch.job.html#monarch.job.PortForwarder)
+- [File Mounts](monarch.job.html#file-mounts)
+
+- [`remotemount()`](monarch.job.html#monarch.remotemount.remotemount)
+- [`MountHandler`](monarch.job.html#monarch.remotemount.remotemount.MountHandler)
+- [`gather_mount()`](monarch.job.html#monarch.gather_mount.gather_mount)
 - [Job Base Class](monarch.job.html#job-base-class)
 
 - [`JobTrait`](monarch.job.html#monarch.job.JobTrait)
