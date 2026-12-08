@@ -44,6 +44,8 @@ use crate::mailbox;
 use crate::mailbox::MailboxSender;
 use crate::mailbox::MessageEnvelope;
 use crate::ordering::SEQ_INFO;
+use crate::ordering::SeqInfo;
+use crate::ordering::Sequencer;
 use crate::port::Port;
 use crate::time::Alarm;
 
@@ -57,8 +59,30 @@ declare_attrs! {
 pub(crate) enum SeqInfoPolicy {
     /// Assign a new sequence number. Panics if SEQ_INFO is already set.
     AssignNew,
+    /// The sender contributes only one reply to this fresh port.
+    SingleReply,
     /// Allow externally-set SEQ_INFO for cast routing and ordered forwarding.
     AllowExternal,
+}
+
+impl SeqInfoPolicy {
+    pub(crate) fn for_reply(one_reply_per_sender: bool) -> Self {
+        if one_reply_per_sender {
+            Self::SingleReply
+        } else {
+            Self::AssignNew
+        }
+    }
+
+    fn assign(self, sequencer: &Sequencer, port: &PortAddr) -> SeqInfo {
+        match self {
+            Self::SingleReply => SeqInfo::Session {
+                session_id: sequencer.session_id(),
+                seq: 1,
+            },
+            Self::AssignNew | Self::AllowExternal => sequencer.assign_seq(port),
+        }
+    }
 }
 
 /// A mailbox context provides a mailbox.
@@ -138,6 +162,7 @@ pub(crate) trait MailboxExt: Mailbox {
         reducer_spec: Option<ReducerSpec>,
         reducer_mode: ReducerMode,
         return_undeliverable: bool,
+        seq_info_policy: SeqInfoPolicy,
     ) -> anyhow::Result<PortAddr>;
 }
 
@@ -189,7 +214,7 @@ impl<T: Actor + Send + Sync> MailboxExt for T {
             // This method is infallible so is okay to assign the sequence number
             // without worrying about rollback.
             let sequencer = self.instance().sequencer();
-            let seq_info = sequencer.assign_seq(&dest);
+            let seq_info = seq_info_policy.assign(sequencer, &dest);
             // Pair the SENDER_ACTOR_ID stamp with the seq we just assigned.
             // Helper applies the (seq<=4 || stale) gate, the handler-port +
             // non-bypass guard, and the framework-owned overwrite semantics.
@@ -214,21 +239,20 @@ impl<T: Actor + Send + Sync> MailboxExt for T {
         reducer_spec: Option<ReducerSpec>,
         reducer_mode: ReducerMode,
         return_undeliverable: bool,
+        seq_info_policy: SeqInfoPolicy,
     ) -> anyhow::Result<PortAddr> {
-        fn post(
-            proc: &Proc,
-            sender: &ActorAddr,
-            sequencer: &crate::ordering::Sequencer,
-            port_id: PortAddr,
-            mut headers: Flattrs,
-            msg: wirevalue::Any,
-            return_undeliverable: bool,
-        ) {
+        let post = move |proc: &Proc,
+                         sender: &ActorAddr,
+                         sequencer: &Sequencer,
+                         port_id: PortAddr,
+                         mut headers: Flattrs,
+                         msg: wirevalue::Any,
+                         return_undeliverable: bool| {
             assert!(
                 !headers.contains_key(SEQ_INFO),
                 "SEQ_INFO must not be set on split-port forwarded headers"
             );
-            let seq_info = sequencer.assign_seq(&port_id);
+            let seq_info = seq_info_policy.assign(sequencer, &port_id);
             crate::mailbox::headers::stamp_sender_actor_id(
                 &mut headers,
                 &seq_info,
@@ -248,7 +272,7 @@ impl<T: Actor + Send + Sync> MailboxExt for T {
                 // the same handle singleton, but that could change in the future.
                 mailbox::monitored_return_handle(),
             );
-        }
+        };
 
         let port_index = self.mailbox().allocate_port();
         let split_port = self

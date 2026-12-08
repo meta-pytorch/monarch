@@ -1093,7 +1093,10 @@ pub(crate) trait Endpoint {
         } else {
             mailbox.open_reduce_port(PythonResponseMessageAccumulator)
         };
-        (PythonOncePortRef::from(p.bind()), receiver)
+        (
+            PythonOncePortRef::from(p.bind().with_one_reply_per_sender()),
+            receiver,
+        )
     }
 
     // HOT PATH: Be mindful of performance when making changes here.
