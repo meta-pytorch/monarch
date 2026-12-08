@@ -1,77 +1,205 @@
-# Monarch 🦋
+<div align="center">
 
-**Monarch** is a distributed programming framework for PyTorch based on scalable
-actor messaging. It provides:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/source/_static/torch-monarch-logo-light.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/source/_static/torch-monarch-logo.svg" />
+  <img alt="PyTorch Monarch" src="docs/source/_static/torch-monarch-logo.svg" width="320" />
+</picture>
 
-1. Remote actors with scalable messaging: Actors are grouped into collections
-   called meshes and messages can be broadcast to all members.
-2. Fault tolerance through supervision trees: Actors and processes form a tree
-   and failures propagate up the tree, providing good default error behavior and
-   enabling fine-grained fault recovery.
-3. Point-to-point RDMA transfers: cheap registration of any GPU or CPU memory in
-   a process, with the one-sided transfers based on libibverbs
-4. Distributed tensors: actors can work with tensor objects sharded across
-   processes
+<p>
+  <strong>Program thousands of CPUs and GPUs portably from one Python script.</strong><br />
+  Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike.
+</p>
 
-Monarch code imperatively describes how to create processes and actors using a
-simple python API:
+<p>
+  <a href="https://meta-pytorch.org/monarch/"><img alt="Docs" src="https://img.shields.io/badge/docs-meta--pytorch.org-ee4c2c?style=flat-square" /></a>
+  <a href="https://pypi.org/project/torchmonarch/"><img alt="PyPI" src="https://img.shields.io/pypi/v/torchmonarch?style=flat-square&color=blue" /></a>
+  <a href="https://pypi.org/project/torchmonarch/"><img alt="Python" src="https://img.shields.io/pypi/pyversions/torchmonarch?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-BSD--3--Clause-green?style=flat-square" /></a>
+</p>
 
-```python
-from monarch.actor import Actor, endpoint, this_host
+<p>
+  <a href="https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html">Getting Started</a> &middot;
+  <a href="https://meta-pytorch.org/monarch/stable/installation.html">Installation</a> &middot;
+  <a href="https://meta-pytorch.org/monarch/stable/devx.html">DevX</a> &middot;
+  <a href="https://meta-pytorch.org/monarch/stable/observability.html">Observability</a> &middot;
+  <a href="https://meta-pytorch.org/monarch/stable/generated/examples/index.html">Examples</a> &middot;
+  <a href="https://meta-pytorch.org/monarch/stable/api/index.html">API Reference</a>
+</p>
 
-# spawn 8 trainer processes one for each gpu
-training_procs = this_host().spawn_procs({"gpus": 8})
+<sub>Slurm &middot; Kubernetes &middot; Local &middot; Custom &nbsp;|&nbsp; Linux &middot; macOS</sub>
 
+</div>
 
-# define the actor to run on each process
-class Trainer(Actor):
-    @endpoint
-    def train(self, step: int): ...
+---
 
+| | |
+| :--- | :--- |
+| **Process Orchestration**<br />Orchestrate processes across thousands of CPUs and GPUs by defining [actors and meshes](https://meta-pytorch.org/monarch/stable/actors.html) with scalable multicast comms and native supervision trees that enable fine-grained fault recovery. | **Live Introspection**<br />Query live state with [built-in SQL](https://meta-pytorch.org/monarch/stable/distributed-telemetry.html), inspect meshes in the [dashboard](https://meta-pytorch.org/monarch/stable/monarch-dashboard.html) or [TUI](https://meta-pytorch.org/monarch/stable/admin-tui.html), [view worker logs centrally](https://meta-pytorch.org/monarch/stable/gather-mount.html), and capture `py-spy` or [Perfetto traces](https://meta-pytorch.org/monarch/stable/profiling.html) via CLIs & APIs. |
+| **Fast DevX**<br />Iterate faster with [DevX tooling](https://meta-pytorch.org/monarch/stable/devx.html); reuse hardware allocations, rapidly re-sync code changes via [remote mounts](https://meta-pytorch.org/monarch/stable/remote-mount.html), and leverage powerful [debugging](https://meta-pytorch.org/monarch/stable/observability.html). | **Batteries Included**<br />Fully portable FUSE filesystems ([remote](https://meta-pytorch.org/monarch/stable/remote-mount.html) and [gather mounts](https://meta-pytorch.org/monarch/stable/gather-mount.html)), cheap registration point-to-point/one-sided [RDMA](https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html#point-to-point-rdma) (CPU & GPU), [built-in metrics](https://meta-pytorch.org/monarch/stable/metrics.html), [profiling](https://meta-pytorch.org/monarch/stable/profiling.html), and more; works across schedulers with ease. |
 
-# create the trainers
-trainers = training_procs.spawn("trainers", Trainer)
+## Quick Start
 
-# tell all the trainers to take a step
-fut = trainers.train.call(step=0)
+Install from PyPI (no PyTorch dependency required—works standalone or alongside any PyTorch build):
 
-# wait for all trainers to complete
-fut.get()
+```bash
+pip install torchmonarch
+# or with uv:
+uv add torchmonarch
 ```
 
-The
-[introduction to monarch concepts](https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html)
-provides an introduction to using these features.
+Define actors, spawn meshes, and communicate across processes in plain Python:
 
-## 📖 Documentation
+```python
+from monarch.actor import Actor, context, endpoint, this_host
 
-View Monarch's hosted documentation
-[at this link](https://meta-pytorch.org/monarch/). The
-[DevX guides](https://meta-pytorch.org/monarch/stable/devx.html) cover features
-that help agents and users iterate faster, such as remote and gather mounts.
 
-## Contributing
+class Generator(Actor):
+    @endpoint
+    def sample(self, prompt: str) -> str:
+        rank = context().actor_instance.rank["gpus"]
+        return f"rollout from gpu {rank}: {prompt}"
 
-Before opening a pull request, run `bash scripts/lint.sh` from the repository
-root. See [Checking formatting and license headers](#checking-formatting-and-license-headers)
-for options to check individual files or apply fixes.
+
+class Trainer(Actor):
+    def __init__(self, generators: Generator):
+        self.generators = generators
+
+    @endpoint
+    async def step(self, prompt: str) -> str:
+        rollout = await self.generators.sample.choose(prompt)
+        return f"trained on ({rollout})"
+
+
+gen_procs = this_host().spawn_procs(per_host={"gpus": 4})
+train_procs = this_host().spawn_procs(per_host={"gpus": 4})
+
+generators = gen_procs.spawn("generators", Generator)
+trainers = train_procs.spawn("trainers", Trainer, generators)
+results = trainers.step.call("hello monarch").get()
+```
+
+<details>
+<summary><strong>More examples: Observability &amp; SQL, Portable Mounts, and Native RDMA</strong></summary>
+
+#### Observability & SQL
+
+```python
+import urllib.request
+from monarch.job import ProcessJob, TelemetryConfig
+
+job = ProcessJob({"workers": 2}).enable_telemetry(
+    TelemetryConfig(include_dashboard=True)
+)
+state = job.state(cached_path=None)
+
+# Check live actor message queue depths with DataFusion SQL
+queues = state.query_engine_client.query(
+    "SELECT actor, MAX(value_u64) AS max_depth "
+    "FROM metric_gauges WHERE name = 'actor.message_queue_size' "
+    "GROUP BY actor ORDER BY max_depth DESC"
+)["rows"]
+
+# Capture a live py-spy stack trace from any proc via the Admin API
+stack = urllib.request.urlopen(f"{state.admin_url}/v1/pyspy/{proc_ref}").read()
+```
+
+#### Portable Mounts (`remote_mount` & `gather_mount`)
+
+```python
+from monarch.job import SlurmJob
+
+job = SlurmJob(meshes={"trainers": 4}, partition="gpu", gpus_per_node=8)
+job.remote_mount("/home/me/project")  # Sync local code & .venv on demand
+job.gather_mount("/tmp/logs", "./worker_logs")  # Read every host's logs locally
+
+state = job.state()  # Reuses cached allocation & refreshes edits on rerun
+```
+
+#### Native RDMA (`RDMABuffer`)
+
+```python
+import torch
+from monarch.actor import Actor, endpoint, this_host
+from monarch.rdma import RDMABuffer
+
+
+class ParameterServer(Actor):
+    def __init__(self):
+        self.weights = torch.rand(1000, 1000)
+        self.buf = RDMABuffer(self.weights.flatten())
+
+    @endpoint
+    def get_weights(self) -> RDMABuffer:
+        return self.buf  # Lightweight handle over the control plane
+
+
+class Worker(Actor):
+    def __init__(self):
+        self.local = torch.zeros(1000, 1000)
+
+    @endpoint
+    def sync(self, server: ParameterServer):
+        ref = server.get_weights.call_one().get()
+        ref.read_into(self.local.flatten()).get()  # One-sided RDMA
+
+
+server = this_host().spawn_procs().spawn("server", ParameterServer)
+worker = this_host().spawn_procs().spawn("worker", Worker)
+worker.sync.call_one(server).get()
+```
+
+</details>
+
+## Understand Your Job and Its Performance
+
+Turn on telemetry once to inspect any live job—no external monitoring stack required:
+
+<div align="center">
+  <a href="https://meta-pytorch.org/monarch/stable/observability.html">
+    <img src="docs/source/_static/dashboard-dag-meshes.png" alt="Monarch Dashboard Topology showing Host, Proc, and Actor meshes" width="820" />
+  </a>
+</div>
+
+- **[Monarch Dashboard](https://meta-pytorch.org/monarch/stable/monarch-dashboard.html)** — live Host, Proc, and Actor mesh topology, health, and message traffic.
+- **[SQL Telemetry](https://meta-pytorch.org/monarch/stable/distributed-telemetry.html)** — in-situ DataFusion SQL over actors, queues, traces, and metrics.
+- **[Admin API & TUI](https://meta-pytorch.org/monarch/stable/admin-tui.html)** — HTTP introspection endpoints, terminal tree view, and live `py-spy` stack traces.
+- **[Actor Profiling](https://meta-pytorch.org/monarch/stable/profiling.html)** — Perfetto traces linking controller calls to remote workers.
+
+## Documentation
+
+View Monarch's hosted documentation at **[meta-pytorch.org/monarch](https://meta-pytorch.org/monarch/)**:
+
+| Guide | What it covers |
+| :--- | :--- |
+| [Installation](https://meta-pytorch.org/monarch/stable/installation.html) | PyPI wheels (`pip`/`uv`), PyTorch & Kubernetes extras, GHCR Docker images |
+| [Getting Started](https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html) | Core concepts: actors, meshes, supervision trees, and RDMA |
+| [DevX](https://meta-pytorch.org/monarch/stable/devx.html) | Fast iteration with `remote_mount` and `gather_mount` |
+| [Observability](https://meta-pytorch.org/monarch/stable/observability.html) | Dashboard, DataFusion SQL telemetry, Admin TUI, and Perfetto profiling |
+| [Examples](https://meta-pytorch.org/monarch/stable/generated/examples/index.html) & [Cookbook](https://meta-pytorch.org/monarch/stable/cookbook.html) | End-to-end DDP, GRPO, Kubernetes setups, and short CI-tested recipes |
+| [Actors Guide](https://meta-pytorch.org/monarch/stable/actors.html) | Lifecycles, mesh slicing, channels, and failure propagation |
+| [Python API](https://meta-pytorch.org/monarch/stable/api/index.html) & [Rust API](https://meta-pytorch.org/monarch/stable/rust-api.html) | Complete Python and Rust crate reference documentation |
 
 ## Installation
 
 ### Installing from Pre-built Wheels
 
-Monarch provides pre-built wheels that work regardless of what version of
-PyTorch you have installed.  You can get these with `pip` or `uv`:
-For the pinned nightly examples, replace `YYYYMMDD` with the build date.
+Monarch provides pre-built wheels for Linux (`x86_64`, `aarch64`) and macOS (`universal2`) on Python 3.11+, regardless of what version of PyTorch you have installed. For pinned nightlies, replace `YYYYMMDD` with the build date.
 
-- **Using PIP**:
+- **Using `pip`**:
   - stable: `pip install torchmonarch`
   - nightly: `pip install --pre torchmonarch`
   - specific: `pip install torchmonarch==0.9.0.devYYYYMMDD`
-- **Using UV** - note, you can also just use `uv pip install ...` and match the above pip commands; but the ones below add monarch to your UV project properly.
+  - with Kubernetes support: `pip install "torchmonarch[kubernetes]"`
+- **Using `uv`** (you can also use `uv pip install ...` with the `pip` commands above; `uv add` adds Monarch to your `uv` project):
   - stable: `uv add torchmonarch`
   - nightly: `uv add --prerelease=allow torchmonarch`
   - specific: `uv add torchmonarch==0.9.0.devYYYYMMDD`
+- **Using Docker (GHCR, `x86_64` CUDA 13.2)**:
+  - stable: `docker pull ghcr.io/meta-pytorch/monarch:latest`
+  - nightly: `docker pull ghcr.io/meta-pytorch/monarch-nightly:latest`
+
+Browse all releases on [PyPI](https://pypi.org/project/torchmonarch/#history) and container tags on [GHCR](https://github.com/meta-pytorch/monarch/pkgs/container/monarch). See the full [Installation guide](https://meta-pytorch.org/monarch/stable/installation.html) for GPU/CPU setups and verification steps.
 
 ### Build and Install from Source
 
@@ -117,7 +245,7 @@ USE_TENSOR_ENGINE=0 uv sync
 ```
 
 **Note**: Building without tensor_engine means you won't have access to the
-distributed tensor or RDMA APIs. Torch is required to use tensor_engine, and the latest stable torch is ABI compatible with the latest versioned torchmonarch
+distributed tensor or RDMA APIs. Torch is required to use tensor_engine, and the latest stable torch is ABI compatible with the latest versioned torchmonarch.
 
 **Selecting a GPU platform**: The `MONARCH_GPU_PLATFORM` environment variable
 controls which GPU libraries the build links against. It accepts:
@@ -141,7 +269,8 @@ MONARCH_GPU_PLATFORM=cuda uv sync
 
 #### Build Dependencies by Platform
 
-##### On Fedora distributions
+<details>
+<summary><strong>Fedora distributions</strong></summary>
 
 ```sh
 # Install nightly rust toolchain
@@ -178,7 +307,10 @@ uv run python -c "from monarch import actor; print('Monarch installed successful
 USE_TENSOR_ENGINE=0 uv pip install -e .
 ```
 
-##### On Ubuntu distributions
+</details>
+
+<details>
+<summary><strong>Ubuntu distributions</strong></summary>
 
 ```sh
 # Install nightly rust toolchain
@@ -217,7 +349,10 @@ uv run python -c "from monarch import actor; print('Monarch installed successful
 USE_TENSOR_ENGINE=0 uv pip install -e .
 ```
 
-##### On non-CUDA machines
+</details>
+
+<details>
+<summary><strong>Non-CUDA machines (macOS / CPU-only Linux)</strong></summary>
 
 You can also build Monarch on non-CUDA machines (e.g., macOS laptops) for
 CPU-only usage. The tensor engine itself works on CPU; only the GPU-specific
@@ -245,14 +380,13 @@ USE_TENSOR_ENGINE=0 uv sync
 uv run python -c "from monarch import actor; print('Monarch installed successfully')"
 ```
 
-#### Alternative: Using pip
+</details>
 
-If you prefer to use pip instead of uv:
+<details>
+<summary><strong>Alternative: Using pip</strong></summary>
 
 ```sh
 # After installing system dependencies (see above)
-
-# Install build dependencies
 
 # Build and install Monarch
 pip install .
@@ -264,7 +398,10 @@ pip install -e .
 USE_TENSOR_ENGINE=0 pip install -e .
 ```
 
-### Building a Docker Image from Source
+</details>
+
+<details>
+<summary><strong>Building a Docker Image from Source</strong></summary>
 
 To build a Docker image that bundles your from-source build of Monarch — for
 example, to run Monarch on a Kubernetes cluster — first build a wheel, then build
@@ -311,14 +448,17 @@ Then point your deployment at the new image. Make sure to prepend the registry
 you used for docker login, like `ghcr.io` or `docker.io`, and that you have
 pushed the image first.
 
-## Running examples
+</details>
 
-Check out the `examples/` directory for demonstrations of how to use Monarch's
-APIs.
+## Contributing
 
-We'll be adding more examples as we stabilize and polish functionality!
+Before opening a pull request, run `bash scripts/lint.sh` from the repository
+root. See [Checking formatting and license headers](#checking-formatting-and-license-headers)
+for options to check individual files or apply fixes.
 
-## Checking formatting and license headers
+Check out the `examples/` directory for demonstrations of how to use Monarch's APIs.
+
+### Checking formatting and license headers
 
 Run this command from the repository root to use the same lint check as GitHub Actions.
 
@@ -337,12 +477,12 @@ missing BSD headers. The check skips empty and whitespace-only Python files.
 Existing license notices flagged by the check need manual review. The script
 exits nonzero if any issue remains.
 
-## Running tests
+### Running tests
 
 We have both Rust and Python unit tests. Rust tests are run with `cargo-nextest`
 and Python tests are run with `pytest`.
 
-### Rust tests
+#### Rust tests
 
 **Important:** Monarch's Rust code uses PyO3 to interface with Python, which
 means the Rust binaries need to link against Python libraries. Before running
@@ -381,7 +521,7 @@ cargo install cargo-nextest --locked
 
 cargo-nextest supports all of the filtering flags of "cargo test".
 
-### Python tests
+#### Python tests
 
 ```sh
 # Install test dependencies (if not already installed via uv sync)
@@ -395,7 +535,7 @@ pip install --group test -e .
 pytest python/tests/ -v -m "not oss_skip"
 ```
 
-## Disabling flaky CI tests
+### Disabling flaky CI tests
 
 If a test is consistently failing in OSS CI and needs to be temporarily
 disabled without a code change, open a GitHub issue on this repo with a title
@@ -419,7 +559,7 @@ Closing the issue re-enables the test on the next run.
   (including all parameterizations), while
   `DISABLED python/tests/test_example.py` skips the entire file.
 
-### Overriding skips locally
+#### Overriding skips locally
 
 To run a test that is currently disabled via a GitHub issue, you can override
 the fetched skip lists by creating the files before running
