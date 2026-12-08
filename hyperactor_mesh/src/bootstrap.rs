@@ -399,7 +399,7 @@ pub struct OfferedHost {
     /// agent's mailbox (HM-5).
     pub offers: AttachOffers,
     /// Hyperactor client on the worker's service proc. The loop uses it
-    /// as the sender for `serve` and opens the offer's result port on it.
+    /// as the sender for `accept` and opens the offer's result port on it.
     pub client: Client,
 }
 
@@ -407,8 +407,8 @@ pub struct OfferedHost {
 ///
 /// The agent opens its rendezvous for
 /// [`HostAttachProtocol`](crate::host_mesh::host_agent::HostAttachProtocol)
-/// before handling any message. A client can attach once the caller serves
-/// [`OfferedHost::offers`] (HM-5). A client calculates the agent's address
+/// before handling any message. A client can attach once the caller posts an
+/// offer through [`OfferedHost::offers`] (HM-5). A client calculates the agent's address
 /// from the worker address it was given, so opening the rendezvous neither
 /// checks nor publishes the agent's location. The worker loop is the caller.
 pub async fn host_for_attach(spec: HostSpec) -> anyhow::Result<OfferedHost> {
@@ -416,7 +416,7 @@ pub async fn host_for_attach(spec: HostSpec) -> anyhow::Result<OfferedHost> {
     let (agent, shutdown, system_proc) = start_host(spec, Some(offers_tx)).await?;
     // In `Actor::init`, `HostAgent` creates the matching state and offer
     // handle. It keeps the state and sends `AttachOffers` back here for the
-    // Rust worker loop to use when it calls `serve`.
+    // Rust worker loop to use when it calls `accept`.
     let offers = offers_rx
         .await
         .context("host agent did not open its attach rendezvous")?;

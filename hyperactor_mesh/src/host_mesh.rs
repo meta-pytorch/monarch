@@ -19,7 +19,7 @@
 //! offers. The worker loop uses an [`AttachOffers`](host_agent::AttachOffers)
 //! handle to put an offer in the agent's mailbox. The offer carries the
 //! agent's own actor reference, which goes to the attaching actor on a
-//! match. The worker loop calls `serve` once at startup and again after
+//! match. The worker loop calls `accept` once at startup and again after
 //! each pairing.
 //!
 //! Before spawning the agent, `host_for_attach` gives it a one-shot sender
@@ -75,8 +75,8 @@
 //!
 //! - **HM-5 (when a worker accepts an attach).** A worker can pair only
 //!   if it was started for attach and shutdown hasn't begun. Each pairing
-//!   takes one offer served through the host's `AttachOffers`, as the
-//!   worker loop serves them. In either case where pairing
+//!   takes one offer posted through the host's `AttachOffers`, as the
+//!   worker loop posts them. In either case where pairing
 //!   is unavailable, the agent refuses each attach request it handles.
 //!   While the agent finishes shutting down, it stops its children and
 //!   flushes its gateway before handling any more messages. If the caller
@@ -728,8 +728,8 @@ impl HostMesh {
     ///
     /// First pair with each worker's host agent. The calling actor offers its
     /// own address in exchange for a reference to the agent. Each pairing
-    /// takes one offer served through the host's `AttachOffers`, as the
-    /// worker loop serves them.
+    /// takes one offer posted through the host's `AttachOffers`, as the
+    /// worker loop posts them.
     ///
     /// Once all workers have paired, build the mesh using the locations the
     /// caller dialed. Take a snapshot of the configuration marked for
@@ -2789,14 +2789,17 @@ mod tests {
         .unwrap()
     }
 
-    /// Serve one offer of the host's agent, reporting its outcome to
-    /// `served`, as the worker loop does.
-    fn serve(
+    /// Post one offer of the host's agent, reporting its outcome to
+    /// `accepted`, as the worker loop does.
+    fn accept(
         host: &crate::bootstrap::OfferedHost,
-        served: &hyperactor::PortHandle<rendezvous::Served<ActorAddr>>,
-    ) -> Result<(), rendezvous::ServeError> {
-        host.offers
-            .serve(&host.client, host.agent.bind::<HostAgent>(), served.bind())
+        accepted: &hyperactor::PortHandle<rendezvous::Accepted<ActorAddr>>,
+    ) -> Result<(), rendezvous::AcceptError> {
+        host.offers.accept(
+            &host.client,
+            host.agent.bind::<HostAgent>(),
+            accepted.bind(),
+        )
     }
 
     /// The single pairing failure in `error`.
@@ -2962,7 +2965,7 @@ mod tests {
     }
 
     /// HM-5: an offer to a host not started for attach fails with the
-    /// reason its agent refuses requests, so whoever served it gets an
+    /// reason its agent refuses requests, so whoever posted it gets an
     /// answer.
     #[tokio::test]
     async fn test_an_offer_to_an_unoffered_host_fails() {
@@ -2979,11 +2982,11 @@ mod tests {
         // Production code keeps no offer handle for an unoffered agent. The
         // test opens one on the agent's handle and drops its state.
         let (_, offers) = rendezvous::RendezvousState::<HostAttachProtocol>::open(agent.clone(), 1);
-        let (served, mut results) = instance.open_port::<rendezvous::Served<ActorAddr>>();
+        let (accepted, mut results) = instance.open_port::<rendezvous::Accepted<ActorAddr>>();
 
-        // The handle's own state is open, so `serve` posts the offer.
+        // The handle's own state is open, so `accept` posts the offer.
         offers
-            .serve(instance, agent.bind::<HostAgent>(), served.bind())
+            .accept(instance, agent.bind::<HostAgent>(), accepted.bind())
             .unwrap();
         let result = tokio::time::timeout(PAIRING_WAIT, results.recv())
             .await
@@ -2991,7 +2994,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            rendezvous::Served::Failed {
+            rendezvous::Accepted::Failed {
                 reason: "host is not offered for attach".to_string()
             }
         );
@@ -3108,18 +3111,18 @@ mod tests {
     }
 
     /// HM-5, RDV-7, RDV-10: once shutdown begins, an offer posted before it
-    /// fails, and the worker loop's next `serve`, after a pairing that
+    /// fails, and the worker loop's next `accept`, after a pairing that
     /// committed just before, posts nothing.
     #[tokio::test]
-    async fn test_serving_stops_when_host_shutdown_begins() {
+    async fn test_accepting_stops_when_host_shutdown_begins() {
         // Attach reads `MESH_ATTACH_CONFIG_TIMEOUT`; hold it at its default.
         let _config = hyperactor_config::global::lock();
         let instance = testing::instance();
         let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
         let address = host.agent.actor_addr().proc_addr();
-        let (served, mut results) = host.client.open_port::<rendezvous::Served<ActorAddr>>();
+        let (accepted, mut results) = host.client.open_port::<rendezvous::Accepted<ActorAddr>>();
 
-        serve(&host, &served).unwrap();
+        accept(&host, &accepted).unwrap();
         pair_with_hosts(instance, std::slice::from_ref(&address))
             .await
             .unwrap();
@@ -3129,14 +3132,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            rendezvous::Served::Paired {
+            rendezvous::Accepted::Paired {
                 peer: instance.self_addr().clone()
             },
             "the worker learns the client's address"
         );
 
-        // Served before shutdown begins: the offer fails.
-        serve(&host, &served).unwrap();
+        // An accept before shutdown begins: the offer fails.
+        accept(&host, &accepted).unwrap();
         let (ack, mut acks) = host.client.open_port::<usize>();
         host.agent
             .try_post(
@@ -3155,7 +3158,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            rendezvous::Served::Failed {
+            rendezvous::Accepted::Failed {
                 reason: "host is shutting down".to_string()
             }
         );
@@ -3164,10 +3167,10 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // Served after: nothing is posted, so nothing is left to take.
+        // An accept after: nothing is posted, so nothing is left to take.
         assert!(matches!(
-            serve(&host, &served),
-            Err(rendezvous::ServeError::Delivery(_))
+            accept(&host, &accepted),
+            Err(rendezvous::AcceptError::Delivery(_))
         ));
         let error = pair_with_hosts(instance, std::slice::from_ref(&address))
             .await
@@ -3284,8 +3287,10 @@ mod tests {
         assert_eq!(failed, unspecified);
         assert!(matches!(failure, PairingFailure::Address(_)), "{failure:?}");
 
-        let (served, _results) = wildcard.client.open_port::<rendezvous::Served<ActorAddr>>();
-        serve(&wildcard, &served).unwrap();
+        let (accepted, _results) = wildcard
+            .client
+            .open_port::<rendezvous::Accepted<ActorAddr>>();
+        accept(&wildcard, &accepted).unwrap();
         let reachable = at(&format!("tcp://127.0.0.1:{port}"));
         let dialed = host_agent_ref(reachable.clone());
         assert_ne!(
@@ -3330,7 +3335,7 @@ mod tests {
         let instance = testing::instance();
         let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
         let address = host.agent.actor_addr().proc_addr();
-        let (served, _results) = host.client.open_port::<rendezvous::Served<ActorAddr>>();
+        let (accepted, _results) = host.client.open_port::<rendezvous::Accepted<ActorAddr>>();
         let raw = instance.proc().client("raw");
 
         // The agent: the mismatch, posted after both requests on the same
@@ -3349,8 +3354,8 @@ mod tests {
         tokio::time::sleep(PAIRING_QUIET).await;
         assert!(futures::poll!(&mut first).is_pending(), "the first waits");
         assert!(futures::poll!(&mut second).is_pending(), "the second waits");
-        serve(&host, &served).unwrap();
-        serve(&host, &served).unwrap();
+        accept(&host, &accepted).unwrap();
+        accept(&host, &accepted).unwrap();
         for waiting in [first, second] {
             let reply = tokio::time::timeout(PAIRING_WAIT, waiting)
                 .await
@@ -3452,7 +3457,7 @@ mod tests {
         assert!(failure.is_timeout(), "a silent host times out");
     }
 
-    /// HM-1: attach to a host its worker loop serves pairs and installs the
+    /// HM-1: attach to a host its worker loop offers pairs and installs the
     /// client's configuration. The worker learns the client's address.
     #[tokio::test]
     async fn test_attach_to_an_offered_host_pairs_and_configures() {
@@ -3460,8 +3465,8 @@ mod tests {
         let instance = testing::instance();
         let host = offered_host(ChannelAddr::any(ChannelTransport::Unix)).await;
         let address = host.agent.actor_addr().proc_addr();
-        let (served, mut results) = host.client.open_port::<rendezvous::Served<ActorAddr>>();
-        serve(&host, &served).unwrap();
+        let (accepted, mut results) = host.client.open_port::<rendezvous::Accepted<ActorAddr>>();
+        accept(&host, &accepted).unwrap();
 
         let id = HostMeshId::instance(Label::new("hm_offered").unwrap());
         let attached = HostMesh::attach(instance, id, vec![address.clone()]).await;
@@ -3483,7 +3488,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result,
-            rendezvous::Served::Paired {
+            rendezvous::Accepted::Paired {
                 peer: instance.self_addr().clone()
             }
         );

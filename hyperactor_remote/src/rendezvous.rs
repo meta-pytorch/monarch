@@ -11,7 +11,7 @@
 //! The broker matches the offer with the request and swaps the values.
 //!
 //! The address names the broker, the [protocol](RendezvousProtocol) says
-//! what each side can send, and each `serve` call chooses the actual value.
+//! what each side can send, and each `accept` call chooses the actual value.
 //! Either side can send a string, an actor address, an actor reference, or
 //! another type that meets the [`RendezvousValue`] bounds.
 //!
@@ -28,12 +28,12 @@
 //! - The **rendezvous actor** brokers that exchange.
 //!
 //! 1. The server calls [`open`]. This spawns one rendezvous actor as a child
-//!    of the server actor and returns a [`Server`] handle. The handle's
+//!    of the server actor and returns an [`Acceptor`] handle. The handle's
 //!    [`RendezvousAddr`] names the rendezvous actor and looks like `id@location`.
 //!    The server makes that address available to the process running the
 //!    connector. For example, the server can write it to a file that process
 //!    can read. A command-line flag or scheduler metadata can carry it too.
-//! 2. The server calls [`Server::serve`] to send an **offer** to the rendezvous
+//! 2. The server calls [`Acceptor::accept`] to send an **offer** to the rendezvous
 //!    actor. The offer contains the generator reference and the **result
 //!    port** where the server wants to receive the connector's actor address.
 //! 3. The connector passes the rendezvous address and its own actor address
@@ -56,7 +56,7 @@
 //!        │                                │                                │
 //!        ├┄┄┄┄┄┄┄┄┄┄┄ share rendezvous address (e.g. in a file) ┄┄┄┄┄┄┄┄┄┄▶│
 //!        │                                │                                │
-//! serve  ├── offer: generator ref, port ─▶│                                │
+//! accept ├── offer: generator ref, port ─▶│                                │
 //!        │                                │                                │
 //!        │                                │◀─── request: connector addr ───┤ connect
 //!        │                                │                                │
@@ -68,16 +68,16 @@
 //! ```
 //!
 //! The connector can await the future from `connect` before the server calls
-//! `serve`. When no offer is ready, the rendezvous actor queues a new, valid
+//! `accept`. When no offer is ready, the rendezvous actor queues a new, valid
 //! request if the queue has room. The connector passes a deadline; the
 //! rendezvous holds the request for the wait RDV-11 derives from it, and the
 //! future waits for the answer until the deadline.
 //!
-//! A successful call to `serve` posts one offer. That offer stays available
+//! A successful call to `accept` posts one offer. That offer stays available
 //! until the rendezvous matches it with a request or stops. Another call to
-//! `serve` on the same `Server` handle posts a new offer at the same address.
+//! `accept` on the same `Acceptor` handle posts a new offer at the same address.
 //!
-//! Each `serve` call supplies the server's value, and each `connect` call
+//! Each `accept` call supplies the server's value, and each `connect` call
 //! supplies the connector's value. At the same address, the server can offer
 //! the same generator reference again or a different one of the same type.
 //! The connector can also supply a different value on each call. The
@@ -142,8 +142,8 @@
 //! [`RendezvousRequest`], answer connection attempts with [`ConnectReply`],
 //! and follow RDV-2 through RDV-4.
 //!
-//! The caller of `serve` and the rendezvous actor run in the same OS
-//! process, so `serve` can queue an [`Offer`] in the actor's mailbox through
+//! The caller of `accept` and the rendezvous actor run in the same OS
+//! process, so `accept` can queue an [`Offer`] in the actor's mailbox through
 //! a local [`ActorHandle`]. The actor schedules an [`Expire`] message to
 //! itself when it queues a request.
 //! A custom rendezvous chooses how it supplies offers and expires waiting
@@ -202,14 +202,14 @@
 //!   number and posts the request in one step, under one lock, so its requests
 //!   arrive in number order.
 //! - **RDV-7 (stopping fails queued offers and requests).** During orderly
-//!   shutdown, the rendezvous posts [`Served::Failed`] to the result port of
+//!   shutdown, the rendezvous posts [`Accepted::Failed`] to the result port of
 //!   each offer in its offer queue, and [`ConnectReply::Rejected`] to the
 //!   reply port of each request in its waiting queue. A hosted rendezvous
 //!   does this when its host closes it, and then refuses later requests and
 //!   fails later offers the same way.
 //! - **RDV-8 (failures stay local).** Requests and cancels are posted without
 //!   returning undeliverable messages, so a stopped rendezvous never faults
-//!   the connector; it fails at its own deadline. Replies and serve results
+//!   the connector; it fails at its own deadline. Replies and accept results
 //!   are posted the same way, so a departed connector or a closed result port
 //!   never faults the rendezvous.
 //! - **RDV-9 (addresses are dialable text).** A [`RendezvousAddr`] names an
@@ -221,11 +221,11 @@
 //!   [`AddressError::JoinUnsupported`].
 //!   The first `?` starts the suffix, so a location whose text contains `?`,
 //!   such as a Unix path with `?` in it, has no rendezvous address.
-//! - **RDV-10 (serve reports an offer it can't post).** [`Server::serve`]
+//! - **RDV-10 (accept reports an offer it can't post).** [`Acceptor::accept`]
 //!   returns an error and posts nothing when the offered value can't be
 //!   encoded or the rendezvous actor can't accept the offer, as when it has
 //!   stopped. It never reports success for an offer the rendezvous's mailbox
-//!   refused. [`Offers::serve`] does the same, and also refuses once its
+//!   refused. [`Offers::accept`] does the same, and also refuses once its
 //!   rendezvous state has closed.
 //! - **RDV-11 (the deadline bounds `connect`).** If no time is left when
 //!   `connect` checks the deadline before sending, it posts nothing. The
@@ -295,7 +295,7 @@ pub trait RendezvousProtocol: Named + Send + Sync + 'static {
     /// The type of value the server provides to the connector.
     type Provides: RendezvousValue;
     /// The type of value the server expects in exchange. The rendezvous
-    /// delivers it to the result port passed to `serve`.
+    /// delivers it to the result port passed to `accept`.
     type InExchangeFor: RendezvousValue;
 
     /// Check a request against the offer it would take. An error rejects the
@@ -408,11 +408,11 @@ wirevalue::register_type!(ConnectReply);
 hyperactor::behavior!(RendezvousLike, RendezvousRequest);
 
 /// The outcome of an offer, sent to the result port the server passed to
-/// [`Server::serve`].
+/// [`Acceptor::accept`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Named)]
 #[serde(bound(serialize = "R: RendezvousValue"))]
 #[serde(bound(deserialize = "R: RendezvousValue"))]
-pub enum Served<R: RendezvousValue> {
+pub enum Accepted<R: RendezvousValue> {
     /// A connector took the offer.
     Paired {
         /// The connector's value.
@@ -565,8 +565,8 @@ impl FromStr for RendezvousAddr {
 
 /// Start a rendezvous as a child of the calling actor.
 ///
-/// The returned [`Server`] lets the caller share the child's
-/// [`Server::address`] before posting the first offer with [`Server::serve`].
+/// The returned [`Acceptor`] lets the caller share the child's
+/// [`Acceptor::address`] before posting the first offer with [`Acceptor::accept`].
 /// Shutting down the calling actor stops the child. To stop a rendezvous
 /// opened from a standalone [`hyperactor::Client`], await
 /// [`Instance::stop_children`] before dropping the client.
@@ -575,7 +575,9 @@ impl FromStr for RendezvousAddr {
 /// fails the rendezvous address checks (RDV-9). If the location changes during
 /// spawn and the child's address fails those checks, `open` asks the child
 /// to stop before returning the address error.
-pub fn open<P: RendezvousProtocol>(this: &impl context::Actor) -> Result<Server<P>, AddressError> {
+pub fn open<P: RendezvousProtocol>(
+    this: &impl context::Actor,
+) -> Result<Acceptor<P>, AddressError> {
     let instance = this.instance();
 
     // A proc can have a bind-only default location, such as `tcp://[::]:0`.
@@ -603,7 +605,7 @@ pub fn open<P: RendezvousProtocol>(this: &impl context::Actor) -> Result<Server<
         }
     };
 
-    Ok(Server {
+    Ok(Acceptor {
         offers: Offers::new(handle, open),
         address,
     })
@@ -617,41 +619,41 @@ fn check_location(owner: &ActorAddr, location: Location) -> Result<(), AddressEr
 
 /// Handle for the rendezvous actor started by [`open`].
 ///
-/// Use [`Server::address`] to get the address a connector passes to
-/// [`connect`]. Use [`Server::serve`] to post one offer at that address.
+/// Use [`Acceptor::address`] to get the address a connector passes to
+/// [`connect`]. Use [`Acceptor::accept`] to post one offer at that address.
 ///
 /// The rendezvous actor can keep running after this handle is dropped.
 /// See [`open`] for the shutdown rules for actors and standalone clients.
-pub struct Server<P: RendezvousProtocol> {
+pub struct Acceptor<P: RendezvousProtocol> {
     /// Posts offers to the rendezvous actor.
     offers: Offers<P, Rendezvous<P>>,
     /// Validated address to share with callers of `connect`, cached at
-    /// `open` so [`Server::address`] can return it by reference.
+    /// `open` so [`Acceptor::address`] can return it by reference.
     address: RendezvousAddr,
 }
 
-impl<P: RendezvousProtocol> Server<P> {
+impl<P: RendezvousProtocol> Acceptor<P> {
     /// The rendezvous's address, to hand to connectors.
     pub fn address(&self) -> &RendezvousAddr {
         &self.address
     }
 
     /// Post one offer. On a match, the rendezvous sends the connector's value
-    /// to `result`. During orderly shutdown, it posts [`Served::Failed`] for
+    /// to `result`. During orderly shutdown, it posts [`Accepted::Failed`] for
     /// each offer in its offer queue.
     ///
-    /// Returns [`ServeError::Encode`] if the value can't be encoded, and
-    /// [`ServeError::Delivery`] if the rendezvous refuses the offer, as it
-    /// does once stopping has closed it to new messages. Either way `serve`
+    /// Returns [`AcceptError::Encode`] if the value can't be encoded, and
+    /// [`AcceptError::Delivery`] if the rendezvous refuses the offer, as it
+    /// does once stopping has closed it to new messages. Either way `accept`
     /// posts nothing (RDV-10). Success means the rendezvous's mailbox
     /// accepted the offer.
-    pub fn serve(
+    pub fn accept(
         &self,
         cx: &impl context::Actor,
         offered: P::Provides,
-        result: PortRef<Served<P::InExchangeFor>>,
-    ) -> Result<(), ServeError> {
-        self.offers.serve(cx, offered, result)
+        result: PortRef<Accepted<P::InExchangeFor>>,
+    ) -> Result<(), AcceptError> {
+        self.offers.accept(cx, offered, result)
     }
 }
 
@@ -659,15 +661,15 @@ impl<P: RendezvousProtocol> Server<P> {
 /// state.
 ///
 /// [`RendezvousState::open`] returns this handle for an actor that hosts its
-/// own rendezvous. For the built-in actor, [`Server`] pairs the handle with
+/// own rendezvous. For the built-in actor, [`Acceptor`] pairs the handle with
 /// the address checked by [`open`].
 pub struct Offers<P: RendezvousProtocol, A: Handler<Offer<P>>> {
-    /// Local handle `serve` uses to post offers to the hosting actor.
+    /// Local handle `accept` uses to post offers to the hosting actor.
     handle: ActorHandle<A>,
     /// The open flag shared with the receiving actor's [`RendezvousState`].
     open: Arc<Mutex<bool>>,
     /// The protocol of the offers it posts. A function pointer keeps `Offers`,
-    /// and so `Server`, `Send`, `Sync` and `Unpin` whatever `P` is.
+    /// and so `Acceptor`, `Send`, `Sync` and `Unpin` whatever `P` is.
     protocol: PhantomData<fn() -> P>,
 }
 
@@ -684,19 +686,19 @@ impl<P: RendezvousProtocol, A: Handler<Offer<P>>> Offers<P, A> {
     /// Post one offer to the actor's mailbox. On a match, the rendezvous
     /// sends the connector's value to `result`.
     ///
-    /// Return [`ServeError::Encode`] if the offered value cannot be encoded,
-    /// or [`ServeError::Delivery`] if the rendezvous is closed or the mailbox
+    /// Return [`AcceptError::Encode`] if the offered value cannot be encoded,
+    /// or [`AcceptError::Delivery`] if the rendezvous is closed or the mailbox
     /// refuses the offer (RDV-10).
     ///
     /// If an offer is still waiting when the rendezvous closes, or the
-    /// actor handles it after close, `result` receives [`Served::Failed`]
+    /// actor handles it after close, `result` receives [`Accepted::Failed`]
     /// with the reason passed to `close` (RDV-7).
-    pub fn serve(
+    pub fn accept(
         &self,
         cx: &impl context::Actor,
         offered: P::Provides,
-        result: PortRef<Served<P::InExchangeFor>>,
-    ) -> Result<(), ServeError> {
+        result: PortRef<Accepted<P::InExchangeFor>>,
+    ) -> Result<(), AcceptError> {
         if !*self.open.lock().unwrap_or_else(PoisonError::into_inner) {
             return Err(self.closed());
         }
@@ -719,19 +721,19 @@ impl<P: RendezvousProtocol, A: Handler<Offer<P>>> Offers<P, A> {
         Ok(())
     }
 
-    /// The error `serve` returns once the rendezvous state has closed.
-    fn closed(&self) -> ServeError {
-        ServeError::Delivery(MailboxSenderError::new_unbound::<Offer<P>>(
+    /// The error `accept` returns once the rendezvous state has closed.
+    fn closed(&self) -> AcceptError {
+        AcceptError::Delivery(MailboxSenderError::new_unbound::<Offer<P>>(
             self.handle.actor_addr().clone(),
             MailboxSenderErrorKind::Closed,
         ))
     }
 }
 
-/// Why [`Server::serve`] posted no offer.
+/// Why [`Acceptor::accept`] posted no offer.
 #[derive(Debug, thiserror::Error)]
-pub enum ServeError {
-    /// Serialization of the offered value failed before `serve` could post it.
+pub enum AcceptError {
+    /// Serialization of the offered value failed before `accept` could post it.
     #[error("cannot encode the offered value: {0}")]
     Encode(#[from] wirevalue::Error),
     /// The rendezvous actor refused the offer, so it was never enqueued. A
@@ -739,7 +741,7 @@ pub enum ServeError {
     /// messages, and a stopped one refuses them all. An offer posted earlier
     /// in its stop is accepted. An owner that stops normally waits for its
     /// children to stop before its own cleanup runs, a wait bounded by
-    /// `CLEANUP_TIMEOUT`, so `serve` called from that cleanup usually gets
+    /// `CLEANUP_TIMEOUT`, so `accept` called from that cleanup usually gets
     /// this error. A rendezvous state refuses every offer once it has
     /// closed.
     #[error("the rendezvous refused the offer: {0}")]
@@ -748,7 +750,7 @@ pub enum ServeError {
 
 /// Ask the rendezvous at `address` for an offer and supply `connector_value`
 /// for the server. On a match, `connect` returns the offered value and the
-/// rendezvous sends `connector_value` to the result port passed to `serve`.
+/// rendezvous sends `connector_value` to the result port passed to `accept`.
 ///
 /// `connect` waits for the outcome until `deadline`. Immediately before
 /// posting, it asks the rendezvous to hold the request for the time left,
@@ -975,8 +977,8 @@ pub enum ConnectError {
     Receive(anyhow::Error),
 }
 
-/// The caller of `serve` and the rendezvous actor run in the same OS
-/// process. `serve` uses the actor's [`ActorHandle`] to queue the offer in
+/// The caller of `accept` and the rendezvous actor run in the same OS
+/// process. `accept` uses the actor's [`ActorHandle`] to queue the offer in
 /// its mailbox over an in-process channel (the
 /// [`Message`](hyperactor::mailbox::Message) bounds suffice).
 ///
@@ -985,15 +987,15 @@ pub enum ConnectError {
 pub struct Offer<P: RendezvousProtocol> {
     /// The server's value in typed form, for `P::check` to inspect.
     offered: P::Provides,
-    /// The offered value, encoded when `serve` builds the offer so it can
+    /// The offered value, encoded when `accept` builds the offer so it can
     /// return an encoding error before queuing it. On a match, the
     /// rendezvous sends this value to the connector.
     value: wirevalue::Any,
-    /// The result port supplied to `serve`. The rendezvous sends
-    /// `Served::Paired` with the connector's value on a match, or
-    /// `Served::Failed` if the rendezvous closes with the offer still queued
+    /// The result port supplied to `accept`. The rendezvous sends
+    /// `Accepted::Paired` with the connector's value on a match, or
+    /// `Accepted::Failed` if the rendezvous closes with the offer still queued
     /// or handles the offer after closing (RDV-7).
-    result: PortRef<Served<P::InExchangeFor>>,
+    result: PortRef<Accepted<P::InExchangeFor>>,
 }
 
 /// A decoded connection request to check against an offer. The rendezvous
@@ -1002,7 +1004,7 @@ struct Queued<P: RendezvousProtocol> {
     /// Identifies the request for cancellation and duplicate detection.
     id: ConnectRequestId,
     /// The connector's decoded value. `P::check` inspects it, and a match
-    /// sends it to the result port supplied to `serve`.
+    /// sends it to the result port supplied to `accept`.
     connector_value: P::InExchangeFor,
     /// The rendezvous's deadline for this request while it waits in the queue.
     deadline: Instant,
@@ -1029,7 +1031,7 @@ struct Connector {
 }
 
 /// Holds pending offers and connection requests. Before pairing an offer
-/// from [`Offers::serve`] with a request from [`connect`], it checks the
+/// from [`Offers::accept`] with a request from [`connect`], it checks the
 /// exchange with `P::check`. On a match, each side receives the value the
 /// other side supplied.
 ///
@@ -1040,7 +1042,7 @@ struct Connector {
 /// RDV-8 hold whichever actor receives the messages.
 ///
 /// RDV-7 happens at [`RendezvousState::close`]. A hosting actor's mailbox can
-/// still accept messages after the state closes. [`Offers::serve`] checks the
+/// still accept messages after the state closes. [`Offers::accept`] checks the
 /// shared `open` flag to refuse an offer before posting it (RDV-10).
 pub struct RendezvousState<P: RendezvousProtocol> {
     /// The largest wait a connection request can ask for: the maximum wait
@@ -1067,7 +1069,7 @@ pub struct RendezvousState<P: RendezvousProtocol> {
     /// open. A closed rendezvous spends no offer, so it records nothing new.
     connectors: BTreeMap<ActorAddr, Connector>,
     /// The state's `Offers` handle holds a clone of this `Arc`.
-    /// `Offers::serve` holds the lock while checking the flag and posting an
+    /// `Offers::accept` holds the lock while checking the flag and posting an
     /// offer. `RendezvousState::close` clears the flag under the same lock.
     open: Arc<Mutex<bool>>,
     /// Why it closed, once it has. Later requests are refused, and later
@@ -1119,15 +1121,15 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
         port.post(cx, reply);
     }
 
-    /// Send an encoded offer outcome to the result port passed to `serve`.
+    /// Send an encoded offer outcome to the result port passed to `accept`.
     fn report(
         cx: &impl context::Actor,
-        mut result: PortRef<Served<P::InExchangeFor>>,
-        served: wirevalue::Any,
+        mut result: PortRef<Accepted<P::InExchangeFor>>,
+        accepted: wirevalue::Any,
     ) {
         // RDV-8: a closed result port must not fault the rendezvous.
         result.return_undeliverable(false);
-        result.post_serialized(cx, Default::default(), served);
+        result.post_serialized(cx, Default::default(), accepted);
     }
 
     /// Finish the request and reply with its rejection reason. Any pending
@@ -1149,7 +1151,7 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
         cx: &impl context::Actor,
         id: &ConnectRequestId,
         reply: OncePortRef<ConnectReply>,
-        served: wirevalue::Any,
+        accepted: wirevalue::Any,
     ) {
         let Offer { value, result, .. } = self
             .offers
@@ -1157,7 +1159,7 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
             .expect("commit requires a pending offer");
         self.finish(id);
         Self::reply(cx, reply, ConnectReply::Paired { value });
-        Self::report(cx, result, served);
+        Self::report(cx, result, accepted);
     }
 
     /// Finish a request whose wait ended and notify the connector (RDV-4).
@@ -1183,7 +1185,7 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
             .expect("pairing requires a pending offer");
         // RDV-2: Prepare the server's result before spending the offer.
         let outcome = match P::check(&offer.offered, &request.connector_value) {
-            Ok(()) => wirevalue::Any::serialize(&Served::Paired {
+            Ok(()) => wirevalue::Any::serialize(&Accepted::Paired {
                 peer: request.connector_value,
             })
             .map_err(|error| {
@@ -1197,8 +1199,8 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
             return false;
         }
         match outcome {
-            Ok(served) => {
-                self.commit(cx, &request.id, request.reply, served);
+            Ok(accepted) => {
+                self.commit(cx, &request.id, request.reply, accepted);
                 true
             }
             Err(reason) => {
@@ -1348,7 +1350,7 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
         }
     }
 
-    /// Add the offer posted by `serve`, then try to match the oldest offer
+    /// Add the offer posted by `accept`, then try to match the oldest offer
     /// with a waiting request. An offer that arrives after the state has
     /// closed fails with the close's reason (RDV-7).
     pub fn handle_offer(
@@ -1375,7 +1377,7 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
         self.expire(cx, &queued.id, queued.reply);
     }
 
-    /// Close the state. `serve` stops posting offers, and later requests are
+    /// Close the state. `accept` stops posting offers, and later requests are
     /// refused and later offers failed with `reason`. Closing it again does
     /// nothing.
     ///
@@ -1401,7 +1403,7 @@ impl<P: RendezvousProtocol> RendezvousState<P> {
 
     /// An offer's encoded failure, with `reason`.
     fn failure(reason: &str) -> Result<wirevalue::Any, wirevalue::Error> {
-        wirevalue::Any::serialize(&Served::<P::InExchangeFor>::Failed {
+        wirevalue::Any::serialize(&Accepted::<P::InExchangeFor>::Failed {
             reason: reason.to_string(),
         })
     }
@@ -1444,7 +1446,7 @@ impl<P: RendezvousProtocol> Handler<RendezvousRequest> for Rendezvous<P> {
 
 #[async_trait]
 impl<P: RendezvousProtocol> Handler<Offer<P>> for Rendezvous<P> {
-    /// Add the offer posted by `serve`, then try to match the oldest offer
+    /// Add the offer posted by `accept`, then try to match the oldest offer
     /// with a waiting request.
     async fn handle(&mut self, cx: &Context<Self>, offer: Offer<P>) -> anyhow::Result<()> {
         self.state.handle_offer(cx, offer)?;
@@ -1478,7 +1480,7 @@ mod tests {
 
     // Rendezvous invariant coverage:
     // - RDV-1: test_connect_takes_a_posted_offer,
-    //   test_connect_waits_for_a_later_offer, test_each_serve_admits_one_connector.
+    //   test_connect_waits_for_a_later_offer, test_each_accept_admits_one_connector.
     // - RDV-2: test_a_failed_check_keeps_the_offer,
     //   test_another_protocol_is_rejected_and_the_offer_kept,
     //   test_an_undecodable_value_is_rejected,
@@ -1509,12 +1511,12 @@ mod tests {
     //   test_a_departed_connector_does_not_fault_the_rendezvous.
     // - RDV-9: test_addresses_round_trip, test_unusable_addresses_are_refused,
     //   test_open_refuses_a_bind_only_location.
-    // - RDV-10: test_serve_reports_a_stopped_rendezvous,
+    // - RDV-10: test_accept_reports_a_stopped_rendezvous,
     //   test_an_offer_that_cannot_be_encoded_is_not_posted,
     //   test_an_offer_handled_after_a_hosted_close_fails,
-    //   test_serve_reports_a_stopped_host_that_never_closed,
+    //   test_accept_reports_a_stopped_host_that_never_closed,
     //   test_close_does_not_wait_for_an_offer_being_encoded,
-    //   test_serve_after_close_encodes_nothing.
+    //   test_accept_after_close_encodes_nothing.
     // - The protocol is open to caller-written rendezvous:
     //   test_a_caller_written_rendezvous_answers_connect.
 
@@ -1546,9 +1548,9 @@ mod tests {
     struct Fixture {
         proc: Proc,
         owner: Client,
-        server: Server<TestProtocol>,
-        served: PortHandle<Served<String>>,
-        served_rx: PortReceiver<Served<String>>,
+        acceptor: Acceptor<TestProtocol>,
+        accepted: PortHandle<Accepted<String>>,
+        accepted_rx: PortReceiver<Accepted<String>>,
     }
 
     impl Fixture {
@@ -1560,20 +1562,20 @@ mod tests {
         fn open() -> Self {
             let proc = Proc::isolated();
             let owner = proc.client("owner");
-            let server = open::<TestProtocol>(&owner).unwrap();
-            let (served, served_rx) = owner.open_port::<Served<String>>();
+            let acceptor = open::<TestProtocol>(&owner).unwrap();
+            let (accepted, accepted_rx) = owner.open_port::<Accepted<String>>();
             Self {
                 proc,
                 owner,
-                server,
-                served,
-                served_rx,
+                acceptor,
+                accepted,
+                accepted_rx,
             }
         }
 
-        fn serve(&self, offered: &str) {
-            self.server
-                .serve(&self.owner, offered.to_string(), self.served.bind())
+        fn accept(&self, offered: &str) {
+            self.acceptor
+                .accept(&self.owner, offered.to_string(), self.accepted.bind())
                 .unwrap();
         }
 
@@ -1584,7 +1586,7 @@ mod tests {
         ) -> Result<String, ConnectError> {
             connect::<TestProtocol>(
                 cx,
-                self.server.address(),
+                self.acceptor.address(),
                 connector_value.to_string(),
                 deadline(),
             )
@@ -1593,7 +1595,7 @@ mod tests {
 
         /// The rendezvous port for tests that post messages directly.
         fn request_port(&self) -> PortRef<RendezvousRequest> {
-            let rendezvous_ref = self.server.address().rendezvous();
+            let rendezvous_ref = self.acceptor.address().rendezvous();
             rendezvous_ref.port::<RendezvousRequest>()
         }
 
@@ -1624,8 +1626,8 @@ mod tests {
                 .post(cx, RendezvousRequest::CancelConnect { id: id(cx, number) });
         }
 
-        async fn next_served(&mut self) -> Served<String> {
-            tokio::time::timeout(WAIT, self.served_rx.recv())
+        async fn next_accepted(&mut self) -> Accepted<String> {
+            tokio::time::timeout(WAIT, self.accepted_rx.recv())
                 .await
                 .unwrap()
                 .unwrap()
@@ -1633,7 +1635,7 @@ mod tests {
 
         async fn assert_no_pairing(&mut self) {
             assert!(
-                tokio::time::timeout(QUIET, self.served_rx.recv())
+                tokio::time::timeout(QUIET, self.accepted_rx.recv())
                     .await
                     .is_err(),
                 "no offer should have been taken"
@@ -1668,8 +1670,8 @@ mod tests {
         }
     }
 
-    fn paired(peer: &str) -> Served<String> {
-        Served::Paired {
+    fn paired(peer: &str) -> Accepted<String> {
+        Accepted::Paired {
             peer: peer.to_string(),
         }
     }
@@ -1681,10 +1683,10 @@ mod tests {
     async fn test_connect_takes_a_posted_offer() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        f.serve("offer");
+        f.accept("offer");
 
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// Upholds RDV-1.
@@ -1697,32 +1699,32 @@ mod tests {
 
         let (result, ()) = tokio::join!(f.connect(&connector, "peer"), async {
             tokio::time::sleep(QUIET).await;
-            f.serve("offer");
+            f.accept("offer");
         });
 
         assert_eq!(result.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// Upholds RDV-1.
     ///
-    /// Each serve admits one connector; serving again admits another.
+    /// Each accept admits one connector; accepting again admits another.
     #[tokio::test]
-    async fn test_each_serve_admits_one_connector() {
+    async fn test_each_accept_admits_one_connector() {
         let mut f = Fixture::new();
         let first = f.proc.client("first");
         let second = f.proc.client("second");
         let raw = f.proc.client("raw");
-        f.serve("one");
+        f.accept("one");
 
         assert_eq!(f.connect(&first, "first").await.unwrap(), "one");
-        assert_eq!(f.next_served().await, paired("first"));
+        assert_eq!(f.next_accepted().await, paired("first"));
         let reply_rx = f.post(&raw, 1, protocol(), QUIET);
         assert!(matches!(recv(reply_rx).await, ConnectReply::Expired));
 
-        f.serve("two");
+        f.accept("two");
         assert_eq!(f.connect(&second, "second").await.unwrap(), "two");
-        assert_eq!(f.next_served().await, paired("second"));
+        assert_eq!(f.next_accepted().await, paired("second"));
     }
 
     /// Upholds RDV-2.
@@ -1733,7 +1735,7 @@ mod tests {
     async fn test_a_failed_check_keeps_the_offer() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        f.serve("offer");
+        f.accept("offer");
 
         match f.connect(&connector, "wrong").await {
             Err(ConnectError::Rejected { reason }) => assert_eq!(reason, "wrong request"),
@@ -1741,7 +1743,7 @@ mod tests {
         }
         f.assert_no_pairing().await;
         assert_eq!(f.connect(&connector, "right").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("right"));
+        assert_eq!(f.next_accepted().await, paired("right"));
     }
 
     /// Upholds RDV-2.
@@ -1753,14 +1755,14 @@ mod tests {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
         let other = f.proc.client("other");
-        f.serve("offer");
+        f.accept("offer");
 
         let reply_rx = f.post(&other, 1, "some::other::Protocol", WAIT);
         assert_rejected(recv(reply_rx).await, "protocol mismatch");
         f.assert_no_pairing().await;
 
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// Upholds RDV-2.
@@ -1770,7 +1772,7 @@ mod tests {
     async fn test_an_undecodable_value_is_rejected() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        f.serve("offer");
+        f.accept("offer");
 
         let (reply, reply_rx) = connector.open_once_port::<ConnectReply>();
         f.request_port().post(
@@ -1831,16 +1833,16 @@ mod tests {
 
         let proc = Proc::isolated();
         let owner = proc.client("owner");
-        let (result, mut result_rx) = owner.open_port::<Served<ReencodeValue>>();
-        let server = open::<ReencodeProtocol>(&owner).unwrap();
-        server
-            .serve(&owner, "offer".to_string(), result.bind())
+        let (result, mut result_rx) = owner.open_port::<Accepted<ReencodeValue>>();
+        let acceptor = open::<ReencodeProtocol>(&owner).unwrap();
+        acceptor
+            .accept(&owner, "offer".to_string(), result.bind())
             .unwrap();
 
         let connect_value = |byte| {
             connect::<ReencodeProtocol>(
                 &owner,
-                server.address(),
+                acceptor.address(),
                 ReencodeValue {
                     byte,
                     can_encode: true,
@@ -1853,11 +1855,11 @@ mod tests {
             Err(ConnectError::Rejected { reason }) if reason.contains("test encoding failure")
         ));
         assert_eq!(connect_value(1).await.unwrap(), "offer");
-        let served = tokio::time::timeout(WAIT, result_rx.recv())
+        let accepted = tokio::time::timeout(WAIT, result_rx.recv())
             .await
             .unwrap()
             .unwrap();
-        assert!(matches!(served, Served::Paired { peer } if peer.byte == 1));
+        assert!(matches!(accepted, Accepted::Paired { peer } if peer.byte == 1));
     }
 
     /// Upholds RDV-3.
@@ -1872,10 +1874,10 @@ mod tests {
         let first_rx = f.post(&raw, 1, protocol(), WAIT);
         let duplicate_rx = f.post(&raw, 1, protocol(), WAIT);
 
-        f.serve("one");
-        f.serve("two");
+        f.accept("one");
+        f.accept("two");
         assert!(matches!(recv(first_rx).await, ConnectReply::Paired { .. }));
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
         f.assert_no_pairing().await;
         assert!(
             tokio::time::timeout(QUIET, duplicate_rx.recv())
@@ -1897,12 +1899,12 @@ mod tests {
         let raw = f.proc.client("raw");
         let connector = f.proc.client("connector");
         let first_rx = f.post(&raw, 1, protocol(), QUIET);
-        f.serve("one");
+        f.accept("one");
         assert!(matches!(recv(first_rx).await, ConnectReply::Paired { .. }));
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
 
         tokio::time::sleep(QUIET * 2).await;
-        f.serve("two");
+        f.accept("two");
         let repeat_rx = f.post(&raw, 1, protocol(), QUIET);
         assert_rejected(recv(repeat_rx).await, "stale");
         f.assert_no_pairing().await;
@@ -1923,7 +1925,7 @@ mod tests {
         let reply_rx = f.post(&raw, 1, protocol(), Duration::from_millis(100));
         assert!(matches!(recv(reply_rx).await, ConnectReply::Expired));
 
-        f.serve("offer");
+        f.accept("offer");
         f.assert_no_pairing().await;
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
     }
@@ -1935,7 +1937,7 @@ mod tests {
     async fn test_an_expired_request_leaves_a_ready_offer() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        f.serve("offer");
+        f.accept("offer");
 
         // The protocol rejects "wrong" only after checking a ready offer.
         assert!(matches!(
@@ -1946,7 +1948,7 @@ mod tests {
         let expired = f.post(&raw, 1, protocol(), Duration::ZERO);
         assert!(matches!(recv(expired).await, ConnectReply::Expired));
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// Upholds RDV-4.
@@ -1961,9 +1963,13 @@ mod tests {
         let _margin = config.override_key(RENDEZVOUS_REPLY_MARGIN, Duration::from_secs(1));
         let deadline = Instant::now() + Duration::from_millis(1100);
 
-        let result =
-            connect::<TestProtocol>(&connector, f.server.address(), "peer".to_string(), deadline)
-                .await;
+        let result = connect::<TestProtocol>(
+            &connector,
+            f.acceptor.address(),
+            "peer".to_string(),
+            deadline,
+        )
+        .await;
         assert!(
             matches!(result, Err(ConnectError::Expired)),
             "got {result:?}"
@@ -1982,7 +1988,7 @@ mod tests {
         let reply_rx = f.post(&raw, 1, protocol(), WAIT);
         f.cancel(&raw, 1);
 
-        f.serve("offer");
+        f.accept("offer");
         f.assert_no_pairing().await;
         assert!(
             tokio::time::timeout(QUIET, reply_rx.recv()).await.is_err(),
@@ -2006,9 +2012,9 @@ mod tests {
         let abandoned = tokio::time::timeout(QUIET, f.connect(&dropped, "dropped")).await;
         assert!(abandoned.is_err(), "no offer was posted yet");
 
-        f.serve("offer");
+        f.accept("offer");
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// Upholds RDV-4.
@@ -2067,7 +2073,7 @@ mod tests {
         let mut f = Fixture::new();
         let raw = f.proc.client("raw");
         let connector = f.proc.client("connector");
-        f.serve("offer");
+        f.accept("offer");
 
         f.cancel(&raw, 5);
         let reply_rx = f.post(&raw, 5, protocol(), WAIT);
@@ -2086,9 +2092,9 @@ mod tests {
         let mut f = Fixture::new();
         let raw = f.proc.client("raw");
         let reply_rx = f.post(&raw, 1, protocol(), WAIT);
-        f.serve("one");
+        f.accept("one");
         assert!(matches!(recv(reply_rx).await, ConnectReply::Paired { .. }));
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
 
         f.cancel(&raw, 1);
         let later_rx = f.post(&raw, 2, protocol(), QUIET);
@@ -2116,7 +2122,7 @@ mod tests {
         assert_rejected(recv(reply_rx).await, "queue is full");
 
         for queued in [first, second] {
-            f.serve("offer");
+            f.accept("offer");
             assert!(matches!(recv(queued).await, ConnectReply::Paired { .. }));
         }
     }
@@ -2130,17 +2136,17 @@ mod tests {
     async fn test_connect_posts_nothing_past_its_deadline() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        f.serve("offer");
+        f.accept("offer");
 
         let late = connect::<TestProtocol>(
             &connector,
-            f.server.address(),
+            f.acceptor.address(),
             "late".to_string(),
             Instant::now(),
         );
         assert!(matches!(late.await, Err(ConnectError::TimedOut)));
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// Upholds RDV-11.
@@ -2181,7 +2187,7 @@ mod tests {
             Fixture::open()
         };
         let raw = f.proc.client("raw");
-        f.serve("offer");
+        f.accept("offer");
 
         let over = f.post(&raw, 1, protocol(), limit + Duration::from_secs(1));
         assert_rejected(recv(over).await, "exceeds the maximum 601s");
@@ -2218,8 +2224,8 @@ mod tests {
     async fn test_concurrent_requests_from_one_instance_both_pair() {
         let mut f = Fixture::new();
         let connector = f.proc.client("connector");
-        f.serve("one");
-        f.serve("two");
+        f.accept("one");
+        f.accept("two");
 
         let (first, second) = tokio::join!(
             f.connect(&connector, "first"),
@@ -2231,8 +2237,8 @@ mod tests {
         assert_eq!(offered, ["one", "two"]);
         let mut peers = Vec::new();
         for _ in 0..2 {
-            match f.next_served().await {
-                Served::Paired { peer } => peers.push(peer),
+            match f.next_accepted().await {
+                Accepted::Paired { peer } => peers.push(peer),
                 other => panic!("expected a pairing, got {other:?}"),
             }
         }
@@ -2242,19 +2248,22 @@ mod tests {
 
     /// Upholds RDV-10.
     ///
-    /// Serving through a rendezvous that has stopped returns a delivery
+    /// Accepting through a rendezvous that has stopped returns a delivery
     /// error, instead of reporting an offer that nothing will answer.
     #[tokio::test]
-    async fn test_serve_reports_a_stopped_rendezvous() {
+    async fn test_accept_reports_a_stopped_rendezvous() {
         let f = Fixture::new();
-        let rendezvous = f.server.offers.handle.clone();
+        let rendezvous = f.acceptor.offers.handle.clone();
         rendezvous.stop("test").unwrap();
         tokio::time::timeout(WAIT, rendezvous).await.unwrap();
 
         let result = f
-            .server
-            .serve(&f.owner, "offer".to_string(), f.served.bind());
-        assert!(matches!(result, Err(ServeError::Delivery(_))), "{result:?}");
+            .acceptor
+            .accept(&f.owner, "offer".to_string(), f.accepted.bind());
+        assert!(
+            matches!(result, Err(AcceptError::Delivery(_))),
+            "{result:?}"
+        );
     }
 
     /// Upholds RDV-10.
@@ -2274,10 +2283,10 @@ mod tests {
 
         let proc = Proc::isolated();
         let owner = proc.client("owner");
-        let (result, _result_rx) = owner.open_port::<Served<String>>();
-        let server = open::<UnencodableOfferProtocol>(&owner).unwrap();
+        let (result, _result_rx) = owner.open_port::<Accepted<String>>();
+        let acceptor = open::<UnencodableOfferProtocol>(&owner).unwrap();
 
-        let unencodable = server.serve(
+        let unencodable = acceptor.accept(
             &owner,
             ReencodeValue {
                 byte: 1,
@@ -2286,11 +2295,11 @@ mod tests {
             result.bind(),
         );
         assert!(
-            matches!(unencodable, Err(ServeError::Encode(_))),
+            matches!(unencodable, Err(AcceptError::Encode(_))),
             "{unencodable:?}"
         );
-        server
-            .serve(
+        acceptor
+            .accept(
                 &owner,
                 ReencodeValue {
                     byte: 2,
@@ -2301,7 +2310,7 @@ mod tests {
             .unwrap();
         let received = connect::<UnencodableOfferProtocol>(
             &owner,
-            server.address(),
+            acceptor.address(),
             "peer".to_string(),
             deadline(),
         )
@@ -2330,32 +2339,32 @@ mod tests {
             "building the request panicked under the lock"
         );
 
-        f.serve("offer");
+        f.accept("offer");
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
-    /// Opens a rendezvous in `init`, serves one offer to `served`, and reports
+    /// Opens a rendezvous in `init`, posts one offer reporting to `accepted`, and reports
     /// the address.
     struct Owner {
-        served: PortRef<Served<String>>,
+        accepted: PortRef<Accepted<String>>,
         address: PortHandle<RendezvousAddr>,
-        server: Option<Server<TestProtocol>>,
+        acceptor: Option<Acceptor<TestProtocol>>,
     }
 
     #[async_trait]
     impl Actor for Owner {
         async fn init(&mut self, this: &Instance<Self>) -> anyhow::Result<()> {
-            let server = open::<TestProtocol>(this)?;
-            server.serve(this, "offer".to_string(), self.served.clone())?;
+            let acceptor = open::<TestProtocol>(this)?;
+            acceptor.accept(this, "offer".to_string(), self.accepted.clone())?;
             // A protocol rejection proves the offer reached the actor and
             // leaves the offer queued for the shutdown check.
             assert!(matches!(
-                connect::<TestProtocol>(this, server.address(), "wrong".to_string(), deadline()).await,
+                connect::<TestProtocol>(this, acceptor.address(), "wrong".to_string(), deadline()).await,
                 Err(ConnectError::Rejected { reason }) if reason == "wrong request"
             ));
-            self.address.post(this, server.address().clone());
-            self.server = Some(server);
+            self.address.post(this, acceptor.address().clone());
+            self.acceptor = Some(acceptor);
             Ok(())
         }
     }
@@ -2369,12 +2378,12 @@ mod tests {
         let proc = Proc::isolated();
         let observer = proc.client("observer");
         let connector = proc.client("connector");
-        let (served, mut served_rx) = observer.open_port::<Served<String>>();
+        let (accepted, mut accepted_rx) = observer.open_port::<Accepted<String>>();
         let (address, mut address_rx) = observer.open_port::<RendezvousAddr>();
         let owner = proc.spawn(Owner {
-            served: served.bind(),
+            accepted: accepted.bind(),
             address,
-            server: None,
+            acceptor: None,
         });
         let address = tokio::time::timeout(WAIT, address_rx.recv())
             .await
@@ -2383,12 +2392,12 @@ mod tests {
 
         owner.stop("test").unwrap();
         tokio::time::timeout(WAIT, owner).await.unwrap();
-        match tokio::time::timeout(WAIT, served_rx.recv())
+        match tokio::time::timeout(WAIT, accepted_rx.recv())
             .await
             .unwrap()
             .unwrap()
         {
-            Served::Failed { reason } => assert_eq!(reason, "rendezvous stopped"),
+            Accepted::Failed { reason } => assert_eq!(reason, "rendezvous stopped"),
             other => panic!("expected a failed offer, got {other:?}"),
         }
 
@@ -2417,7 +2426,7 @@ mod tests {
         let mismatch = f.post(&raw, 2, "some::other::Protocol", WAIT);
         assert_rejected(recv(mismatch).await, "protocol mismatch");
 
-        f.server.offers.handle.stop("test").unwrap();
+        f.acceptor.offers.handle.stop("test").unwrap();
         assert_rejected(recv(queued).await, "rendezvous stopped");
     }
 
@@ -2547,15 +2556,15 @@ mod tests {
         tokio::time::timeout(WAIT, count_rx).await.unwrap().unwrap()
     }
 
-    async fn next_served(served_rx: &mut PortReceiver<Served<String>>) -> Served<String> {
-        tokio::time::timeout(WAIT, served_rx.recv())
+    async fn next_accepted(accepted_rx: &mut PortReceiver<Accepted<String>>) -> Accepted<String> {
+        tokio::time::timeout(WAIT, accepted_rx.recv())
             .await
             .unwrap()
             .unwrap()
     }
 
-    fn closing() -> Served<String> {
-        Served::Failed {
+    fn closing() -> Accepted<String> {
+        Accepted::Failed {
             reason: "closing".to_string(),
         }
     }
@@ -2569,10 +2578,10 @@ mod tests {
         let observer = proc.client("observer");
         let connector = proc.client("connector");
         let (host, offers, address) = hosting(&proc).await;
-        let (served, mut served_rx) = observer.open_port::<Served<String>>();
+        let (accepted, mut accepted_rx) = observer.open_port::<Accepted<String>>();
 
         offers
-            .serve(&observer, "offer".to_string(), served.bind())
+            .accept(&observer, "offer".to_string(), accepted.bind())
             .unwrap();
         // RDV-2: only a queued offer can fail the check, so this rejection
         // proves the offer is queued, and leaves it there.
@@ -2588,39 +2597,41 @@ mod tests {
         ));
 
         host.try_post(&observer, Close).unwrap();
-        assert_eq!(next_served(&mut served_rx).await, closing());
+        assert_eq!(next_accepted(&mut accepted_rx).await, closing());
     }
 
     /// Upholds RDV-7 and RDV-10 for a hosted rendezvous.
     ///
     /// An offer posted while the rendezvous was open, but handled after it
-    /// closed, fails. Once the close is handled, `serve` posts nothing.
+    /// closed, fails. Once the close is handled, `accept` posts nothing.
     #[tokio::test]
     async fn test_an_offer_handled_after_a_hosted_close_fails() {
         let proc = Proc::isolated();
         let observer = proc.client("observer");
         let (host, offers, _address) = hosting(&proc).await;
-        let (served, mut served_rx) = observer.open_port::<Served<String>>();
+        let (accepted, mut accepted_rx) = observer.open_port::<Accepted<String>>();
 
         // The host handles messages in the order they were posted, so while
         // it holds, the close and then the offer wait behind the hold, and
-        // `serve` still finds the rendezvous open.
+        // `accept` still finds the rendezvous open.
         let release = Arc::new(tokio::sync::Notify::new());
         host.try_post(&observer, Hold(Arc::clone(&release)))
             .unwrap();
         host.try_post(&observer, Close).unwrap();
         offers
-            .serve(&observer, "offer".to_string(), served.bind())
+            .accept(&observer, "offer".to_string(), accepted.bind())
             .unwrap();
         release.notify_one();
-        assert_eq!(next_served(&mut served_rx).await, closing());
+        assert_eq!(next_accepted(&mut accepted_rx).await, closing());
 
         assert!(matches!(
-            offers.serve(&observer, "late".to_string(), served.bind()),
-            Err(ServeError::Delivery(_))
+            offers.accept(&observer, "late".to_string(), accepted.bind()),
+            Err(AcceptError::Delivery(_))
         ));
         assert!(
-            tokio::time::timeout(QUIET, served_rx.recv()).await.is_err(),
+            tokio::time::timeout(QUIET, accepted_rx.recv())
+                .await
+                .is_err(),
             "RDV-10: nothing was posted"
         );
     }
@@ -2664,14 +2675,14 @@ mod tests {
     /// Upholds RDV-10 for a hosted rendezvous whose actor stopped without
     /// closing it.
     ///
-    /// The state never closed, so `serve` gets past its own check and
+    /// The state never closed, so `accept` gets past its own check and
     /// reports the mailbox's refusal.
     #[tokio::test]
-    async fn test_serve_reports_a_stopped_host_that_never_closed() {
+    async fn test_accept_reports_a_stopped_host_that_never_closed() {
         let proc = Proc::isolated();
         let observer = proc.client("observer");
         let (host, offers, _address) = hosting(&proc).await;
-        let (served, _served_rx) = observer.open_port::<Served<String>>();
+        let (accepted, _accepted_rx) = observer.open_port::<Accepted<String>>();
 
         host.stop("test").unwrap();
         tokio::time::timeout(WAIT, host.clone()).await.unwrap();
@@ -2680,8 +2691,11 @@ mod tests {
             "the state never closed, so only the mailbox can refuse"
         );
 
-        let result = offers.serve(&observer, "offer".to_string(), served.bind());
-        assert!(matches!(result, Err(ServeError::Delivery(_))), "{result:?}");
+        let result = offers.accept(&observer, "offer".to_string(), accepted.bind());
+        assert!(
+            matches!(result, Err(AcceptError::Delivery(_))),
+            "{result:?}"
+        );
     }
 
     /// An offered value whose encoding, once started, waits until the test
@@ -2738,8 +2752,8 @@ mod tests {
 
     /// Upholds RDV-10 without delaying `close`.
     ///
-    /// `serve` doesn't hold the lock `close` needs while it encodes an
-    /// offer, so `close` finishes while an encoding is held, and `serve` then
+    /// `accept` doesn't hold the lock `close` needs while it encodes an
+    /// offer, so `close` finishes while an encoding is held, and `accept` then
     /// posts nothing.
     #[tokio::test]
     async fn test_close_does_not_wait_for_an_offer_being_encoded() {
@@ -2748,7 +2762,7 @@ mod tests {
         let closer = proc.client("closer");
         let (mut rendezvous, offers) =
             RendezvousState::<HeldProtocol>::open(proc.spawn(OfferSink), 1);
-        let (result, _result_rx) = owner.open_port::<Served<String>>();
+        let (result, _result_rx) = owner.open_port::<Accepted<String>>();
         let result = result.bind();
         let (started, started_rx) = std::sync::mpsc::sync_channel(1);
         let (release, release_rx) = std::sync::mpsc::sync_channel(1);
@@ -2757,11 +2771,11 @@ mod tests {
             release: Mutex::new(release_rx),
         };
 
-        let serving = std::thread::spawn(move || offers.serve(&owner, held, result));
+        let accepting = std::thread::spawn(move || offers.accept(&owner, held, result));
         tokio::task::spawn_blocking(move || started_rx.recv_timeout(WAIT))
             .await
             .unwrap()
-            .expect("serve started encoding the offer");
+            .expect("accept started encoding the offer");
 
         let (closed, closed_rx) = std::sync::mpsc::sync_channel(1);
         let closing = std::thread::spawn(move || {
@@ -2777,26 +2791,26 @@ mod tests {
             "close finished while the encoding was held"
         );
 
-        let served = serving.join().unwrap();
+        let accepted = accepting.join().unwrap();
         assert!(
-            matches!(served, Err(ServeError::Delivery(_))),
-            "an offer encoded across the close isn't posted: {served:?}"
+            matches!(accepted, Err(AcceptError::Delivery(_))),
+            "an offer encoded across the close isn't posted: {accepted:?}"
         );
         closing.join().unwrap();
     }
 
-    /// Upholds RDV-10 for a rendezvous state that closed before `serve`.
+    /// Upholds RDV-10 for a rendezvous state that closed before `accept`.
     ///
-    /// `serve` refuses before it encodes, so the offered value's serializer
+    /// `accept` refuses before it encodes, so the offered value's serializer
     /// never runs.
     #[tokio::test]
-    async fn test_serve_after_close_encodes_nothing() {
+    async fn test_accept_after_close_encodes_nothing() {
         let proc = Proc::isolated();
         let owner = proc.client("owner");
         let (mut rendezvous, offers) =
             RendezvousState::<HeldProtocol>::open(proc.spawn(OfferSink), 1);
         rendezvous.close(&owner, "closing").unwrap();
-        let (result, _result_rx) = owner.open_port::<Served<String>>();
+        let (result, _result_rx) = owner.open_port::<Accepted<String>>();
         let (started, started_rx) = std::sync::mpsc::sync_channel(1);
         let (release, release_rx) = std::sync::mpsc::sync_channel(1);
         // Released in advance, so an encoding that did start couldn't block.
@@ -2806,11 +2820,14 @@ mod tests {
             release: Mutex::new(release_rx),
         };
 
-        let served = offers.serve(&owner, held, result.bind());
-        assert!(matches!(served, Err(ServeError::Delivery(_))), "{served:?}");
+        let accepted = offers.accept(&owner, held, result.bind());
+        assert!(
+            matches!(accepted, Err(AcceptError::Delivery(_))),
+            "{accepted:?}"
+        );
         assert!(
             started_rx.try_recv().is_err(),
-            "serve encoded an offer it refused"
+            "accept encoded an offer it refused"
         );
     }
 
@@ -2826,9 +2843,9 @@ mod tests {
         drop(f.post(&raw, 1, protocol(), Duration::from_millis(100)));
         tokio::time::sleep(QUIET).await;
 
-        f.serve("offer");
+        f.accept("offer");
         assert_eq!(f.connect(&connector, "peer").await.unwrap(), "offer");
-        assert_eq!(f.next_served().await, paired("peer"));
+        assert_eq!(f.next_accepted().await, paired("peer"));
     }
 
     /// A caller-written rendezvous holding one offer: it refuses the first

@@ -15,10 +15,10 @@ client gets no host-management reference.
 The client listens and the workers dial in. The driver, which is the client
 and launches the workers as a scheduler would, opens one rendezvous. Before it
 starts any worker, it posts one offer per expected worker:
-`serve(address, Generator, ...)`, offering its own root client. Each worker
+`rendezvous.accept(address, Generator, ...)`, offering its own root client. Each worker
 gets only the address as text and its index. The worker parses the address,
 spawns its `Generator` in its own process and calls
-`connect(address, Actor, actor=generator, ...)`, offering its generator and
+`rendezvous.connect(address, Actor, actor=generator, ...)`, offering its generator and
 taking the driver's root client in return.
 
 The generators that have joined when the driver stops waiting make its
@@ -50,13 +50,9 @@ from typing import NamedTuple, TypeVar
 
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
 from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
+from monarch._src.actor import rendezvous
 from monarch._src.actor.future import Future
-from monarch._src.actor.rendezvous import (
-    connect,
-    open_rendezvous,
-    RendezvousAddr,
-    serve,
-)
+from monarch._src.actor.rendezvous import RendezvousAddr
 from monarch.actor import (
     Actor,
     ActorError,
@@ -283,14 +279,16 @@ def report(batch: int, rollouts: list[Rollout], alive: list[bool], reaped: bool)
 def run_driver(
     count: int, stall: int | None, deadline: float, log_dir: str, stop: StopRequest
 ) -> int:
-    address = open_rendezvous()
+    address = rendezvous.open()
     # Offer the driver's root client once per worker before launching them.
     # Expect each worker to connect and offer its own `Generator`. Each
-    # generator runs on one proc, so expect the scalar region. Each `serve`
+    # generator runs on one proc, so expect the scalar region. Each `accept`
     # returns a pending mesh typed as `Generator`.
     scalar = Extent([], []).region
     pending_generators = [
-        serve(address, Generator, actor=context().actor_instance, region=scalar)
+        rendezvous.accept(
+            address, Generator, actor=context().actor_instance, region=scalar
+        )
         for _ in range(count)
     ]
     say(f"driver: {count} offers posted at {address}")
@@ -330,7 +328,7 @@ def run_worker(address: RendezvousAddr, index: int, stall: bool) -> None:
         threading.Event().wait()
     # The driver offers its root client, a single actor in no mesh, so expect
     # the scalar region. Naming `Actor` accepts any class.
-    driver = connect(
+    driver = rendezvous.connect(
         address,
         Actor,
         actor=generator,

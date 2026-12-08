@@ -2,7 +2,7 @@
 
 This is the Python version of `hyperactor_remote/example/rendezvous_late_join.rs`, and it runs the same way: a trainer and clients as separate processes on one machine, in two tmux panes. Start the trainer first, let it make progress, then start a client. The client connects, reads the training state, changes the learning rate, reads the state again, and exits. The trainer keeps running, and another client can connect later.
 
-The training loop is an ordinary thread. The trainer spawns a `Probe` actor on its own proc, opens a rendezvous with `open_rendezvous()`, and writes `str(address)` and the probe's region to a file. It offers the probe with `serve()`, one offer per pairing, and offers it again as soon as a client pairs. If an offer can't be made or fails, the trainer logs the error, stops accepting clients and keeps training. A client reads the file and parses the address with `RendezvousAddr.from_str` before calling `connect(address, Probe, actor=..., region=...)`. It offers its own root client and gets a reference to the probe, then calls the probe's endpoints directly. The rendezvous checks that the offered mesh is a `Probe` mesh with the region the client read. The trainer names `Actor`, which every actor class extends, so any client's root client matches. The trainer gets a reference to the client's root client and logs its address. Connecting does not create actors or add them to the probe's mesh.
+The training loop is an ordinary thread. The trainer spawns a `Probe` actor on its own proc, opens a rendezvous with `rendezvous.open()`, and writes `str(address)` and the probe's region to a file. It offers the probe with `rendezvous.accept()`, one offer per pairing, and offers it again as soon as a client pairs. If an offer can't be made or fails, the trainer logs the error, stops accepting clients and keeps training. A client reads the file and parses the address with `RendezvousAddr.from_str` before calling `rendezvous.connect(address, Probe, actor=..., region=...)`. It offers its own root client and gets a reference to the probe, then calls the probe's endpoints directly. The rendezvous checks that the offered mesh is a `Probe` mesh with the region the client read. The trainer names `Actor`, which every actor class extends, so any client's root client matches. The trainer gets a reference to the client's root client and logs its address. Connecting does not create actors or add them to the probe's mesh.
 
 ## Sending a function
 
@@ -90,7 +90,7 @@ buck2 run @fbcode//mode/dev-nosan fbcode//monarch/examples/token_join/late_join:
 echo "client exit status: $?"
 ```
 
-This client reads `0.05`, changes it to `0.02`, reads `0.02`, and exits with status `0`. The trainer serves again as soon as each client pairs, so the address accepts any number of clients, and a client's exit does not stop the trainer.
+This client reads `0.05`, changes it to `0.02`, reads `0.02`, and exits with status `0`. The trainer accepts again as soon as each client pairs, so the address accepts any number of clients, and a client's exit does not stop the trainer.
 
 ## 6. Stop the trainer and check the old address
 
