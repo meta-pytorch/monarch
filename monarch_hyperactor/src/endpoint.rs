@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+use futures::future::Either;
 use hyperactor::ActorAddr;
 use hyperactor::Instance;
 use hyperactor::accum::Accumulator;
@@ -20,6 +21,7 @@ use hyperactor::accum::CommReducer;
 use hyperactor::accum::ReducerFactory;
 use hyperactor::accum::ReducerSpec;
 use hyperactor::id::Label;
+use hyperactor::mailbox::MailboxError;
 use hyperactor::mailbox::OncePortReceiver;
 use hyperactor::mailbox::PortReceiver;
 use hyperactor_mesh::value_mesh::ValueOverlay;
@@ -619,75 +621,47 @@ fn build_reply_mesh(
 ///
 /// With a supervision monitor, wait for either a reply or an actor fault. A
 /// fault wins if both are ready on the same poll. If the monitor reports no
-/// error, continue waiting for the reply. Without a monitor, just wait on rx.
+/// error, continue waiting for the reply.
 ///
 /// A supervision fault returns Err, annotated with the endpoint name when
 /// supplied. A closed port returns EOFError; an unexpected message kind returns
 /// ValueError. None of these errors is a serialized exception sent by the endpoint.
 async fn collect_value(
-    rx: &mut PortReceiver<PythonMessage>,
+    reply: impl Future<Output = Result<PythonMessage, MailboxError>>,
     supervision_monitor: &Option<Arc<dyn Supervisable>>,
     instance: &Instance<PythonActor>,
     qualified_endpoint_name: &Option<String>,
 ) -> PyResult<Reply> {
-    enum RaceResult {
-        Message(Box<PythonMessage>),
-        SupervisionError(PyErr),
-        RecvError(String),
-    }
-
-    let race_result = match supervision_monitor {
+    let mut reply = std::pin::pin!(reply);
+    let received = match supervision_monitor {
         Some(sup) => {
             tokio::select! {
                 biased;
-                result = sup.supervision_event(instance) => {
-                    match result {
-                        Some(err) => RaceResult::SupervisionError(err),
-                        None => {
-                            match rx.recv().await {
-                                Ok(msg) => RaceResult::Message(Box::new(msg)),
-                                Err(e) => RaceResult::RecvError(e.to_string()),
-                            }
-                        }
+                fault = sup.supervision_event(instance) => {
+                    if let Some(error) = fault {
+                        return Err(supervision_error_to_pyerr(error, qualified_endpoint_name).await);
                     }
+                    reply.await
                 }
-                msg = rx.recv() => {
-                    match msg {
-                        Ok(m) => RaceResult::Message(Box::new(m)),
-                        Err(e) => RaceResult::RecvError(e.to_string()),
-                    }
-                }
+                result = reply.as_mut() => result,
             }
         }
-        _ => match rx.recv().await {
-            Ok(msg) => RaceResult::Message(Box::new(msg)),
-            Err(e) => RaceResult::RecvError(e.to_string()),
-        },
+        None => reply.await,
     };
 
-    match race_result {
-        RaceResult::Message(boxed) => {
-            let PythonMessage {
-                kind,
-                message,
-                refs,
-            } = *boxed;
-            match kind {
-                PythonMessageKind::Result { .. } => Ok(Reply::Value(message, refs)),
-                PythonMessageKind::Exception { .. } => Ok(Reply::Exception(message, refs)),
-                other => Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "unexpected message kind {:?}",
-                    other
-                ))),
-            }
-        }
-        RaceResult::RecvError(e) => Err(pyo3::exceptions::PyEOFError::new_err(format!(
-            "Port closed: {}",
-            e
+    let PythonMessage {
+        kind,
+        message,
+        refs,
+    } = received
+        .map_err(|error| pyo3::exceptions::PyEOFError::new_err(format!("Port closed: {error}")))?;
+    match kind {
+        PythonMessageKind::Result { .. } => Ok(Reply::Value(message, refs)),
+        PythonMessageKind::Exception { .. } => Ok(Reply::Exception(message, refs)),
+        other => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "unexpected message kind {:?}",
+            other
         ))),
-        RaceResult::SupervisionError(err) => {
-            Err(supervision_error_to_pyerr(err, qualified_endpoint_name).await)
-        }
     }
 }
 
@@ -798,7 +772,7 @@ async fn collect_valuemesh(
 /// guards at raw publication, while native callers retain them through unpickling.
 /// Remote exceptions are rebuilt here and never enter the raw carrier.
 async fn collect_endpoint_reply(
-    mut receiver: PortReceiver<PythonMessage>,
+    reply: impl Future<Output = Result<PythonMessage, MailboxError>>,
     attrs: Arc<EndpointAttrs>,
     supervision_monitor: Option<Arc<dyn Supervisable>>,
     instance: Instance<PythonActor>,
@@ -812,7 +786,7 @@ async fn collect_endpoint_reply(
     let record_guard = RecordEndpointGuard::new(start, attrs, adverb);
 
     let collected = collect_value(
-        &mut receiver,
+        reply,
         &supervision_monitor,
         &instance,
         &qualified_endpoint_name,
@@ -908,7 +882,7 @@ impl PyValueStream {
             let mut rx_guard = receiver.lock().await;
 
             let collected = collect_value(
-                &mut rx_guard,
+                rx_guard.recv(),
                 &supervision_monitor,
                 &instance,
                 &qualified_endpoint_name,
@@ -1108,13 +1082,17 @@ pub(crate) trait Endpoint {
         (PythonPortRef { inner: p.bind() }, receiver)
     }
 
-    fn open_reduce_response_port(
+    fn open_call_response_port(
         &self,
         instance: &Instance<PythonActor>,
+        num_ranks: usize,
     ) -> (PythonOncePortRef, OncePortReceiver<PythonMessage>) {
-        let (p, receiver) = instance
-            .mailbox_for_py()
-            .open_reduce_port(PythonResponseMessageAccumulator);
+        let mailbox = instance.mailbox_for_py();
+        let (p, receiver) = if num_ranks == 1 {
+            mailbox.open_once_port()
+        } else {
+            mailbox.open_reduce_port(PythonResponseMessageAccumulator)
+        };
         (PythonOncePortRef::from(p.bind()), receiver)
     }
 
@@ -1139,7 +1117,7 @@ pub(crate) trait Endpoint {
 
         let extent = self.get_extent(py)?;
         let attrs = self.metric_attrs().clone();
-        let (port_ref, receiver) = self.open_reduce_response_port(&instance);
+        let (port_ref, receiver) = self.open_call_response_port(&instance, extent.num_ranks());
 
         let supervision_monitor = self.get_supervision_monitor();
         let qualified_endpoint_name = self.get_qualified_name();
@@ -1235,14 +1213,26 @@ pub(crate) trait Endpoint {
         let instance = caller.instance(py)?;
         let correlation_id: u64 = fastrand::u64(..);
         let span_guard = self.enter_endpoint_span(adverb, instance.self_addr(), correlation_id);
-        let (port_ref, receiver) = self.open_response_port(&instance);
+        let (port_ref, reply) = match selection {
+            AllOrChoose::All => {
+                let (port, receiver) = self.open_call_response_port(&instance, 1);
+                (EitherPortRef::Once(port), Either::Left(receiver.recv()))
+            }
+            AllOrChoose::Choose => {
+                let (port, mut receiver) = self.open_response_port(&instance);
+                (
+                    EitherPortRef::Unbounded(port),
+                    Either::Right(async move { receiver.recv().await }),
+                )
+            }
+        };
 
         let caller_headers = self.build_operation_context_headers(adverb);
         self.send_message_with_headers(
             py,
             args,
             kwargs,
-            Some(EitherPortRef::Unbounded(port_ref)),
+            Some(port_ref),
             selection,
             &instance,
             caller_headers,
@@ -1250,7 +1240,7 @@ pub(crate) trait Endpoint {
         )?;
 
         Ok(collect_endpoint_reply(
-            receiver,
+            reply,
             self.metric_attrs().clone(),
             self.get_supervision_monitor(),
             instance.clone_for_py(),
@@ -2698,66 +2688,57 @@ mod tests {
         let endpoint = RecordingCallEndpoint::new(instance.clone_for_py());
         let retained = native_collector(&endpoint, adverb);
         assert_eq!(endpoint.submissions.load(Ordering::SeqCst), 1);
-        let retained_port = endpoint.take_recorded_port();
-        match retained_port {
-            EitherPortRef::Once(PythonOncePortRef { inner: Some(port) }) => {
-                let (return_handle, _return_receiver) = instance
-                    .mailbox_for_py()
-                    .open_port::<Undeliverable<MessageEnvelope>>();
-                instance
-                    .mailbox_for_py()
-                    .serialize_and_send_once(port, result_message(Some(0)), return_handle)
-                    .expect("the retained call reply should serialize");
-                let collected = tokio::time::timeout(WAIT, retained)
-                    .await
-                    .expect("the retained call should finish")
-                    .expect("the retained call should collect its reply");
-                monarch_with_gil_blocking(GilSite::Test, |py| {
-                    collected
-                        .extract::<Py<PyValueMesh>>(py)
-                        .expect("call should return a ValueMesh");
-                });
-            }
-            EitherPortRef::Unbounded(port) => {
-                // An unexpected message produces a specific error before unpickling.
-                // That exact error proves this reply reached the retained collector.
-                let (reply, expected_error) = unexpected_message("native call_one reply");
-                port.inner.post(&instance, reply);
-                let error = tokio::time::timeout(WAIT, retained)
-                    .await
-                    .expect("the retained call_one should finish")
-                    .expect_err("the unexpected reply kind should fail collection");
-                assert_message_error(error, &expected_error);
-            }
-            _ => panic!("the recorded response port should be populated"),
+        let EitherPortRef::Once(PythonOncePortRef { inner: Some(port) }) =
+            endpoint.take_recorded_port()
+        else {
+            panic!("a singleton call or call_one should use a one-shot port");
+        };
+        assert!(port.reducer_spec().is_none());
+        let (reply, expected_error) = if matches!(adverb, EndpointAdverb::Call) {
+            (result_message(Some(0)), None)
+        } else {
+            let (reply, error) = unexpected_message("native call_one reply");
+            (reply, Some(error))
+        };
+        let (return_handle, _return_receiver) = instance
+            .mailbox_for_py()
+            .open_port::<Undeliverable<MessageEnvelope>>();
+        instance
+            .mailbox_for_py()
+            .serialize_and_send_once(port, reply, return_handle)
+            .expect("the retained reply should serialize");
+        let collected = tokio::time::timeout(WAIT, retained)
+            .await
+            .expect("the retained collector should finish");
+        if let Some(expected_error) = expected_error {
+            let error = collected.expect_err("the unexpected reply kind should fail collection");
+            assert_message_error(error, &expected_error);
+        } else {
+            let collected = collected.expect("call should collect its reply");
+            monarch_with_gil_blocking(GilSite::Test, |py| {
+                collected
+                    .extract::<Py<PyValueMesh>>(py)
+                    .expect("call should return a ValueMesh");
+            });
         }
 
         let discarded = native_collector(&endpoint, adverb);
         assert_eq!(endpoint.submissions.load(Ordering::SeqCst), 2);
-        let dropped_port = endpoint.take_recorded_port();
+        let EitherPortRef::Once(PythonOncePortRef {
+            inner: Some(dropped_port),
+        }) = endpoint.take_recorded_port()
+        else {
+            panic!("the second request should use a one-shot port");
+        };
+        let dropped_destination = dropped_port.port_addr().clone();
         drop(discarded);
         let (return_handle, mut return_receiver) = instance
             .mailbox_for_py()
             .open_port::<Undeliverable<MessageEnvelope>>();
-        let dropped_destination = match dropped_port {
-            EitherPortRef::Once(PythonOncePortRef { inner: Some(port) }) => {
-                let destination = port.port_addr().clone();
-                instance
-                    .mailbox_for_py()
-                    .serialize_and_send_once(port, result_message(Some(0)), return_handle)
-                    .expect("the discarded call reply should serialize");
-                destination
-            }
-            EitherPortRef::Unbounded(port) => {
-                let destination = port.inner.port_addr().clone();
-                instance
-                    .mailbox_for_py()
-                    .serialize_and_send(&port.inner, result_message(None), return_handle)
-                    .expect("the discarded call_one reply should serialize");
-                destination
-            }
-            _ => panic!("the recorded response port should be populated"),
-        };
+        instance
+            .mailbox_for_py()
+            .serialize_and_send_once(dropped_port, result_message(Some(0)), return_handle)
+            .expect("the discarded reply should serialize");
         let undeliverable = tokio::time::timeout(WAIT, return_receiver.recv())
             .await
             .expect("the dropped port must report delivery failure within the deadline")
@@ -2833,7 +2814,9 @@ mod tests {
             .mailbox_for_py()
             .open_port::<Undeliverable<MessageEnvelope>>();
         match retained_port {
-            EitherPortRef::Once(PythonOncePortRef { inner: Some(port) }) => {
+            EitherPortRef::Once(PythonOncePortRef { inner: Some(port) })
+                if matches!(adverb, EndpointAdverb::Call) =>
+            {
                 instance
                     .mailbox_for_py()
                     .serialize_and_send_once(port, result_message(Some(0)), return_handle)
@@ -2847,15 +2830,15 @@ mod tests {
                         .expect("call should return a ValueMesh");
                 });
             }
-            EitherPortRef::Unbounded(port) => {
+            mut port => {
                 let (reply, expected_error) = unexpected_message("eager single reply");
-                port.inner.post(&instance, reply);
+                port.post(&instance, reply)
+                    .expect("the scalar reply port should accept a message");
                 let error = poll_reply(&retained)
                     .await
                     .expect_err("the unexpected reply kind should fail collection");
                 assert_message_error(error, &expected_error);
             }
-            _ => panic!("the recorded response port should be populated"),
         }
 
         let discarded = call_observer(&endpoint, adverb);

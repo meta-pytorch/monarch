@@ -811,10 +811,7 @@ impl<A: Referable> DataActorMeshRef<A> {
         // TODO: Fix cast-domain routing for multiple nonterminal hops on one
         // proc before supporting co-located DataActorMeshRef members (D119701912).
         self.cast_domain
-            .ensure_materialized(cx, &headers)
-            .and_then(|domain| {
-                domain.cast_with_return_undeliverable(cx, headers, message, return_undeliverable)
-            })
+            .cast(cx, headers, message, return_undeliverable)
             .map_err(Error::Other)
     }
 
@@ -1630,6 +1627,24 @@ impl ActorMeshCastDomain {
         Ok(cast_domain)
     }
 
+    fn cast<M: RemoteMessage>(
+        &self,
+        cx: &impl context::Actor,
+        headers: Flattrs,
+        message: M,
+        return_undeliverable: bool,
+    ) -> anyhow::Result<()> {
+        if self.region().num_ranks() == 1 {
+            let destination = self
+                .destinations
+                .get(0)
+                .expect("a singleton cast domain has a destination");
+            return destination.cast(cx, headers, message, return_undeliverable);
+        }
+        self.ensure_materialized(cx, &headers)?
+            .cast_with_return_undeliverable(cx, headers, message, return_undeliverable)
+    }
+
     fn region(&self) -> &Region {
         self.destinations.region()
     }
@@ -1834,9 +1849,7 @@ impl<A: Referable> ManagedActorMeshRef<A> {
         headers.set(crate::casting::CAST_ACTOR_MESH_ID, self.id.clone());
 
         self.cast_domain
-            .ensure_materialized(cx, &headers)
-            .map_err(|e| Error::CastingError(self.id.clone(), e))?
-            .cast_with_return_undeliverable(cx, headers, message, return_undeliverable)
+            .cast(cx, headers, message, return_undeliverable)
             .map_err(|e| Error::CastingError(self.id.clone(), e))
     }
 
@@ -2390,6 +2403,7 @@ mod tests {
     use hyperactor::actor::ActorErrorKind;
     use hyperactor::actor::ActorStatus;
     use hyperactor::channel::ChannelAddr;
+    use hyperactor::context::Actor as _;
     use hyperactor::context::Mailbox as _;
     use hyperactor::id::Label;
     use hyperactor::mailbox;
@@ -3721,6 +3735,61 @@ mod tests {
         assert_eq!(all_ranks, HashSet::from([0, 1]));
 
         let _ = host_mesh.shutdown(instance).await;
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_singleton_cast_splits_reply_without_materializing_domain() {
+        let proc = Proc::isolated();
+        let client = proc.client("client");
+        let handle = proc.spawn(testactor::TestActor);
+        let actor = handle.bind::<testactor::TestActor>();
+        let region: Region = extent!(rank = 1).into();
+        let meshes = [
+            ActorMeshRef::try_new_data(
+                ActorMeshId::singleton(Label::strip("data")),
+                region.clone(),
+                vec![actor.clone()],
+            )
+            .unwrap(),
+            ActorMeshRef::new_managed(
+                ActorMeshId::singleton(Label::strip("managed")),
+                None,
+                region.clone(),
+                None,
+                Arc::new(ValueMesh::new(region, vec![actor.actor_addr().clone()]).unwrap()),
+            ),
+        ];
+
+        for mesh in meshes {
+            let (reply, mut receiver) = client.open_port();
+            let reply = reply.bind();
+            mesh.cast(
+                &client,
+                testactor::GetResourceRank {
+                    rank: resource::Rank::default(),
+                    reply: reply.clone(),
+                },
+            )
+            .unwrap();
+
+            let (point, rank) = receiver.recv().await.unwrap();
+            assert_eq!(point, mesh.extent().point_of_rank(0).unwrap());
+            assert_eq!(rank, Some(0));
+            assert_eq!(
+                client.instance().sequencer().last_sent(reply.port_addr()),
+                Some(1),
+                "the caller's split port should forward the reply"
+            );
+
+            let domain = match &mesh {
+                ActorMeshRef::Managed(mesh) => &mesh.cast_domain,
+                ActorMeshRef::Data(mesh) => &mesh.cast_domain,
+            };
+            assert!(matches!(
+                domain.cast_domain.entry(&client),
+                hyperactor::actor_local::Entry::Vacant(_)
+            ));
+        }
     }
 
     #[async_timed_test(timeout_secs = 60)]

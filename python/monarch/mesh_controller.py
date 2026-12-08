@@ -388,7 +388,7 @@ class MeshClient(Client):
             # method annotation is a lie to make Client happy
             port_ref, slice = cast("Tuple[PortRef | OncePortRef, NDSlice]", future)
             response_port = (port_ref.port_id, slice)
-            accumulate = isinstance(port_ref, OncePortRef)
+            accumulate = isinstance(port_ref, OncePortRef) and len(slice) != 1
         self._mesh_controller.node(
             seq, defs, uses, response_port, tracebacks, accumulate
         )

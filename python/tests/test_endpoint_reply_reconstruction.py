@@ -133,6 +133,15 @@ class _MeshArgumentError(ValueError):
 
 class _ReplyActor(Actor):
     @endpoint
+    def remember(self, value: int) -> None:
+        self.remembered = value
+
+    @endpoint
+    def send_through_argument(self, port: Port[int]) -> tuple[str, int]:
+        port.send(self.remembered)
+        return repr(port._port_ref), context().message_rank.size("rank")
+
+    @endpoint
     def reply(self, behavior: str) -> Any:
         return _SerializedProbe(behavior)
 
@@ -503,6 +512,22 @@ def ranked_reply_actor() -> Iterator[Any]:
     finally:
         _probe_state().release.set()
         mesh.stop().get(timeout=30)
+
+
+@pytest.mark.timeout(90)
+def test_call_one_preserves_cast_order_and_port_arguments(
+    ranked_reply_actor: Any,
+) -> None:
+    sender, receiver = Channel[int].open()
+    ranked_reply_actor.remember.broadcast(73)
+    singleton = ranked_reply_actor.slice(rank=slice(1, 2))
+
+    forwarded_port, rank_size = singleton.send_through_argument.call_one(sender).get(
+        timeout=20
+    )
+    assert forwarded_port == repr(sender._port_ref)
+    assert rank_size == 1
+    assert receiver.recv().get(timeout=10) == 73
 
 
 @pytest.mark.timeout(90)

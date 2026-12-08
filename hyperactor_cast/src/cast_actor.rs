@@ -721,6 +721,40 @@ impl CastDestination {
     pub fn actor(&self) -> &ActorAddr {
         &self.actor
     }
+
+    /// Cast to this destination with the port and rank bindings of a one-rank domain.
+    pub fn cast<M: Serialize + Named>(
+        &self,
+        cx: &impl context::Actor,
+        headers: Flattrs,
+        message: M,
+        return_undeliverable: bool,
+    ) -> Result<()> {
+        let mut data = wirevalue::Any::<wirevalue::encoding::Multipart>::serialize(&message)?;
+        split_ports(
+            cx,
+            &mut data,
+            SplitFanout {
+                peer_count: 1,
+                num_destinations: 1,
+            },
+        )?;
+        deliver_to_destination(
+            cx,
+            CastDelivery {
+                sender: cx.mailbox().actor_addr(),
+                port: DeliveryPort::Handler {
+                    port: M::port(),
+                    sequence: None,
+                },
+                headers,
+                return_undeliverable,
+            },
+            self,
+            data,
+            &ForwardLineage::default().through(&self.actor),
+        )
+    }
 }
 
 /// One relay in a cast routing tree and the destinations it delivers locally.
@@ -1283,17 +1317,16 @@ impl Handler<CastMessage> for CastActor {
 struct CastDelivery<'a> {
     sender: &'a ActorAddr,
     port: DeliveryPort,
-    headers: &'a Flattrs,
+    headers: Flattrs,
     return_undeliverable: bool,
 }
 
 /// The port that one destination receives a cast on.
 enum DeliveryPort {
-    /// A handler port, with the destination's sequence number for this cast.
+    /// A handler port, with a sequence assigned in advance for a routed cast.
     Handler {
         port: u64,
-        session_id: Uuid,
-        seq: u64,
+        sequence: Option<(Uuid, u64)>,
     },
     /// A control port, reached directly.
     Control(ControlPort),
@@ -1304,7 +1337,7 @@ enum DeliveryPort {
 // `monarch/python/benches/`.
 fn deliver_to_destination(
     cx: &impl context::Actor,
-    delivery: &CastDelivery<'_>,
+    delivery: CastDelivery<'_>,
     destination: &CastDestination,
     mut data: wirevalue::Any<wirevalue::encoding::Multipart>,
     lineage: &ForwardLineage,
@@ -1318,18 +1351,18 @@ fn deliver_to_destination(
         },
     )?;
 
-    let mut headers = delivery.headers.clone();
+    let mut headers = delivery.headers;
     headers.set(CAST_POINT, destination.point_in_domain.clone());
     headers.set(CAST_ORIGINATING_SENDER, delivery.sender.clone());
     let (dest, seq_info) = match delivery.port {
-        DeliveryPort::Handler {
-            port,
-            session_id,
-            seq,
-        } => (
-            destination.actor.port_addr(Port::handler_id(port, None)),
-            SeqInfo::Session { session_id, seq },
-        ),
+        DeliveryPort::Handler { port, sequence } => {
+            let dest = destination.actor.port_addr(Port::handler_id(port, None));
+            let seq_info = sequence.map_or_else(
+                || cx.instance().sequencer().assign_seq(&dest),
+                |(session_id, seq)| SeqInfo::Session { session_id, seq },
+            );
+            (dest, seq_info)
+        }
         DeliveryPort::Control(port) => (
             destination.actor.port_addr(Port::control(port)),
             SeqInfo::Direct,
@@ -1431,20 +1464,22 @@ impl CastTree {
                     seqs,
                 } => DeliveryPort::Handler {
                     port: *port,
-                    session_id: *session_id,
-                    seq: *seqs
-                        .get(ordinal)
-                        .expect("checked: the subtree covers every local destination"),
+                    sequence: Some((
+                        *session_id,
+                        *seqs
+                            .get(ordinal)
+                            .expect("checked: the subtree covers every local destination"),
+                    )),
                 },
                 CastTarget::Control { port, .. } => DeliveryPort::Control(*port),
             };
 
             deliver_to_destination(
                 cx,
-                &CastDelivery {
+                CastDelivery {
                     sender: &message.sender,
                     port,
-                    headers: &message.headers,
+                    headers: message.headers.clone(),
                     return_undeliverable: message.return_undeliverable,
                 },
                 destination,
