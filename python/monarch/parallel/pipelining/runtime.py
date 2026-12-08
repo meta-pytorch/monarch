@@ -199,6 +199,7 @@ def get_parameter(
     raise AttributeError(
         f"Module '{module.__class__.__name__}' has no attribute '{param_name}'"
     )
+    # pyrefly: ignore [unreachable]
     return param
 
 
