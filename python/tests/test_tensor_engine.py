@@ -103,6 +103,21 @@ def test_actor_with_tensors() -> None:
         assert x.forward.call(y).get(timeout=5).item(gpus=0).item() == 2
 
 
+@needs_tensor_engine
+def test_remote_singleton_call_one_returns_scalar() -> None:
+    @remote(propagate=lambda value: value)
+    def increment(value: int) -> int:
+        return value + 1
+
+    pm = this_host().spawn_procs(per_host={"gpus": 1})
+    try:
+        with pm.activate():
+            assert increment.call_one(72).get(timeout=20) == 73
+            assert increment.call(72).get(timeout=20).get(0) == 73
+    finally:
+        pm.stop().get(timeout=20)
+
+
 class Counter(Actor):
     def __init__(self):
         super().__init__()
