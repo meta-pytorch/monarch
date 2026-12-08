@@ -4849,6 +4849,30 @@ mod tests {
         // assert_matches!(err.kind(), MailboxSenderErrorKind::Closed);
     }
 
+    #[tokio::test]
+    async fn test_single_reply_does_not_store_sequence_key() {
+        let proc = Proc::isolated();
+        let sender = proc.client("sender");
+        let receiver = proc.client("receiver");
+
+        let (port, response) = receiver.open_once_port::<u64>();
+        let reply = port.bind().with_one_reply_per_sender();
+        let destination = reply.port_addr().clone();
+        let serialized =
+            wirevalue::Any::<wirevalue::encoding::Multipart>::serialize(&reply).unwrap();
+        let reply: OncePortRef<u64> = serialized.deserialized().unwrap();
+        reply.post(&sender, 123);
+        assert_eq!(response.recv().await.unwrap(), 123);
+        assert_eq!(sender.sequencer().last_sent(&destination), None);
+
+        let (port, response) = receiver.open_once_port::<u64>();
+        let reply = port.bind();
+        let destination = reply.port_addr().clone();
+        reply.post(&sender, 456);
+        assert_eq!(response.recv().await.unwrap(), 456);
+        assert_eq!(sender.sequencer().last_sent(&destination), Some(1));
+    }
+
     #[cfg(any())]
     #[tokio::test]
     async fn test_mailbox_receiver_drop() {

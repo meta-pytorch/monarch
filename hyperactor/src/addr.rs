@@ -597,6 +597,7 @@ impl PortAddr {
             reducer_spec,
             reducer_mode,
             return_undeliverable,
+            crate::context::SeqInfoPolicy::AssignNew,
         )
     }
 }

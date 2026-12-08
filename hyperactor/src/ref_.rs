@@ -32,6 +32,7 @@ use crate::RemoteEndpoint;
 use crate::RemoteHandles;
 use crate::RemoteMessage;
 use crate::accum::IdleFlushReducerOpts;
+use crate::accum::ReducerMode;
 use crate::accum::ReducerSpec;
 use crate::accum::StreamingReducerOpts;
 use crate::actor::Binds;
@@ -716,6 +717,7 @@ pub struct OncePortRef<M> {
     reducer_spec: Option<ReducerSpec>,
     return_undeliverable: bool,
     unsplit: bool,
+    one_reply_per_sender: bool,
     phantom: PhantomData<M>,
 }
 
@@ -726,6 +728,7 @@ pub struct OncePortRefRepr {
     reducer_spec: Option<ReducerSpec>,
     return_undeliverable: bool,
     unsplit: bool,
+    one_reply_per_sender: bool,
 }
 
 impl OncePortRefRepr {
@@ -753,6 +756,17 @@ impl OncePortRefRepr {
     pub fn update_port_addr(&mut self, port_addr: PortAddr) {
         self.port_addr = port_addr;
     }
+
+    /// Split a one-shot reducer at this hop, preserving its reply sequencing policy.
+    pub fn split(&self, cx: &impl context::Actor, expected: usize) -> anyhow::Result<PortAddr> {
+        cx.split(
+            self.port_addr.clone(),
+            self.reducer_spec.clone(),
+            ReducerMode::Once(expected),
+            true,
+            context::SeqInfoPolicy::for_reply(self.one_reply_per_sender),
+        )
+    }
 }
 
 impl<M> TryFrom<&OncePortRef<M>> for OncePortRefRepr {
@@ -764,6 +778,7 @@ impl<M> TryFrom<&OncePortRef<M>> for OncePortRefRepr {
             reducer_spec: port_ref.reducer_spec.clone(),
             return_undeliverable: port_ref.return_undeliverable,
             unsplit: port_ref.unsplit,
+            one_reply_per_sender: port_ref.one_reply_per_sender,
         })
     }
 }
@@ -777,6 +792,7 @@ impl<M> TryFrom<OncePortRefRepr> for OncePortRef<M> {
             reducer_spec: repr.reducer_spec,
             return_undeliverable: repr.return_undeliverable,
             unsplit: repr.unsplit,
+            one_reply_per_sender: repr.one_reply_per_sender,
             phantom: PhantomData,
         })
     }
@@ -796,6 +812,7 @@ impl<M: RemoteMessage> OncePortRef<M> {
             reducer_spec: None,
             return_undeliverable: true,
             unsplit: false,
+            one_reply_per_sender: false,
             phantom: PhantomData,
         }
     }
@@ -808,6 +825,7 @@ impl<M: RemoteMessage> OncePortRef<M> {
             reducer_spec,
             return_undeliverable: true,
             unsplit: false,
+            one_reply_per_sender: false,
             phantom: PhantomData,
         }
     }
@@ -815,6 +833,13 @@ impl<M: RemoteMessage> OncePortRef<M> {
     /// Prevents the port from being split.
     pub fn unsplit(mut self) -> Self {
         self.unsplit = true;
+        self
+    }
+
+    /// Omit sender-side sequence tracking for a fresh reply port. Each sender
+    /// must contribute at most one reply to this port, including through aliases.
+    pub fn with_one_reply_per_sender(mut self) -> Self {
+        self.one_reply_per_sender = true;
         self
     }
 
@@ -893,7 +918,7 @@ where
             headers,
             serialized,
             self.return_undeliverable,
-            context::SeqInfoPolicy::AssignNew,
+            context::SeqInfoPolicy::for_reply(self.one_reply_per_sender),
         );
     }
 }
@@ -905,6 +930,7 @@ impl<M: RemoteMessage> Clone for OncePortRef<M> {
             reducer_spec: self.reducer_spec.clone(),
             return_undeliverable: self.return_undeliverable,
             unsplit: self.unsplit,
+            one_reply_per_sender: self.one_reply_per_sender,
             phantom: PhantomData,
         }
     }

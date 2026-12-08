@@ -1129,12 +1129,7 @@ fn split_ports(
             return Ok(());
         }
 
-        let split = port.port_addr().split(
-            cx,
-            port.reducer_spec().clone(),
-            ReducerMode::Once(fanout.peer_count),
-            true,
-        )?;
+        let split = port.split(cx, fanout.peer_count)?;
 
         #[cfg(test)]
         {
@@ -4343,8 +4338,9 @@ mod tests {
 
         let (reply_handle, reply_rx) = context::Mailbox::mailbox(&test_mesh.client)
             .open_reduce_port(TestReplyCountsAccumulator);
-        let reply_ref = reply_handle.bind();
-        let split_port_recording = record_split_port_tree(reply_ref.port_addr().clone());
+        let reply_ref = reply_handle.bind().with_one_reply_per_sender();
+        let reply_addr = reply_ref.port_addr().clone();
+        let split_port_recording = record_split_port_tree(reply_addr.clone());
 
         // Cast a message with the reply port.
         root_domain
@@ -4370,6 +4366,7 @@ mod tests {
         let expected_counts: BTreeMap<String, u64> =
             (0..n).map(|i| (format!("proc_{i}"), 1)).collect();
         assert_eq!(reply_counts, expected_counts);
+        assert_eq!(test_mesh.client.sequencer().last_sent(&reply_addr), None);
 
         // Verify the split-port tree mirrors the CastActor forwarding tree.
         let rank_lookup = (0..n)
