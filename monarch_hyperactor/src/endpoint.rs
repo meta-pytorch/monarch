@@ -1074,6 +1074,10 @@ pub(crate) trait Endpoint {
         CallerContext::capture(py)
     }
 
+    fn choose_targets_one_actor(&self) -> bool {
+        true
+    }
+
     fn open_response_port(
         &self,
         instance: &Instance<PythonActor>,
@@ -1216,19 +1220,17 @@ pub(crate) trait Endpoint {
         let instance = caller.instance(py)?;
         let correlation_id: u64 = fastrand::u64(..);
         let span_guard = self.enter_endpoint_span(adverb, instance.self_addr(), correlation_id);
-        let (port_ref, reply) = match selection {
-            AllOrChoose::All => {
+        let (port_ref, reply) =
+            if matches!(selection, AllOrChoose::All) || self.choose_targets_one_actor() {
                 let (port, receiver) = self.open_call_response_port(&instance, 1);
                 (EitherPortRef::Once(port), Either::Left(receiver.recv()))
-            }
-            AllOrChoose::Choose => {
+            } else {
                 let (port, mut receiver) = self.open_response_port(&instance);
                 (
                     EitherPortRef::Unbounded(port),
                     Either::Right(async move { receiver.recv().await }),
                 )
-            }
-        };
+            };
 
         let caller_headers = self.build_operation_context_headers(adverb);
         self.send_message_with_headers(
@@ -1798,6 +1800,11 @@ pub struct Remote {
 }
 
 impl Endpoint for Remote {
+    fn choose_targets_one_actor(&self) -> bool {
+        // RemoteImpl sends to the full active tensor mesh for every selection.
+        false
+    }
+
     fn get_extent(&self, py: Python<'_>) -> PyResult<Extent> {
         let extent: PyExtent = self.inner.call_method0(py, "_get_extent")?.extract(py)?;
         Ok(extent.into())
@@ -2850,7 +2857,11 @@ mod tests {
             2,
             "the second operation should also be submitted before observation"
         );
-        let dropped_port = endpoint.take_recorded_port();
+        let EitherPortRef::Once(PythonOncePortRef { inner: Some(port) }) =
+            endpoint.take_recorded_port()
+        else {
+            panic!("a single-actor endpoint should use a one-shot reply port");
+        };
         monarch_with_gil_blocking(GilSite::Test, |_py| drop(discarded));
 
         let (consumed, mut acknowledgement) = tokio::sync::oneshot::channel();
@@ -2859,26 +2870,12 @@ mod tests {
             .mailbox_for_py()
             .open_port::<Undeliverable<MessageEnvelope>>();
         // Keep the return port connected until we check for a bounced reply.
-        // Each send consumes its own clone of the sender.
-        match dropped_port {
-            EitherPortRef::Once(PythonOncePortRef { inner: Some(port) }) => {
-                let mut reply = result_message(Some(0));
-                reply.message = payload;
-                instance
-                    .mailbox_for_py()
-                    .serialize_and_send_once(port, reply, return_handle.clone())
-                    .expect("the unobserved call reply should serialize");
-            }
-            EitherPortRef::Unbounded(port) => {
-                let mut reply = result_message(None);
-                reply.message = payload;
-                instance
-                    .mailbox_for_py()
-                    .serialize_and_send(&port.inner, reply, return_handle.clone())
-                    .expect("the unobserved single reply should serialize");
-            }
-            _ => panic!("the recorded response port should be populated"),
-        }
+        let mut reply = result_message(Some(0));
+        reply.message = payload;
+        instance
+            .mailbox_for_py()
+            .serialize_and_send_once(port, reply, return_handle.clone())
+            .expect("the unobserved reply should serialize");
         tokio::time::timeout(WAIT, async {
             loop {
                 tokio::select! {
