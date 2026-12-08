@@ -833,6 +833,7 @@ def test_start_worker_collector_stops_partially_started_proc_mesh(
 def test_ensure_open_requires_apply_id() -> None:
     tel = tc.Telemetry(TelemetryConfig())
     with pytest.raises(RuntimeError, match="apply_id"):
+        # pyrefly: ignore [invalid-cast]
         tel.ensure_open(cast(str, None))
 
 
