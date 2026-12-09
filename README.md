@@ -14,6 +14,7 @@
 <p>
   <a href="https://meta-pytorch.org/monarch/"><img alt="Docs" src="https://img.shields.io/badge/docs-meta--pytorch.org-ee4c2c?style=flat-square" /></a>
   <a href="https://pypi.org/project/torchmonarch/"><img alt="PyPI" src="https://img.shields.io/pypi/v/torchmonarch?style=flat-square&color=blue" /></a>
+  <a href="https://github.com/meta-pytorch/monarch/pkgs/container/monarch"><img alt="Docker" src="https://img.shields.io/badge/docker-ghcr.io-2496ed?style=flat-square&logo=docker&logoColor=white" /></a>
   <a href="https://pypi.org/project/torchmonarch/"><img alt="Python" src="https://img.shields.io/pypi/pyversions/torchmonarch?style=flat-square" /></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-BSD--3--Clause-green?style=flat-square" /></a>
 </p>
@@ -33,10 +34,28 @@
 
 ---
 
-| | |
-| :--- | :--- |
-| **Process Orchestration**<br />Orchestrate processes across thousands of CPUs and GPUs by defining [actors and meshes](https://meta-pytorch.org/monarch/stable/actors.html) with scalable multicast comms and native supervision trees that enable fine-grained fault recovery. | **Live Introspection**<br />Query live state with [built-in SQL](https://meta-pytorch.org/monarch/stable/distributed-telemetry.html), inspect meshes in the [dashboard](https://meta-pytorch.org/monarch/stable/monarch-dashboard.html) or [TUI](https://meta-pytorch.org/monarch/stable/admin-tui.html), [view worker logs centrally](https://meta-pytorch.org/monarch/stable/gather-mount.html), and capture `py-spy` or [Perfetto traces](https://meta-pytorch.org/monarch/stable/profiling.html) via CLIs & APIs. |
-| **Fast DevX**<br />Iterate faster with [DevX tooling](https://meta-pytorch.org/monarch/stable/devx.html); reuse hardware allocations, rapidly re-sync code changes via [remote mounts](https://meta-pytorch.org/monarch/stable/remote-mount.html), and leverage powerful [debugging](https://meta-pytorch.org/monarch/stable/observability.html). | **Batteries Included**<br />Fully portable FUSE filesystems ([remote](https://meta-pytorch.org/monarch/stable/remote-mount.html) and [gather mounts](https://meta-pytorch.org/monarch/stable/gather-mount.html)), cheap registration point-to-point/one-sided [RDMA](https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html#point-to-point-rdma) (CPU & GPU), [built-in metrics](https://meta-pytorch.org/monarch/stable/metrics.html), [profiling](https://meta-pytorch.org/monarch/stable/profiling.html), and more; works across schedulers with ease. |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Process Orchestration</strong><br />
+      Orchestrate processes across thousands of CPUs and GPUs by defining <a href="https://meta-pytorch.org/monarch/stable/actors.html">actors and meshes</a> with scalable multicast comms and native supervision trees that enable fine-grained fault recovery.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Live Introspection</strong><br />
+      Query live state with <a href="https://meta-pytorch.org/monarch/stable/distributed-telemetry.html">built-in SQL</a>, inspect meshes in the <a href="https://meta-pytorch.org/monarch/stable/monarch-dashboard.html">dashboard</a> or <a href="https://meta-pytorch.org/monarch/stable/admin-tui.html">TUI</a>, <a href="https://meta-pytorch.org/monarch/stable/gather-mount.html">view worker logs centrally</a>, and capture <code>py-spy</code> or <a href="https://meta-pytorch.org/monarch/stable/profiling.html">Perfetto traces</a> via CLIs &amp; APIs.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Fast DevX</strong><br />
+      Iterate faster with <a href="https://meta-pytorch.org/monarch/stable/devx.html">DevX tooling</a>; reuse hardware allocations, rapidly re-sync code changes via <a href="https://meta-pytorch.org/monarch/stable/remote-mount.html">remote mounts</a>, and leverage powerful <a href="https://meta-pytorch.org/monarch/stable/observability.html">debugging</a>.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Batteries Included</strong><br />
+      Fully portable FUSE filesystems (<a href="https://meta-pytorch.org/monarch/stable/remote-mount.html">remote</a> and <a href="https://meta-pytorch.org/monarch/stable/gather-mount.html">gather mounts</a>), cheap registration point-to-point/one-sided <a href="https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html#point-to-point-rdma">RDMA</a> (CPU &amp; GPU), <a href="https://meta-pytorch.org/monarch/stable/metrics.html">built-in metrics</a>, <a href="https://meta-pytorch.org/monarch/stable/profiling.html">profiling</a>, and more; works across schedulers with ease.
+    </td>
+  </tr>
+</table>
 
 ## Quick Start
 
