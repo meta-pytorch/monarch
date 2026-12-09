@@ -68,6 +68,7 @@ use tracing::Instrument;
 
 use super::*;
 use crate::RemoteMessage;
+use crate::channel::admission;
 
 pub mod duplex;
 mod framed;
@@ -187,9 +188,9 @@ async fn read_link_init<S: AsyncRead + Unpin>(stream: &mut S) -> Result<LinkInit
     })
 }
 
-/// Prepare an accepted byte stream for dispatch: optionally negotiate
-/// TLS for TLS transports, read the [`LinkInit`] header, and (when
-/// `expected_kind` is set) validate the client's [`ProtocolKind`].
+/// Prepare an accepted stream for dispatch. For TLS transports, complete
+/// the handshake and check peer admission before reading [`LinkInit`].
+/// If `expected_kind` is set, also check the client's [`ProtocolKind`].
 ///
 /// Shared by the simplex, duplex, and muxed accept loops so each
 /// `prepare` closure stays a thin wrapper over this function. Pass
@@ -208,6 +209,30 @@ pub(super) async fn prepare_accepted_stream(
             _ => meta::tls_acceptor(true)?,
         };
         let mut tls_stream = tls_acceptor.accept(stream).await?;
+        // ADM-1: the peer policy decides before any frame is read.
+        let chain = tls_stream
+            .get_ref()
+            .1
+            .peer_certificates()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        let ctx = admission::PeerCtx {
+            source: source.clone(),
+            dest: dest.clone(),
+        };
+        if let Err(rejected) = admission::admit_incoming(chain, ctx).await {
+            tracing::warn!(
+                peer = %source,
+                listener = %dest,
+                reason = %rejected,
+                "refused an incoming TLS connection"
+            );
+            return Err(anyhow::anyhow!(
+                "peer admission refused {}: {}",
+                source,
+                rejected
+            ));
+        }
         let link_init = read_link_init(&mut tls_stream)
             .await
             .map_err(|e| anyhow::anyhow!("LinkInit read failed from {}: {}", source, e))?;
@@ -1902,32 +1927,61 @@ pub(crate) mod meta {
         tls::server_config_from_bundle(&bundle, enforce_client_tls)
     }
 
+    /// Build the TLS configuration for MetaQUIC, [`try_tls_connector`], and
+    /// [`link`] when
+    /// [`META_TLS_PRESENT_TASK_CERT`](crate::config::META_TLS_PRESENT_TASK_CERT)
+    /// is off. Client authentication uses the certificate and key paths from
+    /// the Thrift environment when both are set.
     pub(super) fn client_config() -> Result<rustls::ClientConfig> {
-        Ok(if let Some(bundle) = get_client_pem_bundle() {
-            tls::client_config_from_bundle(&bundle)?
+        if let Some(bundle) = get_client_pem_bundle() {
+            tls::client_config_from_bundle(&bundle)
         } else {
             let ca_path = std::env::var_os(THRIFT_TLS_SRV_CA_PATH_ENV)
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(DEFAULT_SRV_CA_PATH));
             let ca_pem = Pem::File(ca_path);
-            tls::client_config_from_ca(&ca_pem)?
-        })
+            tls::client_config_from_ca(&ca_pem)
+        }
     }
 
-    /// Create a MetaTLS link to the given address.
+    /// Return the task's PEM bundle when
+    /// [`META_TLS_PRESENT_TASK_CERT`](crate::config::META_TLS_PRESENT_TASK_CERT)
+    /// is enabled. Inside a MAST task, `server.pem` holds the task's
+    /// certificate and private key. When the setting is off, return `None`
+    /// so `link` takes its client certificate and key from
+    /// `THRIFT_TLS_CL_CERT_PATH` and `THRIFT_TLS_CL_KEY_PATH`. If either is
+    /// unset, the connector does not send a client certificate.
+    ///
+    /// Keeping this separate from `link` lets unit tests check which PEM
+    /// file is selected without opening it to build a connector.
+    fn task_pem_bundle_for_link() -> Option<PemBundle> {
+        hyperactor_config::global::get(crate::config::META_TLS_PRESENT_TASK_CERT)
+            .then(get_server_pem_bundle)
+    }
+
+    /// Prepare a MetaTLS link to the given address. `TlsLink::next` opens
+    /// the connection using the connector built here.
     pub fn link(
         addr: TlsAddr,
         session_id: SessionId,
         stream_id: u8,
         kind: ProtocolKind,
     ) -> Result<tls::TlsLink, ClientError> {
-        let connector = tls_connector().map_err(|e| {
-            ClientError::Connect(
-                ChannelAddr::MetaTls(addr.clone()),
-                io::Error::other(e.to_string()),
-                "failed to create TLS connector".to_string(),
-            )
-        })?;
+        // The task certificate lets the receiving worker recognize a peer
+        // from the same MAST job.
+        let config = match task_pem_bundle_for_link() {
+            Some(bundle) => tls::client_config_from_bundle(&bundle),
+            None => client_config(),
+        };
+        let connector = config
+            .map(|config| TlsConnector::from(Arc::new(config)))
+            .map_err(|e| {
+                ClientError::Connect(
+                    ChannelAddr::MetaTls(addr.clone()),
+                    io::Error::other(e.to_string()),
+                    "failed to create TLS connector".to_string(),
+                )
+            })?;
         let TlsAddr { hostname, port } = addr;
         Ok(tls::TlsLink {
             hostname,
@@ -1938,6 +1992,33 @@ pub(crate) mod meta {
             stream_id,
             kind,
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use hyperactor_config::AttrValue;
+
+        use super::*;
+
+        /// With task credentials enabled, the selector returns the task's
+        /// PEM path for both the certificate and the private key.
+        #[test]
+        fn test_bundle_for_links_is_task_cert_when_set() {
+            let config = hyperactor_config::global::lock();
+            let _guard = config.override_key(crate::config::META_TLS_PRESENT_TASK_CERT, true);
+            let bundle = task_pem_bundle_for_link().expect("links get the task credential");
+            assert_eq!(bundle.cert.display(), DEFAULT_SERVER_PEM_PATH);
+            assert_eq!(bundle.key.display(), DEFAULT_SERVER_PEM_PATH);
+        }
+
+        /// With task credentials disabled, the selector returns `None`,
+        /// which tells `link` to use the usual client configuration.
+        #[test]
+        fn test_no_task_bundle_for_links_when_unset() {
+            let config = hyperactor_config::global::lock();
+            let _guard = config.override_key(crate::config::META_TLS_PRESENT_TASK_CERT, false);
+            assert!(task_pem_bundle_for_link().is_none());
+        }
     }
 }
 
@@ -2273,12 +2354,21 @@ pub(crate) mod tls {
 
     #[cfg(test)]
     mod tests {
+        use std::collections::HashMap;
+        use std::sync::OnceLock;
+
+        use async_trait::async_trait;
+        use rustls::pki_types::CertificateDer;
         use timed_test::async_timed_test;
 
         use super::*;
         use crate::channel::ChannelTx;
         use crate::channel::Rx;
         use crate::channel::Tx;
+        use crate::channel::admission::PeerCtx;
+        use crate::channel::admission::PeerPolicy;
+        use crate::channel::admission::Rejected;
+        use crate::channel::admission::set_peer_policy;
         use crate::channel::dial;
         use crate::channel::net::server;
         use crate::channel::serve;
@@ -2571,6 +2661,409 @@ u19txmtkiMEH+aNmekk=
 
             // Verify that we can create a TLS connector
             let _connector = super::tls_connector().expect("failed to create TLS connector");
+        }
+
+        // The admission tests run a real TLS listener on loopback. A test CA
+        // lets the client and listener verify each other's certificates.
+        // Each test chooses what its listener's policy will decide, then
+        // checks what the listener does with that decision.
+
+        /// A test CA, a certificate it signed for the loopback addresses,
+        /// and the matching private key, all in PEM format. The leaf can
+        /// authenticate either side of a TLS connection.
+        struct Material {
+            ca: String,
+            cert: String,
+            key: String,
+        }
+
+        type TestCa = rcgen::CertifiedIssuer<'static, rcgen::KeyPair>;
+
+        fn test_ca() -> TestCa {
+            let ca_key = rcgen::KeyPair::generate().unwrap();
+            let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            ca_params.key_usages = vec![
+                rcgen::KeyUsagePurpose::KeyCertSign,
+                rcgen::KeyUsagePurpose::CrlSign,
+            ];
+            rcgen::CertifiedIssuer::self_signed(ca_params, ca_key).unwrap()
+        }
+
+        fn material() -> Material {
+            material_from(&test_ca())
+        }
+
+        fn material_from(ca: &TestCa) -> Material {
+            let key = rcgen::KeyPair::generate().unwrap();
+            let mut params = rcgen::CertificateParams::new(vec![
+                "localhost".to_string(),
+                "127.0.0.1".to_string(),
+                "::1".to_string(),
+            ])
+            .unwrap();
+            params.extended_key_usages = vec![
+                rcgen::ExtendedKeyUsagePurpose::ServerAuth,
+                rcgen::ExtendedKeyUsagePurpose::ClientAuth,
+            ];
+            let cert = params.signed_by(&key, ca).unwrap();
+            Material {
+                ca: ca.pem(),
+                cert: cert.pem(),
+                key: key.serialize_pem(),
+            }
+        }
+
+        /// The process-wide policy shared by these tests. It uses the
+        /// accepting listener's address (`PeerCtx::dest`) to find each
+        /// test's policy. A listener with no entry gets an allow verdict.
+        #[derive(Default)]
+        struct ByListener(std::sync::Mutex<HashMap<ChannelAddr, Arc<dyn PeerPolicy>>>);
+
+        #[async_trait]
+        impl PeerPolicy for ByListener {
+            async fn admit(
+                &self,
+                chain: &[CertificateDer<'static>],
+                ctx: &PeerCtx,
+            ) -> Result<(), Rejected> {
+                let policy = self.0.lock().unwrap().get(&ctx.dest).cloned();
+                match policy {
+                    Some(policy) => policy.admit(chain, ctx).await,
+                    None => Ok(()),
+                }
+            }
+        }
+
+        /// The tests' handle to the same policy Hyperactor has registered.
+        /// Tests use it to add and remove entries for their listeners.
+        static BY_LISTENER: OnceLock<Arc<ByListener>> = OnceLock::new();
+
+        /// Keeps a test policy installed for one listener. Dropping the guard
+        /// removes that listener's entry so a later test can reuse the address.
+        struct ListenerPolicy(ChannelAddr);
+
+        impl Drop for ListenerPolicy {
+            fn drop(&mut self) {
+                if let Some(by_listener) = BY_LISTENER.get() {
+                    by_listener.0.lock().unwrap().remove(&self.0);
+                }
+            }
+        }
+
+        /// Install the shared test policy on the first call. On every call, add
+        /// `policy` for `listener`. Dropping the returned guard removes that rule.
+        fn policy_for(listener: &ChannelAddr, policy: Arc<dyn PeerPolicy>) -> ListenerPolicy {
+            // Hyperactor allows one policy registration per process.
+            let by_listener = BY_LISTENER.get_or_init(|| {
+                let by_listener = Arc::new(ByListener::default());
+                set_peer_policy(by_listener.clone())
+                    .expect("only these tests register a peer policy");
+                by_listener
+            });
+            by_listener
+                .0
+                .lock()
+                .unwrap()
+                .insert(listener.clone(), policy);
+            ListenerPolicy(listener.clone())
+        }
+
+        /// A test policy that records whether a peer reached admission and
+        /// which certificate the listener checked. A failed TLS handshake
+        /// also leaves the receiver empty, so the refusal test waits for this
+        /// record before checking that no message was delivered.
+        struct Recorder {
+            /// The allow or deny verdict to return on every call.
+            verdict: Result<(), Rejected>,
+            /// The peer's leaf certificate from each call, including retries.
+            leaves: std::sync::Mutex<Vec<CertificateDer<'static>>>,
+        }
+
+        impl Recorder {
+            fn new(verdict: Result<(), Rejected>) -> Arc<Self> {
+                Arc::new(Self {
+                    verdict,
+                    leaves: std::sync::Mutex::new(Vec::new()),
+                })
+            }
+
+            /// Return the peer certificate the listener passed to the policy
+            /// on its first call.
+            ///
+            /// The listener does the TLS handshake and checks admission in
+            /// another task. Give it up to ten seconds to record the
+            /// certificate. If the record is still empty, fail the test.
+            async fn until_asked(&self) -> CertificateDer<'static> {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        if let Some(leaf) = self.leaves.lock().unwrap().first().cloned() {
+                            return leaf;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("the policy was asked about the connection")
+            }
+        }
+
+        #[async_trait]
+        impl PeerPolicy for Recorder {
+            async fn admit(
+                &self,
+                chain: &[CertificateDer<'static>],
+                _ctx: &PeerCtx,
+            ) -> Result<(), Rejected> {
+                if let Some(leaf) = chain.first() {
+                    self.leaves.lock().unwrap().push(leaf.clone());
+                }
+                self.verdict.clone()
+            }
+        }
+
+        /// Decode the fixture's leaf certificate so it can be compared with
+        /// the DER bytes recorded by the policy.
+        fn leaf_der(cert_pem: &str) -> CertificateDer<'static> {
+            rustls_pemfile::certs(&mut cert_pem.as_bytes())
+                .next()
+                .expect("a certificate")
+                .expect("valid PEM")
+        }
+
+        /// Create a sender on the normal Hyperactor TLS channel path. The
+        /// ordering test uses a raw client so it can withhold `LinkInit`.
+        fn link_to(addr: &ChannelAddr) -> ChannelTx<u64> {
+            let ChannelAddr::Tls(addr) = addr else {
+                panic!("unexpected address type: {addr}");
+            };
+            super::super::spawn(
+                link(
+                    addr.clone(),
+                    SessionId::random(),
+                    0,
+                    super::super::ProtocolKind::Simplex,
+                )
+                .expect("failed to create link"),
+            )
+        }
+
+        /// ADM-1. The listener calls the policy, logs its refusal, and
+        /// delivers no message from the refused peer.
+        #[expect(
+            clippy::await_holding_invalid_type,
+            reason = "tracing_test::traced_test macro expansion holds tracing::span::Entered across awaits; can't be fixed in our code"
+        )]
+        #[tracing_test::traced_test]
+        #[tokio::test]
+        async fn test_tls_policy_refuses_before_first_frame() {
+            let _ = crypto_provider::default_provider().install_default();
+            let material = material();
+            let config = hyperactor_config::global::lock();
+            let _guard_cert =
+                config.override_key(TLS_CERT, Pem::Value(material.cert.clone().into_bytes()));
+            let _guard_key = config.override_key(TLS_KEY, Pem::Value(material.key.into_bytes()));
+            let _guard_ca = config.override_key(TLS_CA, Pem::Value(material.ca.into_bytes()));
+
+            let (local_addr, mut rx) =
+                server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                    .expect("failed to serve");
+            let policy = Recorder::new(Err(Rejected("not this peer".to_string())));
+            let _policy = policy_for(&local_addr, policy.clone());
+
+            let tx = link_to(&local_addr);
+            tx.post(42u64);
+
+            // Check that admission ran before checking the empty receiver.
+            // A connection that failed during TLS would also deliver nothing.
+            assert_eq!(policy.until_asked().await, leaf_der(&material.cert));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(500), rx.recv())
+                    .await
+                    .is_err(),
+                "no frame from a refused peer reaches the receiver"
+            );
+            // The accept task logs outside this test's span. Match our
+            // listener's address in the shared buffer.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let logged = {
+                        let buf = tracing_test::internal::global_buf().lock().unwrap();
+                        String::from_utf8_lossy(&buf).lines().any(|line| {
+                            line.contains("refused an incoming TLS connection")
+                                && line.contains(&format!("listener={local_addr}"))
+                        })
+                    };
+                    if logged {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the refusal is logged");
+        }
+
+        /// ADM-1. An allowed peer can send a channel message. The policy
+        /// records the leaf certificate it checked.
+        #[async_timed_test(timeout_secs = 30)]
+        async fn test_tls_policy_sees_peer_chain_and_admits() {
+            let _ = crypto_provider::default_provider().install_default();
+            let material = material();
+            let config = hyperactor_config::global::lock();
+            let _guard_cert =
+                config.override_key(TLS_CERT, Pem::Value(material.cert.clone().into_bytes()));
+            let _guard_key = config.override_key(TLS_KEY, Pem::Value(material.key.into_bytes()));
+            let _guard_ca = config.override_key(TLS_CA, Pem::Value(material.ca.into_bytes()));
+
+            let (local_addr, mut rx) =
+                server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                    .expect("failed to serve");
+            let policy = Recorder::new(Ok(()));
+            let _policy = policy_for(&local_addr, policy.clone());
+
+            let tx = link_to(&local_addr);
+            tx.post(42u64);
+
+            assert_eq!(rx.recv().await.expect("failed to receive"), 42u64);
+            assert_eq!(policy.until_asked().await, leaf_der(&material.cert));
+        }
+
+        /// ADM-1. The client completes TLS and sends no Monarch header
+        /// (`LinkInit`). The listener must still ask the policy whether to let
+        /// the client in. The test checks that the policy got the client's
+        /// certificate.
+        #[async_timed_test(timeout_secs = 30)]
+        async fn test_tls_policy_decides_before_link_init() {
+            let _ = crypto_provider::default_provider().install_default();
+            let ca = test_ca();
+            let server = material_from(&ca);
+            let client = material_from(&ca);
+            let config = hyperactor_config::global::lock();
+            let _guard_cert =
+                config.override_key(TLS_CERT, Pem::Value(server.cert.clone().into_bytes()));
+            let _guard_key = config.override_key(TLS_KEY, Pem::Value(server.key.into_bytes()));
+            let _guard_ca = config.override_key(TLS_CA, Pem::Value(server.ca.clone().into_bytes()));
+
+            let (local_addr, _rx) =
+                server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                    .expect("failed to serve");
+            let policy = Recorder::new(Err(Rejected("not this peer".to_string())));
+            let _policy = policy_for(&local_addr, policy.clone());
+
+            let _tls = raw_handshake(&local_addr, &server.ca, &client).await;
+
+            // The client has sent only TLS handshake data. The certificates
+            // are distinct, so we can tell which one the policy checked.
+            let asked_about = policy.until_asked().await;
+            assert_eq!(asked_about, leaf_der(&client.cert));
+            assert_ne!(
+                asked_about,
+                leaf_der(&server.cert),
+                "the policy saw the client's own certificate, not the server's"
+            );
+        }
+
+        /// Complete a TLS handshake with `listener` as a raw client
+        /// presenting `client`'s certificate, trusting `ca`. Nothing is
+        /// written after the handshake, so no `LinkInit` is sent. Panics
+        /// if the handshake hasn't finished within ten seconds.
+        async fn raw_handshake(
+            listener: &ChannelAddr,
+            ca: &str,
+            client: &Material,
+        ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(leaf_der(ca)).expect("the test CA");
+            let client_key = rustls_pemfile::private_key(&mut client.key.as_bytes())
+                .expect("valid PEM")
+                .expect("a private key");
+            let client_config = rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_client_auth_cert(vec![leaf_der(&client.cert)], client_key)
+                .expect("a client configuration");
+            let ChannelAddr::Tls(addr) = listener else {
+                panic!("unexpected address type: {listener}");
+            };
+            let handshake = async {
+                let tcp = tokio::net::TcpStream::connect(("localhost", addr.port))
+                    .await
+                    .expect("connected");
+                tokio_rustls::TlsConnector::from(Arc::new(client_config))
+                    .connect(
+                        rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+                        tcp,
+                    )
+                    .await
+                    .expect("the handshake completes")
+            };
+            tokio::time::timeout(Duration::from_secs(10), handshake)
+                .await
+                .expect("the handshake finished within ten seconds")
+        }
+
+        /// ADM-2. With a policy required and none registered, the listener
+        /// completes the TLS handshake and then refuses the connection,
+        /// logging why. The tests above register a policy for their own
+        /// process, so this one runs in a fresh process where none is
+        /// registered.
+        #[expect(
+            clippy::await_holding_invalid_type,
+            reason = "tracing_test::traced_test macro expansion holds tracing::span::Entered across awaits; can't be fixed in our code"
+        )]
+        #[tracing_test::traced_test]
+        #[tokio::test]
+        async fn test_tls_required_without_policy_refuses_after_handshake() {
+            crate::testing::process_assertion::assert_termination_within(
+                Duration::from_secs(60),
+                || async {
+                    let _ = crypto_provider::default_provider().install_default();
+                    let ca = test_ca();
+                    let server = material_from(&ca);
+                    let client = material_from(&ca);
+                    let config = hyperactor_config::global::lock();
+                    let _guard_cert =
+                        config.override_key(TLS_CERT, Pem::Value(server.cert.clone().into_bytes()));
+                    let _guard_key =
+                        config.override_key(TLS_KEY, Pem::Value(server.key.clone().into_bytes()));
+                    let _guard_ca =
+                        config.override_key(TLS_CA, Pem::Value(server.ca.clone().into_bytes()));
+                    let _required =
+                        config.override_key(crate::config::TLS_PEER_POLICY_REQUIRED, true);
+
+                    let (local_addr, _rx) =
+                        server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                            .expect("failed to serve");
+                    // The handshake succeeds, so a refusal below isn't a
+                    // failed handshake.
+                    let _tls = raw_handshake(&local_addr, &server.ca, &client).await;
+
+                    tokio::time::timeout(Duration::from_secs(10), async {
+                        loop {
+                            let logged = {
+                                let buf = tracing_test::internal::global_buf().lock().unwrap();
+                                String::from_utf8_lossy(&buf).lines().any(|line| {
+                                    line.contains("refused an incoming TLS connection")
+                                        && line.contains("no peer policy is registered")
+                                        && line.contains(&format!("listener={local_addr}"))
+                                })
+                            };
+                            if logged {
+                                return;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .expect("the listener refused the connection for want of a policy");
+                    // libtest never exits 17, so the parent sees it only
+                    // if this body ran to the end.
+                    std::process::exit(17);
+                },
+                17,
+            )
+            .await
+            .expect("the fresh process refused the connection");
         }
     }
 }

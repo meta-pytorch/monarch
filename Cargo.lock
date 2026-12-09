@@ -3950,6 +3950,7 @@ dependencies = [
  "proptest",
  "quinn",
  "rand 0.10.3",
+ "rcgen",
  "rustc-hash 2.1.3",
  "rustls 0.23.46",
  "rustls-pemfile",
