@@ -7,14 +7,14 @@
 """Helper program launched by `test_rendezvous.py` to test cross-process exchanges.
 
 This program starts a `Probe` actor, opens a rendezvous outside an actor, and
-serves the probe there, one connector at a time. Monarch's built-in client
+offers the probe there, one connector at a time. Monarch's built-in client
 actor owns the rendezvous; exiting this helper ends it. The test, running in
 another process, connects to the probe and calls its endpoints.
 
 Run as `rendezvous_owner DIR`, where `DIR` is the test's temporary directory.
 The helper writes the rendezvous address and the probe's region, one per line,
 to `DIR/address`, before any connector starts. It appends each connector's
-address to `DIR/peers`, as read from the reference its `serve` returns.
+address to `DIR/peers`, as read from the reference its `accept` returns.
 
 `exit` on stdin, or end of input, exits the helper process.
 """
@@ -27,7 +27,8 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
-from monarch._src.actor.rendezvous import open_rendezvous, RendezvousAddr, serve
+from monarch._src.actor import rendezvous
+from monarch._src.actor.rendezvous import RendezvousAddr
 from monarch.actor import Actor, context, endpoint, this_proc
 
 TResult = TypeVar("TResult")
@@ -93,7 +94,7 @@ def write(path: str, text: str) -> None:
         f.write(text)
 
 
-def serve_connectors(address: RendezvousAddr, probe: Probe, path: str) -> None:
+def accept_connectors(address: RendezvousAddr, probe: Probe, path: str) -> None:
     """Offer the probe to one connector at a time and record each one.
 
     Runs in this helper's background thread. Each connector offers its root
@@ -103,7 +104,7 @@ def serve_connectors(address: RendezvousAddr, probe: Probe, path: str) -> None:
     """
     root_client = Extent([], []).region
     while True:
-        connector = serve(address, Actor, actor=probe, region=root_client)
+        connector = rendezvous.accept(address, Actor, actor=probe, region=root_client)
         connector.initialized.get()
         with open(path, "a") as f:
             f.write(f"{connector.actor_addrs()[0]}\n")
@@ -113,9 +114,9 @@ def main() -> None:
     directory = sys.argv[1]
     probe = this_proc().spawn("probe", Probe)
     probe.initialized.get()
-    address = open_rendezvous()
+    address = rendezvous.open()
     threading.Thread(
-        target=serve_connectors,
+        target=accept_connectors,
         args=(address, probe, os.path.join(directory, "peers")),
         daemon=True,
     ).start()

@@ -34,7 +34,7 @@ use hyperactor_mesh::host_mesh::HostAgent;
 use hyperactor_mesh::host_mesh::HostMesh;
 use hyperactor_mesh::host_mesh::host_agent::AttachOffers;
 use hyperactor_mesh::mesh_id::HostMeshId;
-use hyperactor_remote::rendezvous::Served;
+use hyperactor_remote::rendezvous::Accepted;
 use monarch_types::MapPyErr;
 use pyo3::Bound;
 use pyo3::FromPyObject;
@@ -227,36 +227,36 @@ fn prepare_worker_loop(
         // calls `std::process::exit(0)` when it is true. Anything after it
         // only runs on the embedded (`exit_on_shutdown == false`) path.
         let stopped = shutdown.stop_and_join();
-        // Serve alongside shutdown, not as a detached task: when shutdown
-        // completes, the serving is dropped, so a serve waiting for its result
+        // Accept alongside shutdown, not as a detached task: when shutdown
+        // completes, the accepting is dropped, so an accept waiting for its result
         // never delays the return or the process exit.
         tokio::pin!(stopped);
         tokio::select! {
             () = &mut stopped => return Ok(()),
-            () = serve_attach(agent.bind::<HostAgent>(), offers, client) => {}
+            () = accept_attach(agent.bind::<HostAgent>(), offers, client) => {}
         }
         stopped.await;
         Ok(())
     })
 }
 
-/// Serve the host agent for attach, one offer at a time, and serve again as
+/// Offer the host agent for attach, one offer at a time, and accept again as
 /// each pairing commits, without waiting for that client's configuration
 /// (HM-5). So any number of clients can attach. Return once the
 /// agent's rendezvous has closed, when host shutdown begins.
-async fn serve_attach(agent: ActorRef<HostAgent>, offers: AttachOffers, client: Client) {
-    let (result, mut results) = client.open_port::<Served<ActorAddr>>();
+async fn accept_attach(agent: ActorRef<HostAgent>, offers: AttachOffers, client: Client) {
+    let (result, mut results) = client.open_port::<Accepted<ActorAddr>>();
     let result = result.bind();
     loop {
-        if let Err(error) = offers.serve(&client, agent.clone(), result.clone()) {
+        if let Err(error) = offers.accept(&client, agent.clone(), result.clone()) {
             tracing::info!(%error, "worker stopped offering its host for attach");
             return;
         }
         match results.recv().await {
-            Ok(Served::Paired { peer }) => {
+            Ok(Accepted::Paired { peer }) => {
                 tracing::info!(client = %peer, "a client paired with this worker's host");
             }
-            Ok(Served::Failed { reason }) => {
+            Ok(Accepted::Failed { reason }) => {
                 tracing::info!(reason, "worker stopped offering its host for attach");
                 return;
             }

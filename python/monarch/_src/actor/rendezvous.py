@@ -6,9 +6,9 @@
 
 r"""Exchange actor mesh references with another process through a rendezvous.
 
-`serve` and `connect` are a rendezvous-facilitated exchange of actor mesh
-references. A server calls `open_rendezvous()` and hands out the address it
-returns. Each `serve` offers a mesh reference at that address, and each
+`accept` and `connect` are a rendezvous-facilitated exchange of actor mesh
+references. A server calls `open()` and hands out the address it
+returns. Each `accept` offers a mesh reference at that address, and each
 `connect` asks for that reference while offering one of its own. Every call
 names the actor class it expects the other side's mesh to offer, which
 Python also uses to expose that mesh's endpoints, and the region it expects
@@ -41,8 +41,8 @@ which every actor class extends, and expects connectors to offer their own
 instances. Outside an actor, the caller's instance is the process's root
 client, whose region is the scalar region, `Extent([], []).region`.
 
-Each `serve` makes one offer that one matching connector can take. To accept
-another connector, call `serve` again at the same address.
+Each `accept` makes one offer that one matching connector can take. To accept
+another connector, call `accept` again at the same address.
 
 Use trusted addresses on a trusted network. Connected callers can invoke the
 offered actors' endpoints. If an endpoint executes a function supplied by a
@@ -71,12 +71,12 @@ address.
 from pathlib import Path
 
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
-from monarch._src.actor.rendezvous import open_rendezvous, serve
+from monarch._src.actor import rendezvous
 from monarch.actor import Actor
 
-address = open_rendezvous()
+address = rendezvous.open()
 Path("probe.address").write_text(f"{address}\n{probe.region}\n", encoding="utf-8")
-client: Actor = serve(
+client: Actor = rendezvous.accept(
     address, Actor, actor=probe, region=Extent([], []).region
 )
 client.initialized.get()
@@ -91,12 +91,12 @@ that region.
 from pathlib import Path
 
 from monarch._rust_bindings.monarch_hyperactor.shape import Region
-from monarch._src.actor.rendezvous import connect, RendezvousAddr
+from monarch._src.actor import rendezvous
 from monarch.actor import context
 
 address_text, region_text = Path("probe.address").read_text(encoding="utf-8").splitlines()
-address = RendezvousAddr.from_str(address_text)
-probe: Probe = connect(
+address = rendezvous.RendezvousAddr.from_str(address_text)
+probe: Probe = rendezvous.connect(
     address, Probe, actor=context().actor_instance, region=Region.from_str(region_text)
 )
 print(probe.snapshot.call_one().get())
@@ -138,19 +138,19 @@ def _received_shape(region: Region | OneRank) -> Shape:
     return region.as_shape()
 
 
-def open_rendezvous() -> RendezvousAddr:
+def open() -> RendezvousAddr:
     """Open a rendezvous owned by the calling actor and return its address.
 
-    Hand the address to connectors before the first `serve`. Use `str(address)`
+    Hand the address to connectors before the first `accept`. Use `str(address)`
     to share it as text and `RendezvousAddr.from_str` to read that text. The
     calling actor owns the rendezvous, or the process's root client outside
     an actor. Stopping that actor stops the rendezvous. A stopping or ended
     actor raises `RuntimeError`.
     """
-    return _rendezvous.open_rendezvous(context().actor_instance._as_rust())
+    return _rendezvous.open(context().actor_instance._as_rust())
 
 
-def serve(
+def accept(
     address: RendezvousAddr,
     Peer: type[T],
     *,
@@ -159,7 +159,7 @@ def serve(
 ) -> T:
     """Offer `actor` at `address` and return the connector's mesh, pending.
 
-    `address` must come from `open_rendezvous()` called by this same actor;
+    `address` must come from `open()` called by this same actor;
     any other address raises `ValueError`. `Peer` is the class Python uses
     to expose the connector's mesh's endpoints, and the connector's mesh must
     offer `Peer` or a subclass of it; a server that only wants to know who
@@ -185,9 +185,9 @@ def serve(
     that is neither a mesh nor an instance raises `TypeError`.
 
     A rendezvous that stopping has closed to new messages refuses the offer,
-    and `serve` raises `RuntimeError` here. The opener waits, for a bounded
-    time, for its rendezvous to stop before its `__cleanup__` runs, so a
-    `serve` from that cleanup usually gets this error. An offer accepted
+    and `accept` raises `RuntimeError` here. The opener waits, for a bounded
+    time, for its rendezvous to stop before its `__cleanup__` runs, so an
+    `accept` from that cleanup usually gets this error. An offer accepted
     just before the rendezvous closes can go unanswered, if the rendezvous
     stops before handling it.
     """
@@ -204,15 +204,15 @@ def serve(
             f"cannot offer a {type(actor).__name__}: offer a mesh, or "
             "`context().actor_instance` to offer the calling actor"
         )
-    inner = _rendezvous.serve(
+    inner = _rendezvous.accept(
         context().actor_instance._as_rust(), address, offered, region, Peer
     )
-    return cast(T, ActorMesh(interface, "served", inner, shape, None))
+    return cast(T, ActorMesh(interface, "accepted", inner, shape, None))
 
 
 def connect(
     address: RendezvousAddr,
-    Served: type[T],
+    Peer: type[T],
     *,
     actor: Actor | Instance,
     region: Region | OneRank,
@@ -220,8 +220,8 @@ def connect(
 ) -> T:
     """Ask for the mesh offered at `address`, offering `actor` in return.
 
-    `Served` is the class Python uses to expose the offered mesh's
-    endpoints, and the offered mesh must offer `Served` or a subclass of it.
+    `Peer` is the class Python uses to expose the offered mesh's
+    endpoints, and the offered mesh must offer `Peer` or a subclass of it.
     `region` is the complete region expected of the offered mesh, or
     `ONE_RANK` for one actor over any one-rank region, which arrives as one
     actor with the scalar shape. No actors are created or added.
@@ -237,7 +237,7 @@ def connect(
     wait on the same mesh still sees the pairing.
 
     These raise here, before sending. Passing address text raises `TypeError`.
-    An invalid timeout raises `ValueError`. A `Served` that isn't a class
+    An invalid timeout raises `ValueError`. A `Peer` that isn't a class
     raises `TypeError`, and one that isn't an actor class or can't be a mesh
     raises `ValueError`. A pending mesh offered as `actor` raises
     `ValueError`, as does an instance other than the caller's own, and an
@@ -250,14 +250,14 @@ def connect(
     a connection when either side's region or class doesn't match, keeping
     the offer for another connector, and when it stops while the request
     waits. A request that expires at the rendezvous, or gets no answer
-    within `timeout`, raises `TimeoutError` there. A served
+    within `timeout`, raises `TimeoutError` there. An offered
     reference that fails the region or class check when it arrives raises
     `RuntimeError` there, after the offer was taken, as does any other
     failure of the request. Fire-and-forget calls report no failure.
     """
     # TJ-1: the class and the region's shape are prepared before anything
     # is sent.
-    interface = _MeshInterface.of(Served)
+    interface = _MeshInterface.of(Peer)
     shape = _received_shape(region)
     if isinstance(actor, ActorMesh):
         offered = (actor._python_actor_mesh(), actor.actor_class)
@@ -273,7 +273,7 @@ def connect(
         address,
         offered,
         region,
-        Served,
+        Peer,
         timeout,
     )
     return cast(T, ActorMesh(interface, "connected", inner, shape, None))
