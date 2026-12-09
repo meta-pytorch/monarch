@@ -43,6 +43,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate as hyperactor;
 use crate::RemoteMessage;
+pub mod admission;
 pub(crate) mod local;
 pub(crate) mod net;
 

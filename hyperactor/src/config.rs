@@ -379,6 +379,43 @@ declare_attrs! {
         Some("hyperactor_tls_ca".to_string()),
     ).process_local())
     pub attr TLS_CA: Pem = Pem::StaticPath("/etc/hyperactor/tls/ca.crt");
+
+    /// Refuse every incoming `tls://` and `metatls://` connection when no
+    /// peer policy is registered (see [`crate::channel::admission`]). A
+    /// launcher sets it in each protected process's environment.
+    @meta(CONFIG = ConfigAttr::new(
+        Some("HYPERACTOR_TLS_PEER_POLICY_REQUIRED".to_string()),
+        Some("tls_peer_policy_required".to_string()),
+    ).process_local())
+    pub attr TLS_PEER_POLICY_REQUIRED: bool = false;
+
+    /// How long an incoming TLS connection waits for the peer policy's
+    /// verdict before it is refused.
+    @meta(CONFIG = ConfigAttr::new(
+        Some("HYPERACTOR_TLS_PEER_POLICY_TIMEOUT".to_string()),
+        Some("tls_peer_policy_timeout".to_string()),
+    ).process_local())
+    pub attr TLS_PEER_POLICY_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// The most peer policy calls in flight at once. An incoming TLS
+    /// connection that would exceed it is refused at once. It is read once,
+    /// when the peer policy is registered.
+    @meta(CONFIG = ConfigAttr::new(
+        Some("HYPERACTOR_TLS_PEER_POLICY_MAX_PENDING".to_string()),
+        Some("tls_peer_policy_max_pending".to_string()),
+    ).process_local())
+    pub attr TLS_PEER_POLICY_MAX_PENDING: NonZeroUsize =
+        NonZeroUsize::new(64).expect("64 is non-zero");
+
+    /// Make MetaTLS links present this task's certificate,
+    /// `/var/facebook/x509_identities/server.pem`, instead of the one
+    /// `THRIFT_TLS_CL_CERT_PATH` names. Other MetaTLS clients, and MetaQUIC,
+    /// are unaffected.
+    @meta(CONFIG = ConfigAttr::new(
+        Some("HYPERACTOR_META_TLS_PRESENT_TASK_CERT".to_string()),
+        Some("meta_tls_present_task_cert".to_string()),
+    ).process_local())
+    pub attr META_TLS_PRESENT_TASK_CERT: bool = false;
 }
 
 #[cfg(test)]
