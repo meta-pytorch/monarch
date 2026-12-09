@@ -48,6 +48,7 @@
 //!   controller attribution.
 
 use hyperactor::ActorId;
+use hyperactor::actor::AbortReason;
 use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
 use hyperactor::context;
@@ -98,7 +99,7 @@ impl MeshFailure {
     pub fn is_injected(&self) -> bool {
         matches!(
             &self.event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(reason))
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(reason)))
                 if reason.starts_with(INJECTED_FAILURE_MARKER)
         )
     }

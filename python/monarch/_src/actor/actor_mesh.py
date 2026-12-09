@@ -336,6 +336,15 @@ class Instance(abc.ABC):
         ...
 
     @abstractmethod
+    def _kill_with_exception(self, report: str, error: "ActorError") -> None:
+        """
+        Terminate this actor because ``error`` escaped its code. Supervisors
+        receive ``report`` as the failure's text and ``error`` as
+        ``MeshFailure.actor_error``.
+        """
+        ...
+
+    @abstractmethod
     def stop(self, reason: Optional[str] = None) -> None:
         """
         Stop this actor instance and its children gracefully. The
@@ -1563,6 +1572,7 @@ async def _dispatch_loop(
     # Messages dispatched since this loop last yielded (QD-1).
     streak = 0
     while True:
+        msg = None
         try:
             # QD-1: yield before taking the next message, so a cancellation
             # here leaves it queued. Only this yield resets the count, not a
@@ -1581,8 +1591,7 @@ async def _dispatch_loop(
         except asyncio.CancelledError:
             return
         except BaseException as e:
-            reason = "".join(TracebackException.from_exception(e).format())
-            self_instance.kill(reason)
+            _fail(self_instance, e, None if msg is None else msg.method.name)
             raise
 
 
@@ -1629,8 +1638,7 @@ async def _callback_loop(
         except asyncio.CancelledError:
             return
         except BaseException as e:
-            reason = "".join(TracebackException.from_exception(e).format())
-            self_instance.kill(reason)
+            _fail(self_instance, e, None)
             raise
 
 
@@ -1750,7 +1758,8 @@ def _sync_dispatch_loop(
                 # Received after the actor was killed: never handled.
                 item._report_failed()
         except BaseException as e:  # noqa: B036 - kill, then drain until cleanup
-            self_instance.kill("".join(TracebackException.from_exception(e).format()))
+            callback = isinstance(item, (QueuedSupervision, QueuedUndeliverable))
+            _fail(self_instance, e, None if callback else item.method.name)
             failed = True
 
 
@@ -2922,6 +2931,20 @@ class ActorError(Exception):
                     if link is not None
                 )
         return error
+
+
+def _kill_with_error(instance: Instance, error: ActorError) -> None:
+    """Kill ``instance`` because ``error`` escaped its code. Supervisors receive
+    ``error`` as ``MeshFailure.actor_error``, and a caller's
+    ``SupervisionError`` has it as ``__cause__``."""
+    instance._kill_with_exception(str(error).rstrip(), error)
+
+
+def _fail(instance: Instance, exception: BaseException, method: str | None) -> None:
+    """Kill ``instance`` because ``exception`` escaped its code while it ran
+    ``method``, if known. See ``_kill_with_error``."""
+    call = instance.name if method is None else f"{instance.name}.{method}"
+    _kill_with_error(instance, ActorError.from_call(exception, call, instance.actor_id))
 
 
 def current_actor_name() -> str:

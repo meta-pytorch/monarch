@@ -698,7 +698,12 @@ impl Supervisable for PythonActorMeshImpl {
     async fn supervision_event(&self, instance: &Instance<PythonActor>) -> Option<PyErr> {
         let mesh = self.mesh_ref();
         match mesh.next_supervision_event(instance).await {
-            Ok(supervision_failure) => Some(SupervisionError::new_err_from(supervision_failure)),
+            Ok(supervision_failure) => Some(
+                monarch_with_gil(GilSite::Supervise, |py| {
+                    SupervisionError::new_err_from(py, supervision_failure)
+                })
+                .await,
+            ),
             Err(e) => Some(PyValueError::new_err(e.to_string())),
         }
     }

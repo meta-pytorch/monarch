@@ -643,14 +643,66 @@ pub enum ActorErrorKind {
     #[error("{0}")]
     SyntheticSupervision(Box<crate::monitor::SyntheticSupervision>),
 
-    /// The actor was explicitly aborted with the provided reason.
-    #[error("actor explicitly aborted due to: {0}")]
-    Aborted(String),
+    /// The actor was killed for the provided reason.
+    #[error("{0}")]
+    Aborted(AbortReason),
 
     /// The actor's signal channel was closed before the actor loop exited
     /// normally.
     #[error("signal channel closed")]
     SignalChannelClosed,
+}
+
+/// Why an actor was killed.
+#[derive(thiserror::Error, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AbortReason {
+    /// A reason given by whoever killed the actor.
+    #[error("actor explicitly aborted due to: {0}")]
+    Message(String),
+
+    /// An error escaped the actor's code, such as a Python exception. The
+    /// runtime that raised it defines the error's type.
+    #[error("{0}")]
+    Error(TypedError),
+}
+
+impl AbortReason {
+    /// The reason's text, without the typed error.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Message(reason) => reason,
+            Self::Error(error) => &error.message,
+        }
+    }
+}
+
+/// A failure report with a typed cause. The cause is a self-describing
+/// [`wirevalue::Any`] that hyperactor does not interpret: a receiver checks
+/// its type with [`wirevalue::Any::is`] before deserializing it.
+#[derive(thiserror::Error, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[error("{message}")]
+pub struct TypedError {
+    /// A human-readable report of the failure.
+    pub message: String,
+    /// The typed cause.
+    pub error: wirevalue::Any,
+}
+
+impl TypedError {
+    /// A failure reported as `message` and caused by `error`.
+    pub fn new<T: Serialize + Named>(message: impl Into<String>, error: &T) -> Self {
+        Self {
+            message: message.into(),
+            error: wirevalue::Any::serialize_with_encoding(wirevalue::Encoding::Multipart, error)
+                .expect("typed error must serialize"),
+        }
+    }
+}
+
+impl From<&str> for AbortReason {
+    fn from(reason: &str) -> Self {
+        Self::Message(reason.to_string())
+    }
 }
 
 impl ActorErrorKind {
@@ -800,7 +852,7 @@ pub enum Signal {
     /// Kill the actor. This will exit the actor loop with an error,
     /// causing a supervision event to propagate up the supervision
     /// hierarchy.
-    Kill(String),
+    Kill(AbortReason),
 }
 
 impl fmt::Display for Signal {
@@ -810,7 +862,7 @@ impl fmt::Display for Signal {
             Signal::Stop(reason) => write!(f, "Stop({})", reason),
             Signal::ExitRequested(reason) => write!(f, "ExitRequested({})", reason),
             Signal::ChildStopped(uid) => write!(f, "ChildStopped({})", uid),
-            Signal::Kill(reason) => write!(f, "Kill({})", reason),
+            Signal::Kill(reason) => write!(f, "Kill({})", reason.text()),
         }
     }
 }
@@ -1022,7 +1074,7 @@ impl<A: Actor> ActorHandle<A> {
     /// Signal the actor to terminate immediately.
     pub fn kill(&self, reason: &str) -> Result<(), ActorError> {
         tracing::info!("actor handle kill called: {}", self.actor_addr());
-        self.cell.signal(Signal::Kill(reason.to_string()))
+        self.cell.signal(Signal::Kill(reason.into()))
     }
 
     /// A watch that observes the lifecycle state of the actor.
@@ -1148,7 +1200,7 @@ impl AnyActorHandle {
 
     /// Signal the actor to terminate immediately.
     pub fn kill(&self, reason: &str) -> Result<(), ActorError> {
-        self.cell.signal(Signal::Kill(reason.to_string()))
+        self.cell.signal(Signal::Kill(reason.into()))
     }
 
     /// A watch that observes the lifecycle state of the actor.
