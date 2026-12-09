@@ -12,6 +12,9 @@ from monarch._rust_bindings.monarch_hyperactor.context import Instance
 class SupervisionError(RuntimeError):
     """
     Custom exception for supervision-related errors in monarch_hyperactor.
+
+    When a Python exception killed the actor at the root of the failure,
+    ``__cause__`` is its ``ActorError``; otherwise there is no cause.
     """
 
     endpoint: str | None  # Settable attribute
@@ -36,6 +39,14 @@ class MeshFailure:
     @property
     def is_injected(self) -> bool:
         """Whether the reported actor failed directly through fault injection."""
+        ...
+
+    @property
+    def actor_error(self) -> Exception | None:
+        """The ``ActorError`` for the Python exception that killed the actor at
+        the root of this failure, with the exception as its ``__cause__``.
+        ``None`` if no Python exception killed it, as when its process died or
+        it was aborted with a reason."""
         ...
 
     def report(self) -> str:

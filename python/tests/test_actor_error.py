@@ -599,10 +599,146 @@ async def test_explicit_response_port_exception_kills_actor(actor_class) -> None
     proc = spawn_procs_on_this_host({"gpus": 1})
     actor = proc.spawn("explicit_port_actor", actor_class)
 
-    with pytest.raises(SupervisionError):
+    with pytest.raises(SupervisionError) as raised:
         await asyncio.wait_for(actor.fail.call_one(), timeout=15)
 
+    error = raised.value.__cause__
+    assert isinstance(error, ActorError)
+    assert error.message == "Actor call explicit_port_actor.fail failed."
+    assert str(error.__cause__) == "This is a test exception"
     await proc.stop()
+
+
+def _raise_labeled(message: str) -> None:
+    try:
+        raise LabeledError(message, "user")
+    except LabeledError as e:
+        raise RuntimeError("wrapped") from e
+
+
+class FailingActor(Actor):
+    def __init__(self, fail_on_init: bool = False) -> None:
+        if fail_on_init:
+            _raise_labeled("user failure")
+
+    @endpoint
+    async def noop(self) -> None:
+        pass
+
+    @endpoint
+    async def fail(self) -> None:
+        _raise_labeled("user failure")
+
+    @concurrent_endpoint
+    async def fail_concurrently(self) -> None:
+        _raise_labeled("user failure")
+
+
+class FailingActorSync(Actor):
+    def __init__(self, fail_on_init: bool = False) -> None:
+        if fail_on_init:
+            _raise_labeled("user failure")
+
+    @endpoint
+    def noop(self) -> None:
+        pass
+
+    @endpoint
+    def fail(self) -> None:
+        _raise_labeled("user failure")
+
+
+def _assert_labeled_actor_error(error: object, call: str) -> None:
+    assert isinstance(error, ActorError)
+    assert error.message == f"Actor call {call} failed."
+    wrapped = error.__cause__
+    assert isinstance(wrapped, RuntimeError)
+    cause = wrapped.__cause__
+    assert isinstance(cause, LabeledError)
+    assert str(cause) == "user failure"
+    assert cause.label == "user"
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize(
+    "actor_class,path",
+    [
+        (FailingActor, "__init__"),
+        (FailingActorSync, "__init__"),
+        (FailingActor, "fail"),
+        (FailingActorSync, "fail"),
+        (FailingActor, "fail_concurrently"),
+    ],
+)
+@isolate_in_subprocess
+def test_exception_that_kills_actor_is_delivered(actor_class, path) -> None:
+    """An exception that kills an actor, from its constructor, from an endpoint
+    with no reply port, or from a concurrent endpoint with no reply port,
+    reaches its supervisor as `MeshFailure.actor_error`, and a later caller's
+    `SupervisionError` has it as `__cause__`, with its chain and attributes."""
+    failures: list[MeshFailure] = []
+    faulted = threading.Event()
+
+    def fault_hook(failure: MeshFailure) -> None:
+        failures.append(failure)
+        faulted.set()
+
+    monarch.actor.unhandled_fault_hook = fault_hook
+    proc = spawn_procs_on_this_host({"gpus": 1})
+    actor = proc.spawn("failing", actor_class, fail_on_init=path == "__init__")
+    if path != "__init__":
+        getattr(actor, path).broadcast()
+    assert faulted.wait(timeout=30), "timed out waiting for the fault"
+
+    call = f"failing.{path}"
+    failure = failures[0]
+    _assert_labeled_actor_error(failure.actor_error, call)
+    report = failure.report()
+    assert f"Actor call {call} failed." in report
+    assert "RuntimeError: wrapped" in report
+    assert "LabeledError: user failure" in report
+    assert "explicitly aborted" not in report
+
+    with pytest.raises(SupervisionError) as raised:
+        actor.noop.call_one().get(timeout=30)
+    _assert_labeled_actor_error(raised.value.__cause__, call)
+
+    proc.stop().get()
+
+
+class UnreconstructableFailureActor(Actor):
+    @endpoint
+    async def fail(self) -> None:
+        raise BrokenConstructorError("original failure", label="user")
+
+
+@pytest.mark.timeout(60)
+@isolate_in_subprocess
+def test_unreconstructable_exception_that_kills_actor_is_delivered() -> None:
+    """An exception that cannot be rebuilt on the supervisor arrives as a
+    `RemoteException` with its type name, message, and attributes."""
+    failures: list[MeshFailure] = []
+    faulted = threading.Event()
+
+    def fault_hook(failure: MeshFailure) -> None:
+        failures.append(failure)
+        faulted.set()
+
+    monarch.actor.unhandled_fault_hook = fault_hook
+    proc = spawn_procs_on_this_host({"gpus": 1})
+    actor = proc.spawn("broken", UnreconstructableFailureActor)
+    actor.fail.broadcast()
+    assert faulted.wait(timeout=30), "timed out waiting for the fault"
+
+    error = failures[0].actor_error
+    assert isinstance(error, ActorError)
+    fallback = error.__cause__
+    assert isinstance(fallback, RemoteException)
+    assert fallback.type_name.endswith(".BrokenConstructorError")
+    assert fallback.message == "original failure"
+    assert fallback.__dict__["label"] == "user"
+
+    proc.stop().get()
 
 
 class PanicActor(Actor):
@@ -2698,6 +2834,7 @@ class AbortActor(Actor):
 @isolate_in_subprocess
 async def test_actor_abort(reason) -> None:
     fut: asyncio.Future[str] = asyncio.Future()
+    actor_errors: list[Exception | None] = []
 
     def make_fault_hook(
         future: asyncio.Future[str],
@@ -2707,6 +2844,7 @@ async def test_actor_abort(reason) -> None:
         def fault_hook(failure: MeshFailure) -> None:
             report = failure.report()
             if "AbortActor" in report:
+                actor_errors.append(failure.actor_error)
                 loop.call_soon_threadsafe(future.set_result, report)
 
         return fault_hook
@@ -2718,9 +2856,11 @@ async def test_actor_abort(reason) -> None:
     # supervision event for the same abort.
     try:
         await actor.abort.call(reason)
-    except SupervisionError:
-        pass
+    except SupervisionError as e:
+        assert e.__cause__ is None
 
+    assert "actor explicitly aborted due to:" in await fut
+    assert actor_errors == [None]
     if reason is None:
         assert "no reason provided" in await fut
     else:

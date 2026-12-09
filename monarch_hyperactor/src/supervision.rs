@@ -15,6 +15,7 @@
 
 use async_trait::async_trait;
 use hyperactor::Instance;
+use hyperactor::actor::AbortReason;
 use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
 use hyperactor::supervision::ActorSupervisionEvent;
@@ -22,8 +23,55 @@ use hyperactor::supervision::SupervisionObservation;
 use hyperactor_mesh::supervision::MeshFailure;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_multipart::Part;
+use typeuri::Named;
 
 use crate::actor::PythonActor;
+use crate::buffers::FrozenBuffer;
+use crate::pickle::unpickle;
+
+/// A pickled Python exception, the typed cause of an actor's failure.
+#[derive(Clone, Debug, Serialize, Deserialize, Named, PartialEq)]
+pub struct PickledException(pub Part);
+wirevalue::register_type!(PickledException);
+
+/// The pickled `ActorError` that killed the actor at the root of `event`, if
+/// a Python exception killed it.
+fn root_exception(event: &ActorSupervisionEvent) -> Option<PickledException> {
+    let root = event.caused_by();
+    match &root.actor_status {
+        ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(error)))
+            if error.error.is::<PickledException>() =>
+        {
+            error
+                .error
+                .deserialized()
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        actor_id = %root.actor_id,
+                        %error,
+                        "supervision error: cannot decode the actor's pickled exception",
+                    );
+                })
+                .ok()
+        }
+        _ => None,
+    }
+}
+
+fn unpickle_actor_error(
+    py: Python<'_>,
+    PickledException(payload): PickledException,
+) -> PyResult<Bound<'_, PyAny>> {
+    unpickle(
+        py,
+        FrozenBuffer {
+            inner: payload.into_bytes(),
+        },
+    )
+}
 
 fn python_event(mut event: ActorSupervisionEvent) -> ActorSupervisionEvent {
     if let Some(observation) = event.observation.take() {
@@ -141,14 +189,27 @@ impl SupervisionError {
 }
 
 impl SupervisionError {
+    /// The error for `failure`. When a Python exception killed the actor at
+    /// the root of the failure, the error's `__cause__` is that exception's
+    /// `ActorError`; otherwise it has no cause.
     // Not From<MeshFailure> because the return type needs to be PyErr.
-    #[allow(dead_code)]
-    pub(crate) fn new_err_from(failure: MeshFailure) -> PyErr {
+    pub(crate) fn new_err_from(py: Python<'_>, failure: MeshFailure) -> PyErr {
         let event = python_event(failure.event);
         let message = event
             .failure_report()
             .unwrap_or_else(|| format!("{}", event));
-        Self::new_err(message)
+        let err = Self::new_err(message);
+        if let Some(payload) = root_exception(&event) {
+            match unpickle_actor_error(py, payload) {
+                Ok(actor_error) => err.set_cause(py, Some(PyErr::from_value(actor_error))),
+                Err(error) => tracing::warn!(
+                    actor_id = %event.caused_by().actor_id,
+                    %error,
+                    "supervision error: cannot unpickle the actor's exception",
+                ),
+            }
+        }
+        err
     }
     /// Set the endpoint on a PyErr containing a SupervisionError.
     ///
@@ -156,7 +217,10 @@ impl SupervisionError {
     /// error with the endpoint prefix. If not a SupervisionError, returns the original error.
     pub fn set_endpoint_on_err(py: Python<'_>, err: PyErr, endpoint: String) -> PyErr {
         if let Ok(supervision_err) = err.value(py).extract::<SupervisionError>() {
-            Self::new_err_from_endpoint(supervision_err.message, endpoint)
+            let cause = err.cause(py);
+            let err = Self::new_err_from_endpoint(supervision_err.message, endpoint);
+            err.set_cause(py, cause);
+            err
         } else {
             err
         }
@@ -220,6 +284,15 @@ impl PyMeshFailure {
         self.inner.is_injected()
     }
 
+    /// The `ActorError` for the Python exception that killed the actor at the
+    /// root of this failure, or `None` if no Python exception killed it.
+    #[getter]
+    fn actor_error<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        root_exception(&self.inner.event)
+            .map(|payload| unpickle_actor_error(py, payload))
+            .transpose()
+    }
+
     fn __repr__(&self) -> String {
         format!("{}", self)
     }
@@ -246,6 +319,7 @@ mod tests {
     use hyperactor::Actor;
     use hyperactor::Proc;
     use hyperactor::ProcAddr;
+    use hyperactor::actor::TypedError;
     use hyperactor::channel::ChannelAddr;
     use hyperactor::supervision::SupervisionTarget;
     use hyperactor::testing::proc_supervison::ProcSupervisionCoordinator;
@@ -316,6 +390,47 @@ mod tests {
             child.actor_status,
             ActorStatus::generic_failure("initialization error: child failed")
         );
+    }
+
+    #[test]
+    fn root_exception_follows_unhandled_chain() {
+        let payload = PickledException(Part::from(bytes::Bytes::from_static(b"pickled")));
+        let leaf = event(
+            "leaf",
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(
+                TypedError::new("Actor call leaf.step failed: ValueError: boom", &payload),
+            ))),
+        );
+        let chain = unhandled("parent", unhandled("proxy", leaf, true), false);
+        assert_eq!(root_exception(&chain), Some(payload.clone()));
+        assert_eq!(root_exception(&python_event(chain)), Some(payload));
+
+        let aborted = event(
+            "leaf",
+            ActorStatus::Failed(ActorErrorKind::Aborted("user requested".into())),
+        );
+        assert_eq!(root_exception(&unhandled("parent", aborted, false)), None);
+        assert_eq!(
+            root_exception(&event("leaf", ActorStatus::generic_failure("boom"))),
+            None
+        );
+    }
+
+    #[test]
+    fn root_exception_skips_malformed_payload() {
+        let error = wirevalue::Any::serialize_with_encoding_as::<PickledException, _>(
+            wirevalue::Encoding::Multipart,
+            &(),
+        )
+        .unwrap();
+        let leaf = event(
+            "leaf",
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(TypedError {
+                message: "actor failed".to_string(),
+                error,
+            }))),
+        );
+        assert_eq!(root_exception(&leaf), None);
     }
 
     #[test]

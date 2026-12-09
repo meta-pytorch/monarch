@@ -174,6 +174,7 @@ use crate::PortRef;
 use crate::ProcAddr;
 use crate::ProcId;
 use crate::RemoteMessage;
+use crate::actor::AbortReason;
 use crate::actor::ActorError;
 use crate::actor::ActorErrorKind;
 use crate::actor::ActorHandle;
@@ -3168,7 +3169,18 @@ impl<A: Actor> Instance<A> {
             reason,
             "instance kill called",
         );
-        self.inner.cell.signal(Signal::Kill(reason.to_string()))
+        self.inner.cell.signal(Signal::Kill(reason.into()))
+    }
+
+    /// Signal the actor to terminate immediately for `reason`, which its
+    /// supervisors receive intact, including any serialized exception.
+    pub fn kill_with_reason(&self, reason: AbortReason) -> Result<(), ActorError> {
+        tracing::info!(
+            actor_id = %self.inner.cell.actor_addr(),
+            reason = reason.text(),
+            "instance kill called",
+        );
+        self.inner.cell.signal(Signal::Kill(reason))
     }
 
     /// Backward-compatible alias for `kill()`.
@@ -10381,7 +10393,7 @@ mod tests {
 
         let killed = Err(ActorError::new(
             &actor_addr,
-            ActorErrorKind::Aborted("test kill".to_string()),
+            ActorErrorKind::Aborted("test kill".into()),
         ));
         assert_eq!(ChildTeardown::from_run_result(&killed), ChildTeardown::Kill);
 
