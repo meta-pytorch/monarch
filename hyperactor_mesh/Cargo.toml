@@ -40,7 +40,7 @@ hyperactor_mesh_macros = { version = "0.0.0", path = "../hyperactor_mesh_macros"
 hyperactor_remote = { version = "0.0.0", path = "../hyperactor_remote" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
 inventory = "0.3.25"
-libc = "0.2.186"
+libc = "0.2.191"
 ndslice = { version = "0.0.0", path = "../ndslice" }
 opentelemetry = "0.31"
 pin-project = "1.1.13"
@@ -59,7 +59,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 tokio-rustls = { version = "0.26.6", features = ["logging", "ring", "tls12"], default-features = false }
 tokio-util = { version = "0.7.20", features = ["full"] }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 url = "2.5.8"
 urlencoding = "2.1.0"

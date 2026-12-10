@@ -17,7 +17,7 @@ chrysalis-transport-quiche = { version = "0.0.0", path = "../chrysalis-transport
 chrysalis-transport-tokio = { version = "0.0.0", path = "../chrysalis-transport-tokio" }
 chrysalis-transport-uring = { version = "0.0.0", path = "../chrysalis-transport-uring" }
 derive_more = { version = "2.1.1", features = ["full"] }
-libc = "0.2.186"
+libc = "0.2.191"
 pem = "4.0.0"
 quiche = { version = "0.30.1", features = ["custom-client-dcid"], default-features = false }
 thiserror = "2.0.21"

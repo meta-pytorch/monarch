@@ -25,7 +25,7 @@ hyperactor = { version = "0.0.0", path = "../hyperactor" }
 hyperactor_mesh = { version = "0.0.0", path = "../hyperactor_mesh" }
 hyperactor_mesh_admin_tui_lib = { version = "0.0.0", path = "../hyperactor_mesh_admin_tui" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
-libc = "0.2.186"
+libc = "0.2.191"
 monarch_cpp_static_libs = { version = "0.0.0", path = "../monarch_cpp_static_libs", optional = true }
 monarch_distributed_telemetry = { version = "0.0.0", path = "../monarch_distributed_telemetry", optional = true }
 monarch_gil = { version = "0.0.0", path = "../monarch_gil" }
@@ -44,7 +44,7 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 torch-sys-cuda = { version = "0.0.0", path = "../torch-sys-cuda", optional = true, default-features = false }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 wirevalue = { version = "0.0.0", path = "../wirevalue" }
 

@@ -13,7 +13,7 @@ chrono = { version = "0.4.45", features = ["clock", "serde", "std"], default-fea
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 erased-serde = "0.4.11"
 hyperactor_config = { version = "0.0.0", path = "../hyperactor_config" }
-libc = "0.2.186"
+libc = "0.2.191"
 monarch_record_batch = { version = "0.0.0", path = "../monarch_record_batch" }
 monarch_telemetry_schema = { version = "0.0.0", path = "../monarch_telemetry_schema" }
 opentelemetry = "0.31"
@@ -25,7 +25,7 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 smallvec = { version = "1.16.5", features = ["const_generics", "impl_bincode", "serde", "specialization", "union", "write"] }
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 tracing-appender = "0.2.5"
 tracing-core = { version = "0.1.33", features = ["valuable"] }
 tracing-perfetto-sdk-schema = "0.13.1"

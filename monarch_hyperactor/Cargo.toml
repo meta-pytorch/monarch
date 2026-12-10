@@ -32,7 +32,7 @@ hyperactor_remote = { version = "0.0.0", path = "../hyperactor_remote" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
 inventory = "0.3.25"
 lazy_errors = "0.10.1"
-libc = "0.2.186"
+libc = "0.2.191"
 monarch_conda = { version = "0.0.0", path = "../monarch_conda" }
 monarch_gil = { version = "0.0.0", path = "../monarch_gil" }
 monarch_types = { version = "0.0.0", path = "../monarch_types" }
@@ -46,7 +46,7 @@ serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 wirevalue = { version = "0.0.0", path = "../wirevalue" }
 
@@ -57,7 +57,7 @@ dir-diff = "0.3.3"
 build_utils = { version = "0.0.0", path = "../build_utils" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2.186"
+libc = "0.2.191"
 
 [features]
 default = []
