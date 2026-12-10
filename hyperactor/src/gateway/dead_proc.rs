@@ -18,6 +18,7 @@
 //!   request gets [`DeliveryProgressResponse::ActorGone`], as for a
 //!   terminated actor on a live proc;
 //! * [`StatusMessage::GetTaggedStatus`] gets its tag and the status;
+//! * [`StatusMessage::GetStatusOverlay`] gets a ranked status update;
 //! * [`StatusMessage::SubscribeTerminal`] gets the optional tag and status at once;
 //! * [`StatusMessage::UnsubscribeTerminal`] is dropped;
 //! * any other message is returned undeliverable, with the status as the
@@ -51,6 +52,7 @@ use crate::proc::DeliveryProgressResponse;
 use crate::proc::StatusMessage;
 use crate::proc::TaggedStatus;
 use crate::proc::TerminalSubscriber;
+use crate::proc::send_status_overlay;
 
 impl PeerAttachGuard {
     /// Replace this peer's route with a dead-proc route, which answers for
@@ -134,6 +136,9 @@ impl DeadProc {
                 ) {
                     tracing::error!("dead-proc tagged status reply failed: {err}");
                 }
+            }
+            StatusMessage::GetStatusOverlay { rank, reply } => {
+                send_status_overlay(&self.gateway, rank, reply, Some(self.status.clone()));
             }
         }
     }
