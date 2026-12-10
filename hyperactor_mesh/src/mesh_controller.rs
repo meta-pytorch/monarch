@@ -58,6 +58,7 @@ use crate::proc_agent::MESH_ORPHAN_TIMEOUT;
 use crate::proc_mesh::ProcMeshRef;
 use crate::resource;
 use crate::supervision::MeshFailure;
+use crate::supervision::ProcFailure;
 use crate::supervision::Unhealthy;
 
 /// Actor name for `ActorMeshController` when spawned as a named child.
@@ -436,13 +437,19 @@ pub(crate) fn proc_status_to_actor_status(proc_status: Option<ProcStatus>) -> Ac
         Some(ProcStatus::Stopped {
             exit_code,
             stderr_tail,
-        }) => proc_failure_with_stderr(
-            format!(
-                "the process this actor was running on exited with non-zero code {}",
-                exit_code
-            ),
+        }) => proc_failure(ProcFailure::Exited {
+            code: exit_code,
             stderr_tail,
-        ),
+        }),
+        Some(ProcStatus::Killed {
+            signal,
+            core_dumped,
+            stderr_tail,
+        }) => proc_failure(ProcFailure::Killed {
+            signal,
+            core_dumped,
+            stderr_tail,
+        }),
         // Stopping is a transient state during graceful shutdown. Treat it the
         // same as a clean stop rather than a failure.
         Some(ProcStatus::Stopping { .. }) => {
@@ -450,32 +457,22 @@ pub(crate) fn proc_status_to_actor_status(proc_status: Option<ProcStatus>) -> Ac
         }
         // Conservatively treat lack of status as stopped
         None => ActorStatus::Stopped("no status received from process".to_string()),
-        Some(status) => {
-            let message = format!("the process this actor was running on failed: {status}");
-            if let ProcStatus::Killed { stderr_tail, .. } = status {
-                proc_failure_with_stderr(message, stderr_tail)
-            } else {
-                ActorStatus::generic_failure(message)
-            }
-        }
+        Some(status) => ActorStatus::generic_failure(format!(
+            "the process this actor was running on failed: {status}"
+        )),
     }
 }
 
-fn proc_failure_with_stderr(message: String, stderr_tail: Vec<String>) -> ActorStatus {
-    let message = if stderr_tail.is_empty() {
-        message
-    } else {
-        format!("{message}\nstderr tail:\n{}", stderr_tail.join("\n"))
-    };
-    ActorStatus::generic_failure(message)
+fn proc_failure(failure: ProcFailure) -> ActorStatus {
+    ActorStatus::external_failure(failure.to_string(), &failure)
 }
 
 fn proc_state_to_actor_status(state: resource::State<ProcState>) -> ActorStatus {
     let actor_status = proc_status_to_actor_status(state.state.and_then(|s| s.proc_status));
     match (state.status, actor_status) {
-        (resource::Status::Timeout(timeout), _) => ActorStatus::generic_failure(format!(
-            "host unreachable: no status received from process within {timeout:?}"
-        )),
+        (resource::Status::Timeout(timeout), _) => {
+            proc_failure(ProcFailure::Unreachable { timeout })
+        }
         (resource::Status::Failed(reason), actor_status) if !actor_status.is_failed() => {
             ActorStatus::generic_failure(reason)
         }
@@ -1773,6 +1770,8 @@ mod tests {
     use crate::proc_mesh::USE_DIRECT_SPAWN;
     use crate::resource;
     use crate::supervision::MeshFailure;
+    use crate::supervision::ProcFailure;
+    use crate::supervision::typed_proc_failure;
     use crate::test_utils::local_host_mesh;
     use crate::testactor;
     use crate::testing;
@@ -2725,6 +2724,25 @@ mod tests {
     }
 
     #[test]
+    fn test_status_timeout_is_typed_unreachable() {
+        let status = proc_state_to_actor_status(proc_state_with_status(
+            resource::Status::Timeout(Duration::from_secs(1)),
+            ProcStatus::Stopping {
+                started_at: SystemTime::now(),
+            },
+        ));
+        assert_eq!(
+            typed_proc_failure(&status),
+            (
+                "host unreachable: no status received from process within 1s",
+                ProcFailure::Unreachable {
+                    timeout: Duration::from_secs(1),
+                },
+            )
+        );
+    }
+
+    #[test]
     fn test_resource_failure_overrides_stale_proc_stop() {
         for status in [
             resource::Status::Timeout(Duration::from_secs(1)),
@@ -2762,9 +2780,14 @@ mod tests {
             },
         ));
         assert_eq!(
-            status,
-            ActorStatus::generic_failure(
-                "the process this actor was running on failed: Killed(sig=9)"
+            typed_proc_failure(&status),
+            (
+                "the process this actor was running on failed: Killed(sig=9)",
+                ProcFailure::Killed {
+                    signal: 9,
+                    core_dumped: false,
+                    stderr_tail: vec![],
+                },
             )
         );
     }
@@ -2788,28 +2811,39 @@ mod tests {
             "first diagnostic".to_string(),
             "last diagnostic".to_string(),
         ];
-        for (status, prefix) in [
+        for (status, prefix, failure) in [
             (
                 ProcStatus::Stopped {
                     exit_code: 70,
                     stderr_tail: tail.clone(),
                 },
                 "the process this actor was running on exited with non-zero code 70",
+                ProcFailure::Exited {
+                    code: 70,
+                    stderr_tail: tail.clone(),
+                },
             ),
             (
                 ProcStatus::Killed {
                     signal: 6,
                     core_dumped: true,
-                    stderr_tail: tail,
+                    stderr_tail: tail.clone(),
                 },
                 "the process this actor was running on failed: Killed(sig=6, core)",
+                ProcFailure::Killed {
+                    signal: 6,
+                    core_dumped: true,
+                    stderr_tail: tail.clone(),
+                },
             ),
         ] {
+            let status = proc_status_to_actor_status(Some(status));
             assert_eq!(
-                proc_status_to_actor_status(Some(status)),
-                ActorStatus::generic_failure(format!(
-                    "{prefix}\nstderr tail:\nfirst diagnostic\nlast diagnostic"
-                )),
+                typed_proc_failure(&status),
+                (
+                    format!("{prefix}\nstderr tail:\nfirst diagnostic\nlast diagnostic").as_str(),
+                    failure,
+                ),
             );
         }
         assert_eq!(

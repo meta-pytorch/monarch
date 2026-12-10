@@ -28,6 +28,7 @@ use futures::future::BoxFuture;
 use hyperactor_config::Flattrs;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use typeuri::Named;
@@ -643,7 +644,15 @@ pub enum ActorErrorKind {
     #[error("{0}")]
     SyntheticSupervision(Box<crate::monitor::SyntheticSupervision>),
 
-    /// The actor was killed for the provided reason.
+    /// A failure observed outside the actor loop, such as a process exit
+    /// reported by its host. The structured cause is defined outside
+    /// `hyperactor`. A runtime kill request produces [`ActorErrorKind::Aborted`].
+    /// Failures that `hyperactor` itself needs to inspect should have their own
+    /// variant. Use `Generic` for a text-only report.
+    #[error("{0}")]
+    External(TypedError),
+
+    /// The actor loop terminated in response to a runtime kill request.
     #[error("{0}")]
     Aborted(AbortReason),
 
@@ -660,8 +669,9 @@ pub enum AbortReason {
     #[error("actor explicitly aborted due to: {0}")]
     Message(String),
 
-    /// An error escaped the actor's code, such as a Python exception. The
-    /// runtime that raised it defines the error's type.
+    /// The structured cause of a runtime kill request, such as a Python
+    /// exception that escaped the actor's code. The runtime that requested
+    /// the kill defines the error's type.
     #[error("{0}")]
     Error(TypedError),
 }
@@ -677,8 +687,8 @@ impl AbortReason {
 }
 
 /// A failure report with a typed cause. The cause is a self-describing
-/// [`wirevalue::Any`] that hyperactor does not interpret: a receiver checks
-/// its type with [`wirevalue::Any::is`] before deserializing it.
+/// [`wirevalue::Any`]. Receivers can decode the cause or use the report on its
+/// own.
 #[derive(thiserror::Error, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[error("{message}")]
 pub struct TypedError {
@@ -690,12 +700,22 @@ pub struct TypedError {
 
 impl TypedError {
     /// A failure reported as `message` and caused by `error`.
+    /// Use the cause's `Display` output when it supplies the full report, so
+    /// receivers can print it without decoding the cause.
     pub fn new<T: Serialize + Named>(message: impl Into<String>, error: &T) -> Self {
         Self {
             message: message.into(),
             error: wirevalue::Any::serialize_with_encoding(wirevalue::Encoding::Multipart, error)
                 .expect("typed error must serialize"),
         }
+    }
+
+    /// Decode the cause as `T`, or return the original report as a generic error
+    /// if the type differs or the cause cannot be decoded.
+    pub fn decode_or_generic<T: DeserializeOwned + Named>(&self) -> Result<T, ActorErrorKind> {
+        self.error
+            .deserialized()
+            .map_err(|_| ActorErrorKind::Generic(self.message.clone()))
     }
 }
 
@@ -762,10 +782,13 @@ impl ActorErrorKind {
                     *cause,
                 )
             }
-            Self::Aborted(reason) => ActorSupervisionEvent::new(
+            kind @ (Self::Generic(_)
+            | Self::External(_)
+            | Self::Aborted(_)
+            | Self::SignalChannelClosed) => ActorSupervisionEvent::new(
                 actor_id.clone(),
                 display_name(),
-                ActorStatus::Failed(Self::Aborted(reason)),
+                ActorStatus::Failed(kind),
                 None,
             ),
             Self::SyntheticSupervision(synthetic) => {
@@ -778,12 +801,6 @@ impl ActorErrorKind {
                 )
                 .with_local_fence(local_fence)
             }
-            kind => ActorSupervisionEvent::new(
-                actor_id.clone(),
-                display_name(),
-                ActorStatus::generic_failure(kind.to_string()),
-                None,
-            ),
         }
     }
 }
@@ -984,6 +1001,16 @@ impl ActorStatus {
     /// Create a generic failure status with the provided error message.
     pub fn generic_failure(message: impl Into<String>) -> Self {
         Self::Failed(ActorErrorKind::Generic(message.into()))
+    }
+
+    /// Report a failure observed outside the actor loop with a structured
+    /// cause defined outside `hyperactor`. Use a dedicated [`ActorErrorKind`]
+    /// variant for failures that `hyperactor` itself inspects, and
+    /// [`Self::generic_failure`] for text-only reports.
+    /// `message` is also the report for receivers that cannot decode the cause.
+    /// [`Instance::kill_with_reason`] reports a kill as [`ActorErrorKind::Aborted`].
+    pub fn external_failure<T: Serialize + Named>(message: impl Into<String>, cause: &T) -> Self {
+        Self::Failed(ActorErrorKind::External(TypedError::new(message, cause)))
     }
 
     fn span_string(&self) -> &'static str {

@@ -1934,6 +1934,10 @@ mod tests {
     use crate::config_dump::ConfigDumpResult;
     #[cfg(fbcode_build)]
     use crate::proc_agent::ProcAgent;
+    #[cfg(fbcode_build)]
+    use crate::supervision::ProcFailure;
+    #[cfg(fbcode_build)]
+    use crate::supervision::typed_proc_failure;
 
     #[tokio::test]
     async fn test_basic() {
@@ -2152,12 +2156,20 @@ mod tests {
             .await
             .expect("kill the child");
 
-        let killed = ActorStatus::generic_failure(
+        let killed = (
             "the process this actor was running on failed: Killed(sig=9)",
+            ProcFailure::Killed {
+                signal: libc::SIGKILL,
+                core_dumped: false,
+                stderr_tail: vec![],
+            },
         );
         for actor in [agent.actor_addr().clone(), proc_addr.actor_addr("unknown")] {
             assert_eq!(
-                terminal_status(&client, &actor, Duration::from_secs(30)).await,
+                terminal_status(&client, &actor, Duration::from_secs(30))
+                    .await
+                    .as_ref()
+                    .map(typed_proc_failure),
                 Some(killed.clone()),
                 "status of {actor}",
             );
@@ -2171,7 +2183,10 @@ mod tests {
             )
             .await;
         assert_eq!(
-            terminal_status(&client, agent.actor_addr(), Duration::from_secs(30)).await,
+            terminal_status(&client, agent.actor_addr(), Duration::from_secs(30))
+                .await
+                .as_ref()
+                .map(typed_proc_failure),
             Some(killed),
             "a stop that begins after the exit does not change the failure",
         );

@@ -179,7 +179,7 @@ impl MonitorFailure {
     Named
 )]
 #[derivative(PartialEq, Eq)]
-#[error("synthetic supervision event for {subject}: {failure}")]
+#[error("{failure}")]
 pub struct SyntheticSupervision {
     /// The actor whose liveness failure caused the synthetic event.
     pub subject: ActorAddr,
@@ -190,6 +190,19 @@ pub struct SyntheticSupervision {
     pub(crate) local_fence: Arc<AtomicBool>,
 }
 wirevalue::register_type!(SyntheticSupervision);
+
+impl SyntheticSupervision {
+    /// The liveness failure `failure` of `subject`, detected outside an
+    /// [`ActorSupervisor`]. Like a deserialized event, it has no monitor
+    /// cancellation fence.
+    pub fn new(subject: ActorAddr, failure: MonitorFailure) -> Self {
+        Self {
+            subject,
+            failure: Box::new(failure),
+            local_fence: local_fence(),
+        }
+    }
+}
 
 /// A handle to a child actor that monitors another actor's liveness.
 #[derive(Debug)]
