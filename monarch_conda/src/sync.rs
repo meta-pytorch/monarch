@@ -25,7 +25,7 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
 use anyhow::ensure;
-use async_tempfile::TempFile;
+use async_tempfile::TokioTempFile;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
 use filetime::FileTime;
@@ -405,7 +405,7 @@ pub async fn sender(
     Ok(())
 }
 
-async fn persist(tmp: TempFile, path: &Path) -> Result<(), std::io::Error> {
+async fn persist(tmp: TokioTempFile, path: &Path) -> Result<(), std::io::Error> {
     // Atomic rename the temp file into its final location.
     match fs::rename(tmp.file_path(), &path).await {
         Err(err) if err.kind() == ErrorKind::IsADirectory => {
@@ -595,7 +595,7 @@ pub async fn receiver(
                     // Read file contents and write to a tempfile.
                     (FileContents::File(len), (mtime, Receive::File { executable })) => {
                         let mut dst_tmp =
-                            TempFile::new_in(fpath.parent().context("parent")?).await?;
+                            TokioTempFile::new_in(fpath.parent().context("parent")?).await?;
                         let mut reader = (&mut from_sender).take(len);
 
                         // Copy the file contents.
