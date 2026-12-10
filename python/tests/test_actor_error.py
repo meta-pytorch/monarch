@@ -34,7 +34,6 @@ from monarch._rust_bindings.monarch_hyperactor.mailbox import (
     UndeliverableMessageEnvelope,
 )
 from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
-from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
 from monarch._src.actor import actor_mesh as actor_mesh_mod, proc_mesh as proc_mesh_mod
 from monarch._src.actor.actor_mesh import (
     _actor_kind,
@@ -58,6 +57,7 @@ from monarch.actor import (
     Port,
     RemoteException,
     set_client_hooks,
+    SupervisionError,
 )
 from monarch.config import configured, get_global_config, parametrize_config
 
