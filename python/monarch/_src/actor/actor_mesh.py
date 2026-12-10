@@ -2840,6 +2840,11 @@ _DEFAULT_ACTOR_ERROR_MESSAGE = "A remote actor call has failed."
 class ActorError(Exception):
     """A failed remote actor call, with the remote exception as ``__cause__``.
 
+    Raised by itself, it means the endpoint raised and the actor still runs.
+    When an exception kills the actor instead, calls raise
+    ``ActorFailedError``, a ``SupervisionError``, with the ``ActorError`` as
+    its ``__cause__``.
+
     The constructor accepts a message or an exception and an optional message.
     ``exception`` exposes the cause and ``exception_formatted`` stores the
     remote traceback text used by ``str()``.
