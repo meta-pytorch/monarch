@@ -24,8 +24,14 @@ from monarch._rust_bindings.monarch_hyperactor.mailbox import (
 from monarch._rust_bindings.monarch_hyperactor.proc import ProcId, Uid
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
 from monarch._rust_bindings.monarch_hyperactor.supervision import (
+    ActorFailedError,
+    ActorGoneError,
+    ActorStoppedError,
+    ActorUnreachableError,
     MeshFailure,
+    ProcessExitedError,
     SupervisionError,
+    SupervisionHandlerError,
 )
 from monarch._src.actor import config
 from monarch._src.actor.actor_mesh import (
@@ -125,6 +131,12 @@ __all__ = [
     "set_client_hooks",
     "MeshFailure",
     "SupervisionError",
+    "ActorFailedError",
+    "SupervisionHandlerError",
+    "ProcessExitedError",
+    "ActorUnreachableError",
+    "ActorGoneError",
+    "ActorStoppedError",
     "config",
     "get_meter",
     "span",

@@ -18,11 +18,17 @@ use hyperactor::Instance;
 use hyperactor::actor::AbortReason;
 use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
+use hyperactor::actor::TypedError;
+use hyperactor::monitor::MonitorFailure;
 use hyperactor::supervision::ActorSupervisionEvent;
 use hyperactor::supervision::SupervisionObservation;
 use hyperactor_mesh::supervision::MeshFailure;
+use hyperactor_mesh::supervision::ProcFailure;
+use pyo3::IntoPyObjectExt;
+use pyo3::exceptions::PyBaseException;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_multipart::Part;
@@ -141,14 +147,28 @@ pub trait Supervisable: Send + Sync {
     async fn supervision_event(&self, instance: &Instance<PythonActor>) -> Option<PyErr>;
 }
 
+/// A supervision failure: an actor that a call or mesh depends on failed,
+/// stopped, or could not be reached.
+///
+/// Subclasses name what Monarch observed: `ActorFailedError`,
+/// `ProcessExitedError`, `ActorUnreachableError`, `ActorGoneError`, and
+/// `ActorStoppedError`. This class itself covers the remaining failures.
+/// `endpoint` names the endpoint whose call failed, if any.
+///
+/// When a Python exception killed the actor at the root of the failure,
+/// `__cause__` is its `ActorError`; otherwise there is no cause.
+///
+/// Constructor arguments are positional and are kept as the exception's
+/// `args`, so every subclass and field survives pickling.
 #[pyclass(
     name = "SupervisionError",
     module = "monarch._rust_bindings.monarch_hyperactor.supervision",
-    extends = PyRuntimeError
+    extends = PyRuntimeError,
+    subclass
 )]
 #[derive(Clone, Debug)]
 pub struct SupervisionError {
-    #[pyo3(set)]
+    #[pyo3(get)]
     pub endpoint: Option<String>,
     pub message: String,
 }
@@ -156,19 +176,9 @@ pub struct SupervisionError {
 #[pymethods]
 impl SupervisionError {
     #[new]
-    #[pyo3(signature = (message, endpoint=None))]
+    #[pyo3(signature = (message, endpoint=None, /))]
     fn new(message: String, endpoint: Option<String>) -> Self {
         SupervisionError { endpoint, message }
-    }
-
-    #[staticmethod]
-    pub fn new_err(message: String) -> PyErr {
-        PyErr::new::<Self, _>(message)
-    }
-
-    #[staticmethod]
-    pub fn new_err_from_endpoint(message: String, endpoint: String) -> PyErr {
-        PyErr::new::<Self, _>((message, Some(endpoint)))
     }
 
     fn __str__(&self) -> String {
@@ -179,50 +189,337 @@ impl SupervisionError {
         }
     }
 
-    fn __repr__(&self) -> String {
-        if let Some(ep) = &self.endpoint {
-            format!("SupervisionError(endpoint='{}', '{}')", ep, self.message)
-        } else {
-            format!("SupervisionError('{}')", self.message)
-        }
+    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<String> {
+        let name = slf.get_type().name()?;
+        let this = slf.borrow();
+        Ok(match &this.endpoint {
+            Some(ep) => format!("{}(endpoint='{}', '{}')", name, ep, this.message),
+            None => format!("{}('{}')", name, this.message),
+        })
     }
 }
 
 impl SupervisionError {
-    /// The error for `failure`. When a Python exception killed the actor at
-    /// the root of the failure, the error's `__cause__` is that exception's
-    /// `ActorError`; otherwise it has no cause.
+    /// The error for `failure`; see [`PyMeshFailure::error`].
     // Not From<MeshFailure> because the return type needs to be PyErr.
     pub(crate) fn new_err_from(py: Python<'_>, failure: MeshFailure) -> PyErr {
-        let event = python_event(failure.event);
-        let message = event
-            .failure_report()
-            .unwrap_or_else(|| format!("{}", event));
-        let err = Self::new_err(message);
-        if let Some(payload) = root_exception(&event) {
-            match unpickle_actor_error(py, payload) {
-                Ok(actor_error) => err.set_cause(py, Some(PyErr::from_value(actor_error))),
-                Err(error) => tracing::warn!(
-                    actor_id = %event.caused_by().actor_id,
-                    %error,
-                    "supervision error: cannot unpickle the actor's exception",
-                ),
-            }
-        }
-        err
+        PyErr::from_value(
+            PyMeshFailure::new(failure)
+                .error(py)
+                .into_bound(py)
+                .into_any(),
+        )
     }
+
     /// Set the endpoint on a PyErr containing a SupervisionError.
     ///
-    /// If the error is a SupervisionError, sets its endpoint field and returns a new
-    /// error with the endpoint prefix. If not a SupervisionError, returns the original error.
+    /// If the error is a SupervisionError, returns a new error of the same
+    /// class, arguments, and cause, with `endpoint` set. If not a
+    /// SupervisionError, returns the original error.
     pub fn set_endpoint_on_err(py: Python<'_>, err: PyErr, endpoint: String) -> PyErr {
-        if let Ok(supervision_err) = err.value(py).extract::<SupervisionError>() {
-            let cause = err.cause(py);
-            let err = Self::new_err_from_endpoint(supervision_err.message, endpoint);
-            err.set_cause(py, cause);
-            err
-        } else {
-            err
+        let value = err.value(py);
+        let Ok(supervision_err) = value.extract::<SupervisionError>() else {
+            return err;
+        };
+        let args = value
+            .getattr("args")
+            .and_then(|args| Ok(args.cast_into::<PyTuple>()?))
+            .expect("exception args must be a tuple");
+        let mut rebuilt = vec![
+            supervision_err.message.into_py_any(py).unwrap(),
+            endpoint.into_py_any(py).unwrap(),
+        ];
+        rebuilt.extend(args.iter().skip(2).map(Bound::unbind));
+        let rebuilt = value
+            .get_type()
+            .call1(PyTuple::new(py, rebuilt).unwrap())
+            .expect("supervision error classes must accept their own args");
+        let rebuilt = PyErr::from_value(rebuilt);
+        rebuilt.set_cause(py, err.cause(py));
+        rebuilt
+    }
+}
+
+/// The actor's own code failed: a Python exception escaped it and killed it.
+/// `__cause__` is the `ActorError` that carries the exception.
+///
+/// Contrast `ActorError` raised by itself: an endpoint raised, the exception
+/// went back to that one caller, and the actor still runs. `ActorFailedError`
+/// means the actor is dead, so every call to it fails, and retrying cannot
+/// succeed.
+#[pyclass(
+    name = "ActorFailedError",
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    extends = SupervisionError,
+    subclass
+)]
+pub struct ActorFailedError;
+
+#[pymethods]
+impl ActorFailedError {
+    #[new]
+    #[pyo3(signature = (message, endpoint=None, /))]
+    fn new(message: String, endpoint: Option<String>) -> PyClassInitializer<Self> {
+        PyClassInitializer::from(SupervisionError::new(message, endpoint)).add_subclass(Self)
+    }
+}
+
+/// The actor's `__supervise__` raised while it handled a failure of one of its
+/// children. The report includes both the error and the child's failure.
+#[pyclass(
+    name = "SupervisionHandlerError",
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    extends = ActorFailedError
+)]
+pub struct SupervisionHandlerError;
+
+#[pymethods]
+impl SupervisionHandlerError {
+    #[new]
+    #[pyo3(signature = (message, endpoint=None, /))]
+    fn new(message: String, endpoint: Option<String>) -> PyClassInitializer<Self> {
+        ActorFailedError::new(message, endpoint).add_subclass(Self)
+    }
+}
+
+/// The process that hosted the actor exited, and its host observed how.
+///
+/// `signal` is set if a signal killed the process; `core_dumped` tells
+/// whether it dumped core. Otherwise `exit_code` is the process's nonzero exit
+/// code. Monarch does not attribute the exit: SIGKILL, for example, may come
+/// from the kernel's out-of-memory killer, a scheduler preemption, or an
+/// explicit kill.
+#[pyclass(
+    name = "ProcessExitedError",
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    extends = SupervisionError
+)]
+pub struct ProcessExitedError {
+    #[pyo3(get)]
+    exit_code: Option<i32>,
+    #[pyo3(get)]
+    signal: Option<i32>,
+    #[pyo3(get)]
+    core_dumped: bool,
+}
+
+#[pymethods]
+impl ProcessExitedError {
+    #[new]
+    #[pyo3(signature = (message, endpoint, exit_code, signal, core_dumped, /))]
+    fn new(
+        message: String,
+        endpoint: Option<String>,
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        core_dumped: bool,
+    ) -> PyClassInitializer<Self> {
+        PyClassInitializer::from(SupervisionError::new(message, endpoint)).add_subclass(Self {
+            exit_code,
+            signal,
+            core_dumped,
+        })
+    }
+}
+
+/// Monarch lost contact with the process that hosts the actor.
+///
+/// Either the process did not answer status requests in time, the supervision
+/// link to it stopped delivering keepalives, or its host stopped reporting its
+/// status. Monarch does not know whether the process is still running: it may
+/// be frozen, its host may be down, or the network may be partitioned.
+/// Monarch's runtime, not the actor's message handlers, answers these
+/// requests, so an actor that is busy in a long-running handler is not, by
+/// itself, reported as unreachable. A process that Monarch observed exiting
+/// is reported as `ProcessExitedError` instead.
+#[pyclass(
+    name = "ActorUnreachableError",
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    extends = SupervisionError
+)]
+pub struct ActorUnreachableError;
+
+#[pymethods]
+impl ActorUnreachableError {
+    #[new]
+    #[pyo3(signature = (message, endpoint=None, /))]
+    fn new(message: String, endpoint: Option<String>) -> PyClassInitializer<Self> {
+        PyClassInitializer::from(SupervisionError::new(message, endpoint)).add_subclass(Self)
+    }
+}
+
+/// The actor's process answered, but has no such actor: it was never spawned
+/// there, or it is gone and its record was dropped.
+#[pyclass(
+    name = "ActorGoneError",
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    extends = SupervisionError
+)]
+pub struct ActorGoneError;
+
+#[pymethods]
+impl ActorGoneError {
+    #[new]
+    #[pyo3(signature = (message, endpoint=None, /))]
+    fn new(message: String, endpoint: Option<String>) -> PyClassInitializer<Self> {
+        PyClassInitializer::from(SupervisionError::new(message, endpoint)).add_subclass(Self)
+    }
+}
+
+/// The actor stopped without failing: it, its mesh, or its process was
+/// stopped, so calls to it cannot complete.
+#[pyclass(
+    name = "ActorStoppedError",
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    extends = SupervisionError
+)]
+pub struct ActorStoppedError;
+
+#[pymethods]
+impl ActorStoppedError {
+    #[new]
+    #[pyo3(signature = (message, endpoint=None, /))]
+    fn new(message: String, endpoint: Option<String>) -> PyClassInitializer<Self> {
+        PyClassInitializer::from(SupervisionError::new(message, endpoint)).add_subclass(Self)
+    }
+}
+
+/// The Python class of a supervision failure, by what Monarch observed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailureClass {
+    Generic,
+    ActorFailed,
+    SupervisionHandler,
+    ProcessExited {
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        core_dumped: bool,
+    },
+    ActorUnreachable,
+    ActorGone,
+    ActorStopped,
+}
+
+/// What Monarch observed at the root of the event. Follows the path that
+/// [`ActorSupervisionEvent::caused_by`] walks, but stops at a lost supervision
+/// link, which `python_event` reports in place of the event's status. Must run
+/// before `python_event`, which erases the observation.
+impl From<&ActorSupervisionEvent> for FailureClass {
+    fn from(event: &ActorSupervisionEvent) -> Self {
+        match &event.observation {
+            Some(SupervisionObservation::LinkLost(_) | SupervisionObservation::ProcLinkLost(_)) => {
+                return Self::ActorUnreachable;
+            }
+            Some(SupervisionObservation::RequestFailed(_)) | None => {}
+        }
+        match (&event.actor_status, event.cause()) {
+            (ActorStatus::Stopped(_), Some(cause)) => cause.into(),
+            (status, _) => status.into(),
+        }
+    }
+}
+
+impl From<&ActorStatus> for FailureClass {
+    fn from(status: &ActorStatus) -> Self {
+        match status {
+            ActorStatus::Failed(kind) => kind.into(),
+            ActorStatus::Stopped(_) => Self::ActorStopped,
+            ActorStatus::Unknown
+            | ActorStatus::Created
+            | ActorStatus::Initializing
+            | ActorStatus::Client
+            | ActorStatus::Idle
+            | ActorStatus::Processing(..)
+            | ActorStatus::Stopping(_) => Self::Generic,
+        }
+    }
+}
+
+impl From<&ActorErrorKind> for FailureClass {
+    fn from(kind: &ActorErrorKind) -> Self {
+        match kind {
+            ActorErrorKind::UnhandledSupervisionEvent(cause) => cause.as_ref().into(),
+            ActorErrorKind::ErrorDuringHandlingSupervision(..) => Self::SupervisionHandler,
+            ActorErrorKind::External(error) => error.into(),
+            ActorErrorKind::Aborted(AbortReason::Error(error))
+                if error.error.is::<PickledException>() =>
+            {
+                Self::ActorFailed
+            }
+            ActorErrorKind::SyntheticSupervision(synthetic) => synthetic.failure.as_ref().into(),
+            ActorErrorKind::Generic(_)
+            | ActorErrorKind::Aborted(AbortReason::Error(_) | AbortReason::Message(_))
+            | ActorErrorKind::SignalChannelClosed => Self::Generic,
+        }
+    }
+}
+
+impl From<&TypedError> for FailureClass {
+    fn from(error: &TypedError) -> Self {
+        let Ok(failure) = error.decode_or_generic::<ProcFailure>() else {
+            return Self::Generic;
+        };
+        match failure {
+            ProcFailure::Exited { code, .. } => Self::ProcessExited {
+                exit_code: Some(code),
+                signal: None,
+                core_dumped: false,
+            },
+            ProcFailure::Killed {
+                signal,
+                core_dumped,
+                ..
+            } => Self::ProcessExited {
+                exit_code: None,
+                signal: Some(signal),
+                core_dumped,
+            },
+            ProcFailure::Unreachable { .. } => Self::ActorUnreachable,
+        }
+    }
+}
+
+impl From<&MonitorFailure> for FailureClass {
+    fn from(failure: &MonitorFailure) -> Self {
+        match failure {
+            MonitorFailure::StatusRequestTimedOut { .. }
+            | MonitorFailure::StatusReplyClosed { .. }
+            | MonitorFailure::DeliveryProgressRequestTimedOut { .. } => Self::ActorUnreachable,
+            MonitorFailure::ActorGone { .. } => Self::ActorGone,
+            MonitorFailure::ActorStopped { .. } => Self::ActorStopped,
+            MonitorFailure::ActorFailed { status, .. } => status.into(),
+            MonitorFailure::DeliveryProgressStalled { .. }
+            | MonitorFailure::MonitorStopped { .. } => Self::Generic,
+        }
+    }
+}
+
+impl FailureClass {
+    /// The Python exception for this failure, reported as `message`.
+    fn into_err(self, message: String) -> PyErr {
+        let endpoint: Option<String> = None;
+        match self {
+            FailureClass::Generic => PyErr::new::<SupervisionError, _>((message, endpoint)),
+            FailureClass::ActorFailed => PyErr::new::<ActorFailedError, _>((message, endpoint)),
+            FailureClass::SupervisionHandler => {
+                PyErr::new::<SupervisionHandlerError, _>((message, endpoint))
+            }
+            FailureClass::ProcessExited {
+                exit_code,
+                signal,
+                core_dumped,
+            } => PyErr::new::<ProcessExitedError, _>((
+                message,
+                endpoint,
+                exit_code,
+                signal,
+                core_dumped,
+            )),
+            FailureClass::ActorUnreachable => {
+                PyErr::new::<ActorUnreachableError, _>((message, endpoint))
+            }
+            FailureClass::ActorGone => PyErr::new::<ActorGoneError, _>((message, endpoint)),
+            FailureClass::ActorStopped => PyErr::new::<ActorStoppedError, _>((message, endpoint)),
         }
     }
 }
@@ -235,12 +532,17 @@ impl SupervisionError {
 )]
 pub struct PyMeshFailure {
     pub inner: MeshFailure,
+    class: FailureClass,
 }
 
 impl PyMeshFailure {
     pub fn new(mut failure: MeshFailure) -> Self {
+        let class = FailureClass::from(&failure.event);
         failure.event = python_event(failure.event);
-        Self { inner: failure }
+        Self {
+            inner: failure,
+            class,
+        }
     }
 }
 
@@ -293,6 +595,26 @@ impl PyMeshFailure {
             .transpose()
     }
 
+    /// The `SupervisionError` for this failure: the exception that a call
+    /// to the failed actor raises, of the subclass that names what Monarch
+    /// observed. When a Python exception killed the actor at the root of the
+    /// failure, its `__cause__` is that exception's `ActorError`.
+    #[getter]
+    fn error(&self, py: Python<'_>) -> Py<PyBaseException> {
+        let err = self.class.into_err(self.report());
+        if let Some(payload) = root_exception(&self.inner.event) {
+            match unpickle_actor_error(py, payload) {
+                Ok(actor_error) => err.set_cause(py, Some(PyErr::from_value(actor_error))),
+                Err(error) => tracing::warn!(
+                    actor_id = %self.inner.event.caused_by().actor_id,
+                    %error,
+                    "supervision error: cannot unpickle the actor's exception",
+                ),
+            }
+        }
+        err.into_value(py)
+    }
+
     fn __repr__(&self) -> String {
         format!("{}", self)
     }
@@ -310,6 +632,18 @@ pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
     // Add the exception to the module using its type object
     module.add("SupervisionError", py.get_type::<SupervisionError>())?;
+    module.add("ActorFailedError", py.get_type::<ActorFailedError>())?;
+    module.add(
+        "SupervisionHandlerError",
+        py.get_type::<SupervisionHandlerError>(),
+    )?;
+    module.add("ProcessExitedError", py.get_type::<ProcessExitedError>())?;
+    module.add(
+        "ActorUnreachableError",
+        py.get_type::<ActorUnreachableError>(),
+    )?;
+    module.add("ActorGoneError", py.get_type::<ActorGoneError>())?;
+    module.add("ActorStoppedError", py.get_type::<ActorStoppedError>())?;
     module.add("MeshFailure", py.get_type::<PyMeshFailure>())?;
     Ok(())
 }
@@ -319,8 +653,8 @@ mod tests {
     use hyperactor::Actor;
     use hyperactor::Proc;
     use hyperactor::ProcAddr;
-    use hyperactor::actor::TypedError;
     use hyperactor::channel::ChannelAddr;
+    use hyperactor::monitor::SyntheticSupervision;
     use hyperactor::supervision::SupervisionTarget;
     use hyperactor::testing::proc_supervison::ProcSupervisionCoordinator;
 
@@ -393,6 +727,175 @@ mod tests {
     }
 
     #[test]
+    fn failure_class_names_the_root_condition() {
+        let leaf = |status| unhandled("parent", event("leaf", status), false);
+        let addr = event("leaf", ActorStatus::Idle).actor_id;
+        let synthetic = |failure| {
+            ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(Box::new(
+                SyntheticSupervision::new(addr.clone(), failure),
+            )))
+        };
+        let target = SupervisionTarget {
+            actor_id: addr.clone(),
+            display_name: None,
+        };
+        let pickled = PickledException(Part::from(bytes::Bytes::from_static(b"pickled")));
+        let cases = [
+            (
+                leaf(ActorStatus::generic_failure("keepalive"))
+                    .with_observation(Some(SupervisionObservation::LinkLost(target.clone()))),
+                FailureClass::ActorUnreachable,
+            ),
+            (
+                leaf(ActorStatus::generic_failure("liveness"))
+                    .with_observation(Some(SupervisionObservation::ProcLinkLost(target))),
+                FailureClass::ActorUnreachable,
+            ),
+            (
+                leaf(synthetic(MonitorFailure::StatusRequestTimedOut {
+                    actor_id: addr.clone(),
+                    timeout_millis: 20000,
+                })),
+                FailureClass::ActorUnreachable,
+            ),
+            (
+                leaf(synthetic(MonitorFailure::ActorGone {
+                    actor_id: addr.clone(),
+                })),
+                FailureClass::ActorGone,
+            ),
+            (
+                leaf(synthetic(MonitorFailure::DeliveryProgressStalled {
+                    actor_id: addr.clone(),
+                    from: addr.clone(),
+                    largest_sent: 2,
+                    largest_dequeueable: 1,
+                    timeout: std::time::Duration::from_secs(1),
+                })),
+                FailureClass::Generic,
+            ),
+            (
+                leaf(ActorStatus::external_failure(
+                    "killed",
+                    &ProcFailure::Killed {
+                        signal: 9,
+                        core_dumped: false,
+                        stderr_tail: vec![],
+                    },
+                )),
+                FailureClass::ProcessExited {
+                    exit_code: None,
+                    signal: Some(9),
+                    core_dumped: false,
+                },
+            ),
+            (
+                leaf(ActorStatus::external_failure(
+                    "exited",
+                    &ProcFailure::Exited {
+                        code: 3,
+                        stderr_tail: vec![],
+                    },
+                )),
+                FailureClass::ProcessExited {
+                    exit_code: Some(3),
+                    signal: None,
+                    core_dumped: false,
+                },
+            ),
+            (
+                leaf(ActorStatus::external_failure(
+                    "host unreachable",
+                    &ProcFailure::Unreachable {
+                        timeout: std::time::Duration::from_secs(1),
+                    },
+                )),
+                FailureClass::ActorUnreachable,
+            ),
+            (
+                leaf(ActorStatus::Failed(ActorErrorKind::Aborted(
+                    AbortReason::Error(TypedError::new("raised", &pickled)),
+                ))),
+                FailureClass::ActorFailed,
+            ),
+            (
+                leaf(ActorStatus::Failed(ActorErrorKind::Aborted(
+                    AbortReason::Message("reason".to_string()),
+                ))),
+                FailureClass::Generic,
+            ),
+            (
+                event(
+                    "parent",
+                    ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(
+                        "handler raised".to_string(),
+                        Box::new(event("leaf", ActorStatus::generic_failure("boom"))),
+                    )),
+                ),
+                FailureClass::SupervisionHandler,
+            ),
+            (
+                event("leaf", ActorStatus::Stopped("stopped".to_string())),
+                FailureClass::ActorStopped,
+            ),
+            (
+                leaf(ActorStatus::generic_failure("boom")),
+                FailureClass::Generic,
+            ),
+        ];
+        for (event, class) in cases {
+            assert_eq!(FailureClass::from(&event), class, "{event}");
+        }
+    }
+
+    #[test]
+    fn typed_error_decodes_structured_cause() {
+        let failure = ProcFailure::Exited {
+            code: 3,
+            stderr_tail: vec!["last diagnostic".to_string()],
+        };
+        let status = ActorStatus::external_failure(failure.to_string(), &failure);
+        let ActorStatus::Failed(ActorErrorKind::External(error)) = status else {
+            panic!("expected an external failure, got {status:?}");
+        };
+        assert_eq!(error.decode_or_generic::<ProcFailure>(), Ok(failure));
+        assert_eq!(
+            error.decode_or_generic::<PickledException>(),
+            Err(ActorErrorKind::Generic(
+                "the process this actor was running on exited with non-zero code 3\nstderr tail:\nlast diagnostic"
+                    .to_string(),
+            )),
+        );
+    }
+
+    #[test]
+    fn exception_abort_reports_its_message() {
+        let payload = PickledException(Part::from(bytes::Bytes::from_static(b"pickled")));
+        let child = event(
+            "child",
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(
+                TypedError::new(
+                    "Actor call child.step failed: ValueError: boom\nTraceback",
+                    &payload,
+                ),
+            ))),
+        );
+        assert_eq!(
+            format!("{}", child),
+            "Supervision event: actor child failed:\n\
+             \x20 Actor call child.step failed: ValueError: boom\n\
+             \x20 Traceback"
+        );
+        let report = unhandled("parent", child, false).failure_report().unwrap();
+        assert_eq!(
+            report,
+            "The actor child and all its descendants have failed:\n\
+             \x20 Actor call child.step failed: ValueError: boom\n\
+             \x20 Traceback"
+        );
+    }
+
+    #[test]
     fn root_exception_follows_unhandled_chain() {
         let payload = PickledException(Part::from(bytes::Bytes::from_static(b"pickled")));
         let leaf = event(
@@ -418,17 +921,24 @@ mod tests {
 
     #[test]
     fn root_exception_skips_malformed_payload() {
-        let error = wirevalue::Any::serialize_with_encoding_as::<PickledException, _>(
+        let payload = wirevalue::Any::serialize_with_encoding_as::<PickledException, _>(
             wirevalue::Encoding::Multipart,
-            &(),
+            &ProcFailure::Unreachable {
+                timeout: std::time::Duration::from_secs(1),
+            },
         )
         .unwrap();
+        let error = TypedError {
+            message: "actor failed".to_string(),
+            error: payload,
+        };
+        assert_eq!(
+            error.decode_or_generic::<PickledException>(),
+            Err(ActorErrorKind::Generic("actor failed".to_string())),
+        );
         let leaf = event(
             "leaf",
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(TypedError {
-                message: "actor failed".to_string(),
-                error,
-            }))),
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(error))),
         );
         assert_eq!(root_exception(&leaf), None);
     }
