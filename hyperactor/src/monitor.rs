@@ -39,6 +39,7 @@ use crate::Port;
 use crate::PortRef;
 use crate::RemoteMessage;
 use crate::StatusMessage;
+use crate::TerminalStatus;
 use crate::actor::ActorStatus;
 use crate::actor::Referable;
 use crate::config::ACTOR_MONITOR_DELIVERY_TIMEOUT;
@@ -53,7 +54,8 @@ use crate::ordering::Sequencer;
 use crate::proc::DeliveryProgressResponse;
 use crate::supervision::local_fence;
 
-const DEFAULT_INITIAL_DELAY: Duration = Duration::from_secs(2);
+/// Delay before an activated monitor first polls.
+pub const DEFAULT_INITIAL_DELAY: Duration = Duration::from_secs(2);
 
 /// The current state of an actor monitor.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Named)]
@@ -689,9 +691,6 @@ struct MonitorPollTimeout;
 struct MonitorStatusReply(Option<ActorStatus>);
 
 #[derive(Debug)]
-struct MonitorTerminalStatus(Option<ActorStatus>);
-
-#[derive(Debug)]
 struct MonitorDeliveryReply(DeliveryProgressResponse);
 
 #[derive(Debug)]
@@ -705,10 +704,7 @@ struct DeliveryPollResult {
 impl Actor for MonitorActor {
     async fn init(&mut self, this: &Instance<Self>) -> anyhow::Result<()> {
         this.set_system();
-        let subscriber = this
-            .port::<MonitorTerminalStatus>()
-            .contramap(MonitorTerminalStatus)
-            .bind();
+        let subscriber = this.port::<TerminalStatus>().bind();
         let subscription_id = Uuid::new_v4();
         let mut status_port = self.target.status_port();
         status_port.return_undeliverable(false);
@@ -716,6 +712,7 @@ impl Actor for MonitorActor {
             this,
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber,
             },
         );
@@ -890,11 +887,11 @@ impl MonitorPollActor {
 }
 
 #[async_trait]
-impl Handler<MonitorTerminalStatus> for MonitorActor {
+impl Handler<TerminalStatus> for MonitorActor {
     async fn handle(
         &mut self,
         cx: &Context<Self>,
-        MonitorTerminalStatus(status): MonitorTerminalStatus,
+        TerminalStatus { status, .. }: TerminalStatus,
     ) -> anyhow::Result<()> {
         if matches!(self.state, MonitorState::Failed(_)) {
             return Ok(());
