@@ -4,8 +4,6 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-# pyre-unsafe
-
 from __future__ import annotations
 
 import contextvars
@@ -14,8 +12,7 @@ import os
 import subprocess
 from typing import Any, Optional
 
-from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionError
-from monarch.actor import Actor, endpoint
+from monarch.actor import Actor, endpoint, SupervisionError
 from pyre_extensions import none_throws
 
 logger: logging.Logger = logging.getLogger(__name__)

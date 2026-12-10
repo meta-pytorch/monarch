@@ -23,7 +23,10 @@ from monarch._rust_bindings.monarch_hyperactor.mailbox import (
 )
 from monarch._rust_bindings.monarch_hyperactor.proc import ProcId, Uid
 from monarch._rust_bindings.monarch_hyperactor.shape import Extent
-from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure
+from monarch._rust_bindings.monarch_hyperactor.supervision import (
+    MeshFailure,
+    SupervisionError,
+)
 from monarch._src.actor import config
 from monarch._src.actor.actor_mesh import (
     Accumulator,
@@ -121,6 +124,7 @@ __all__ = [
     "ClientHooks",
     "set_client_hooks",
     "MeshFailure",
+    "SupervisionError",
     "config",
     "get_meter",
     "span",
