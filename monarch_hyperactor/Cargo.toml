@@ -41,6 +41,7 @@ nix = { version = "0.32.0", features = ["dir", "event", "hostname", "inotify", "
 opentelemetry = "0.31"
 pyo3 = { version = "0.27", features = ["anyhow", "multiple-pymethods", "py-clone"] }
 pyo3-async-runtimes = { version = "0.27", features = ["attributes", "tokio-runtime"] }
+rustls = { version = "0.23.46", features = ["ring"] }
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
@@ -52,6 +53,8 @@ wirevalue = { version = "0.0.0", path = "../wirevalue" }
 
 [dev-dependencies]
 dir-diff = "0.3.3"
+rcgen = { version = "0.14.10", features = ["x509-parser"] }
+tracing-test = { version = "0.2.6", features = ["no-env-filter"] }
 
 [build-dependencies]
 build_utils = { version = "0.0.0", path = "../build_utils" }

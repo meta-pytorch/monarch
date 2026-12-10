@@ -96,6 +96,7 @@ from monarch._src.actor.endpoint import (
 )
 from monarch._src.actor.future import Future
 from monarch._src.actor.mpsc import Receiver  # noqa: F401 - used in annotations
+from monarch._src.actor.peer_policy import ensure_peer_policy_installed
 from monarch._src.actor.python_extension_methods import rust_struct
 from monarch._src.actor.returns_future import returns_future
 from monarch._src.actor.shape import MeshTrait, NDSlice
@@ -616,6 +617,7 @@ def _init_client_context(via: Optional[str] = None) -> Context:
     bind_addr = (
         "tcp://127.0.0.1:0" if via is not None and sys.platform == "darwin" else None
     )
+    ensure_peer_policy_installed()
     hy_host_mesh, hy_proc_mesh, hy_instance = bootstrap_host(
         default_bootstrap_cmd(), via=via, bind_addr=bind_addr
     )

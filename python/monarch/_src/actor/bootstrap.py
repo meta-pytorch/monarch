@@ -20,6 +20,7 @@ from monarch._rust_bindings.monarch_hyperactor.shape import Extent
 from monarch._src.actor.actor_mesh import _Lazy
 from monarch._src.actor.future import Future
 from monarch._src.actor.host_mesh import HostMesh
+from monarch._src.actor.peer_policy import ensure_peer_policy_installed
 
 PrivateKey = Union[bytes, Path, None]
 CA = Union[bytes, Path, Literal["trust_all_connections"]]
@@ -86,6 +87,7 @@ def _reject_blocking_worker_loop_in_tokio(operation: str) -> None:
 
 
 def _start_worker_loop_forever(address: str) -> Future[None]:
+    ensure_peer_policy_installed()
     return Future._from_handle(_native_start_worker_loop_forever(address))
 
 
@@ -202,6 +204,7 @@ def run_worker_loop_until_shutdown(
     """
     _validate_worker_loop_args(private_key=private_key, ca=ca, address=address)
     _reject_blocking_worker_loop_in_tokio("run_worker_loop_until_shutdown")
+    ensure_peer_policy_installed()
     _native_start_worker_loop_until_shutdown(address).get()
 
 

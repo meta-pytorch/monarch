@@ -21,6 +21,9 @@
 //!    has registered its local wait before a test requests an interrupt.
 //! 5. `_call_in_tokio_context`, a synchronous probe call with the runtime-entered
 //!    state that makes nested blocking unsafe, without a coroutine driver.
+//! 6. `_policy_runtime_built` and `_start_peer_policy_call`, from
+//!    `peer_policy`: whether the peer policy's runtime has been built, and one
+//!    policy call started in the background.
 //!
 //! Everything here is private support: nothing is re-exported from `monarch`
 //! and no production Python imports it.
@@ -383,6 +386,7 @@ pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(_delayed_handle_gate_stats, module)?)?;
     module.add_function(wrap_pyfunction!(_call_in_tokio_context, module)?)?;
     crate::actor::register_testing_python_bindings(module)?;
+    crate::peer_policy::register_testing_python_bindings(module)?;
     Ok(())
 }
 
