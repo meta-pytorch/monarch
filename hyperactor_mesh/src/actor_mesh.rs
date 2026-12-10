@@ -2451,6 +2451,8 @@ mod tests {
     use crate::proc_mesh::USE_DIRECT_SPAWN;
     use crate::resource;
     use crate::supervision::MeshFailure;
+    use crate::supervision::ProcFailure;
+    use crate::supervision::typed_proc_failure;
     use crate::test_utils::local_host_mesh;
     use crate::testactor;
     use crate::testing;
@@ -3389,11 +3391,15 @@ mod tests {
                     .starts_with(child_name.label().unwrap().as_str())
             );
             let cause = event.caused_by();
-            if let ActorStatus::Failed(ActorErrorKind::Generic(msg)) = &cause.actor_status {
-                assert!(msg.contains("exited with non-zero code 1"), "{}", msg);
-            } else {
-                panic!("actor status is not failed: {}", cause.actor_status);
-            }
+            let (message, failure) = typed_proc_failure(&cause.actor_status);
+            assert!(message.contains("exited with non-zero code 1"), "{message}");
+            assert_eq!(
+                failure,
+                ProcFailure::Exited {
+                    code: 1,
+                    stderr_tail: vec![],
+                },
+            );
         };
         check_event(&failure.event);
 

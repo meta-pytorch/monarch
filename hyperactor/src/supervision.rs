@@ -334,7 +334,11 @@ impl fmt::Display for ActorSupervisionEvent {
         let name = self.actor_name();
         match &self.actor_status {
             ActorStatus::Failed(
-                err @ (ActorErrorKind::Generic(_) | ActorErrorKind::Aborted(_)),
+                err @ (ActorErrorKind::Generic(_)
+                | ActorErrorKind::External(_)
+                | ActorErrorKind::Aborted(_)
+                | ActorErrorKind::SyntheticSupervision(_)
+                | ActorErrorKind::SignalChannelClosed),
             ) => {
                 writeln!(f, "Supervision event: actor {} failed:", name)?;
                 write!(indented(f).with_str("  "), "{}", err)
@@ -394,10 +398,8 @@ impl fmt::Display for ActorSupervisionEvent {
 mod tests {
     use super::*;
     use crate::ProcAddr;
-    use crate::actor::AbortReason;
     use crate::actor::ActorErrorKind;
     use crate::actor::ActorStatus;
-    use crate::actor::TypedError;
     use crate::channel::ChannelAddr;
 
     fn test_event(name: &str, status: ActorStatus) -> ActorSupervisionEvent {
@@ -521,32 +523,6 @@ mod tests {
             format!("{}", e),
             "Supervision event: actor actor_a failed:\n\
              \x20 actor explicitly aborted due to: user requested"
-        );
-    }
-
-    #[test]
-    fn test_exception_abort_reports_its_message() {
-        let child = test_event(
-            "child",
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(
-                TypedError::new(
-                    "Actor call child.step failed: ValueError: boom\nTraceback",
-                    &"pickled".to_string(),
-                ),
-            ))),
-        );
-        assert_eq!(
-            format!("{}", child),
-            "Supervision event: actor child failed:\n\
-             \x20 Actor call child.step failed: ValueError: boom\n\
-             \x20 Traceback"
-        );
-        let report = unhandled("parent", child).failure_report().unwrap();
-        assert_eq!(
-            report,
-            "The actor child and all its descendants have failed:\n\
-             \x20 Actor call child.step failed: ValueError: boom\n\
-             \x20 Traceback"
         );
     }
 

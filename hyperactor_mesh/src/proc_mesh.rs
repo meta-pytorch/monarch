@@ -1606,6 +1606,10 @@ mod tests {
     #[cfg(fbcode_build)]
     use crate::service_registry::ServiceError;
     #[cfg(fbcode_build)]
+    use crate::supervision::ProcFailure;
+    #[cfg(fbcode_build)]
+    use crate::supervision::typed_proc_failure;
+    #[cfg(fbcode_build)]
     use crate::testactor;
     #[cfg(fbcode_build)]
     use crate::testing;
@@ -1849,9 +1853,13 @@ mod tests {
             "the failure should name the actor by its point in the spawned mesh"
         );
         assert_eq!(
-            failure.event.actor_status,
-            ActorStatus::generic_failure(
-                "the process this actor was running on exited with non-zero code 1"
+            typed_proc_failure(&failure.event.actor_status),
+            (
+                "the process this actor was running on exited with non-zero code 1",
+                ProcFailure::Exited {
+                    code: 1,
+                    stderr_tail: vec![],
+                },
             ),
             "the failure should report its process's exit status"
         );
@@ -1917,9 +1925,13 @@ mod tests {
         .await
         .expect("the host should answer for the actor of an exited process");
         assert_eq!(
-            status,
-            ActorStatus::generic_failure(
-                "the process this actor was running on exited with non-zero code 70"
+            typed_proc_failure(&status),
+            (
+                "the process this actor was running on exited with non-zero code 70",
+                ProcFailure::Exited {
+                    code: 70,
+                    stderr_tail: vec![],
+                },
             )
         );
 
