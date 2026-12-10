@@ -13,7 +13,7 @@ license = "BSD-3-Clause"
 anyhow = "1.0.104"
 clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 hyperactor_mesh = { version = "0.0.0", path = "../hyperactor_mesh" }
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 tokio = { version = "1.54.1", features = ["full"] }
 urlencoding = "2.1.0"
 
