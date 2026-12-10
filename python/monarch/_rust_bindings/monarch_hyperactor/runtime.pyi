@@ -48,3 +48,7 @@ def _force_unsanctioned_gil_on_control_plane() -> None:
     negative fitness test.
     """
     ...
+
+def _data_plane_shutdown_started() -> bool:
+    """Whether data-plane shutdown has begun in this process. For tests."""
+    ...
