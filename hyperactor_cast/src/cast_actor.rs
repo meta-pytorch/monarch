@@ -3391,14 +3391,15 @@ mod tests {
     #[async_timed_test(timeout_secs = 30)]
     async fn test_control_cast_subscribes_every_actor_terminal() {
         let fixture = ControlCastFixture::new();
-        let (subscriber, mut notifications) = context::Mailbox::mailbox(&fixture.client)
-            .open_port::<Option<hyperactor::actor::ActorStatus>>();
+        let (subscriber, mut notifications) =
+            context::Mailbox::mailbox(&fixture.client).open_port::<hyperactor::TerminalStatus>();
         let subscriber = subscriber.bind();
         let recording = record_split_port_tree(subscriber.port_addr().clone());
         fixture.cast_control(
             ControlPort::Status,
             hyperactor::StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber,
             },
         );
@@ -3407,9 +3408,9 @@ mod tests {
         for rank in 0..fixture.receivers.len() {
             fixture.stop_receiver(rank).await;
         }
-        for status in recv_each(&mut notifications, fixture.receivers.len()).await {
+        for notification in recv_each(&mut notifications, fixture.receivers.len()).await {
             assert!(matches!(
-                status,
+                notification.status,
                 Some(hyperactor::actor::ActorStatus::Stopped(_))
             ));
         }
@@ -3422,13 +3423,14 @@ mod tests {
     #[async_timed_test(timeout_secs = 30)]
     async fn test_control_cast_unsubscribes_every_actor_terminal() {
         let fixture = ControlCastFixture::new();
-        let (subscriber, mut notifications) = context::Mailbox::mailbox(&fixture.client)
-            .open_port::<Option<hyperactor::actor::ActorStatus>>();
+        let (subscriber, mut notifications) =
+            context::Mailbox::mailbox(&fixture.client).open_port::<hyperactor::TerminalStatus>();
         let subscription_id = Uuid::new_v4();
         fixture.cast_control(
             ControlPort::Status,
             hyperactor::StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );

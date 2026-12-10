@@ -621,10 +621,6 @@ impl TerminatedSnapshot {
 
 /// Actor status control-plane message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "keep the existing GetStatus wire representation stable while adding smaller subscription requests"
-)]
 pub enum StatusMessage {
     /// Return the destination actor's current or tombstoned status.
     GetStatus {
@@ -650,9 +646,11 @@ pub enum StatusMessage {
     SubscribeTerminal {
         /// Identifies this subscription.
         subscription_id: Uuid,
-        /// Port receiving `None` for an unknown actor and `Some(status)` for a
-        /// known actor. The subscription is removed before notification.
-        subscriber: PortRef<Option<ActorStatus>>,
+        /// Optional opaque tag echoed in the notification.
+        tag: Option<Part>,
+        /// Port receiving the terminal notification. The subscription is
+        /// removed before notification.
+        subscriber: PortRef<TerminalStatus>,
     },
     /// Cancel the terminal-status subscription with `subscription_id`, even if
     /// its [`StatusMessage::SubscribeTerminal`] has not arrived yet.
@@ -672,6 +670,16 @@ pub enum StatusMessage {
     },
 }
 wirevalue::register_type!(StatusMessage);
+
+/// Notification from [`StatusMessage::SubscribeTerminal`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
+pub struct TerminalStatus {
+    /// The subscription's optional tag, unchanged.
+    pub tag: Option<Part>,
+    /// `None` for an unknown actor and `Some(status)` for a known actor.
+    pub status: Option<ActorStatus>,
+}
+wirevalue::register_type!(TerminalStatus);
 
 /// Reply to [`StatusMessage::GetTaggedStatus`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
@@ -702,9 +710,42 @@ pub(crate) fn actor_map<K: Eq + Hash, V>() -> DashMap<K, V> {
 struct TerminalSubscriptions {
     /// At most [`MAX_TERMINAL_STATUS_SUBSCRIBERS`] entries, evicting the
     /// oldest.
-    active: VecDeque<(Uuid, PortRef<Option<ActorStatus>>)>,
+    active: VecDeque<(Uuid, TerminalSubscriber)>,
     /// Subscriptions cancelled before they arrived.
     cancelled: HashSet<Uuid>,
+}
+
+pub(crate) struct TerminalSubscriber {
+    pub(crate) tag: Option<Part>,
+    pub(crate) port: PortRef<TerminalStatus>,
+}
+
+impl TerminalSubscriber {
+    pub(crate) fn notify(
+        self,
+        sender: &impl MailboxSender,
+        actor: ActorAddr,
+        status: Option<ActorStatus>,
+    ) {
+        let envelope = MessageEnvelope::serialize(
+            actor,
+            self.port.into_port_addr(),
+            &TerminalStatus {
+                tag: self.tag,
+                status,
+            },
+            Flattrs::new(),
+        );
+        let Ok(mut envelope) = envelope else {
+            tracing::error!("failed to serialize terminal status notification");
+            return;
+        };
+        envelope.set_header(SEQ_INFO, SeqInfo::Direct);
+        // The subscription has already been removed. A stale subscriber
+        // should not cause a supervision failure in the target runtime.
+        envelope.set_return_undeliverable(false);
+        sender.post(envelope, crate::mailbox::monitored_return_handle());
+    }
 }
 
 /// Response to a delivery progress query.
@@ -1068,9 +1109,17 @@ impl Proc {
             }
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag,
                 subscriber,
             } => {
-                self.subscribe_terminal_status(actor_id, subscription_id, subscriber);
+                self.subscribe_terminal_status(
+                    actor_id,
+                    subscription_id,
+                    TerminalSubscriber {
+                        tag,
+                        port: subscriber,
+                    },
+                );
             }
             StatusMessage::UnsubscribeTerminal { subscription_id } => {
                 self.unsubscribe_terminal_status(actor_id, subscription_id);
@@ -1132,35 +1181,11 @@ impl Proc {
         }
     }
 
-    fn send_terminal_status(
-        &self,
-        actor_addr: &ActorAddr,
-        subscriber: PortRef<Option<ActorStatus>>,
-        status: Option<ActorStatus>,
-    ) {
-        let envelope = MessageEnvelope::serialize(
-            actor_addr.clone(),
-            subscriber.into_port_addr(),
-            &status,
-            Flattrs::new(),
-        );
-        let Ok(mut envelope) = envelope else {
-            tracing::error!(actor_id = %actor_addr, "failed to serialize terminal status notification");
-            return;
-        };
-        envelope.set_header(SEQ_INFO, SeqInfo::Direct);
-        // A terminal subscription is one-shot and has already been removed.
-        // Dropping an undeliverable notification avoids a stale subscriber
-        // causing another supervision failure in the target runtime.
-        envelope.set_return_undeliverable(false);
-        self.post(envelope, crate::mailbox::monitored_return_handle());
-    }
-
     fn subscribe_terminal_status(
         &self,
         actor_id: &ActorId,
         subscription_id: Uuid,
-        subscriber: PortRef<Option<ActorStatus>>,
+        subscriber: TerminalSubscriber,
     ) {
         if let Some(cell) = self.get_instance_by_id(actor_id) {
             cell.subscribe_terminal_status(subscription_id, subscriber);
@@ -1169,7 +1194,7 @@ impl Proc {
 
         let status = self.status_for_actor(actor_id);
         let actor_addr = ActorAddr::new(actor_id.clone(), self.default_location());
-        self.send_terminal_status(&actor_addr, subscriber, status);
+        subscriber.notify(self, actor_addr, status);
     }
 
     fn unsubscribe_terminal_status(&self, actor_id: &ActorId, subscription_id: Uuid) {
@@ -4786,11 +4811,7 @@ impl InstanceCell {
         &self.inner.status
     }
 
-    fn subscribe_terminal_status(
-        &self,
-        subscription_id: Uuid,
-        subscriber: PortRef<Option<ActorStatus>>,
-    ) {
+    fn subscribe_terminal_status(&self, subscription_id: Uuid, subscriber: TerminalSubscriber) {
         let mut subscriptions = self.inner.terminal_status_subscriptions.lock().unwrap();
         if subscriptions.cancelled.remove(&subscription_id) {
             return;
@@ -4807,8 +4828,7 @@ impl InstanceCell {
         }
 
         drop(subscriptions);
-        self.proc()
-            .send_terminal_status(self.actor_addr(), subscriber, Some(status));
+        subscriber.notify(self.proc(), self.actor_addr().clone(), Some(status));
     }
 
     fn unsubscribe_terminal_status(&self, subscription_id: Uuid) {
@@ -4831,8 +4851,7 @@ impl InstanceCell {
         let subscriptions =
             std::mem::take(&mut *self.inner.terminal_status_subscriptions.lock().unwrap());
         for (_, subscriber) in subscriptions.active {
-            self.proc()
-                .send_terminal_status(self.actor_addr(), subscriber, Some(status.clone()));
+            subscriber.notify(self.proc(), self.actor_addr().clone(), Some(status.clone()));
         }
     }
 
@@ -5765,11 +5784,12 @@ mod tests {
         let proc = Proc::isolated();
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         actor.actor_addr().status_port().post(
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );
@@ -5782,10 +5802,12 @@ mod tests {
         );
 
         actor.drain_and_stop("test").unwrap();
-        let status = tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
-            .await
-            .expect("terminal status notification should arrive")
-            .expect("terminal status subscriber should remain open");
+        let TerminalStatus { tag, status } =
+            tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
+                .await
+                .expect("terminal status notification should arrive")
+                .expect("terminal status subscriber should remain open");
+        assert_eq!(tag, None);
         assert_matches!(status, Some(ActorStatus::Stopped(reason)) if reason == "test");
     }
 
@@ -5794,12 +5816,13 @@ mod tests {
         let proc = Proc::isolated();
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         let subscription_id = Uuid::new_v4();
         actor.actor_addr().status_port().post(
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );
@@ -5824,11 +5847,12 @@ mod tests {
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
         let actor_id = actor.actor_addr().id().clone();
-        let (subscriber, status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, status_rx) = client.open_port::<TerminalStatus>();
         actor.actor_addr().status_port().post(
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );
@@ -5866,19 +5890,20 @@ mod tests {
             (actor_addr, Some(ActorStatus::Stopped("test".to_string()))),
             (proc.proc_addr().actor_addr("missing"), None),
         ] {
-            let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+            let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
             actor_addr.status_port().post(
                 &client,
                 StatusMessage::SubscribeTerminal {
                     subscription_id: Uuid::new_v4(),
+                    tag: None,
                     subscriber: subscriber.bind(),
                 },
             );
-            let status = tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
+            let notification = tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
                 .await
                 .expect("terminal status notification should arrive")
                 .expect("terminal status subscriber should remain open");
-            assert_eq!(status, expected);
+            assert_eq!(notification.status, expected);
         }
     }
 
@@ -6360,8 +6385,8 @@ mod tests {
         let client = proc.client("client");
         let uid = Uid::instance(Label::strip("pending"));
         let pending = proc.root_addr(uid.clone());
-        let (kept, _kept_rx) = client.open_port::<Option<ActorStatus>>();
-        let (cancelled, _cancelled_rx) = client.open_port::<Option<ActorStatus>>();
+        let (kept, _kept_rx) = client.open_port::<TerminalStatus>();
+        let (cancelled, _cancelled_rx) = client.open_port::<TerminalStatus>();
         let cancelled_id = Uuid::new_v4();
 
         for message in [
@@ -6370,10 +6395,12 @@ mod tests {
             },
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber: kept.bind(),
             },
             StatusMessage::SubscribeTerminal {
                 subscription_id: cancelled_id,
+                tag: None,
                 subscriber: cancelled.bind(),
             },
         ] {
@@ -6394,13 +6421,14 @@ mod tests {
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
         let actor_id = actor.actor_addr().id().clone();
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         let subscription_id = Uuid::new_v4();
 
         for message in [
             StatusMessage::UnsubscribeTerminal { subscription_id },
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         ] {
