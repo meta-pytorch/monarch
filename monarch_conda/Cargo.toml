@@ -13,10 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 aho-corasick = "1.1.5"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-tempfile = "0.9.0"
 bincode = { version = "2", features = ["serde"] }
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 digest = "0.11.3"
 filetime = "0.2.29"

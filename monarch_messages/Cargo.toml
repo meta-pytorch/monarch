@@ -8,7 +8,7 @@ edition = "2024"
 license = "BSD-3-Clause"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 derive_more = { version = "2.1.1", features = ["full"] }
 enum-as-inner = "0.7.0"
 hyperactor = { version = "0.0.0", path = "../hyperactor" }

@@ -20,7 +20,7 @@ name = "actor_mesh_benchmarks"
 path = "benches/main.rs"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = { version = "0.23.1", features = ["alloc"] }
@@ -70,7 +70,7 @@ zbus = { version = "5.19.0", features = ["async-executor", "async-fs", "async-io
 
 [dev-dependencies]
 buck-resources = "1"
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 criterion = { version = "0.8.2", features = ["async_tokio", "csv_output"] }
 jsonschema = "0.65.0"
 timed_test = { version = "0.0.0", path = "../timed_test" }

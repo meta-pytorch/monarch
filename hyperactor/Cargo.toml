@@ -31,13 +31,13 @@ path = "benches/main.rs"
 
 [dependencies]
 algebra = { version = "0.0.0", path = "../algebra" }
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-channel = "2.5.0"
 async-trait = "0.1.92"
 backoff = { version = "0.4.0", features = ["futures", "tokio"] }
 bincode = { version = "2", features = ["serde"] }
-bytes = { version = "1.12.1", features = ["serde"] }
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+bytes = { version = "1.12.2", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 derivative = "2.2"
 dns-lookup = "4.0.2"

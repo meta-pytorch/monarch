@@ -10,7 +10,7 @@ repository = "https://github.com/meta-pytorch/monarch/"
 license = "BSD-3-Clause"
 
 [dependencies]
-bytes = { version = "1.12.1", features = ["serde"] }
+bytes = { version = "1.12.2", features = ["serde"] }
 chrysalis-core = { version = "0.0.0", path = "../chrysalis-core" }
 chrysalis-transport-core = { version = "0.0.0", path = "../chrysalis-transport-core" }
 chrysalis-transport-uring = { version = "0.0.0", path = "../chrysalis-transport-uring" }

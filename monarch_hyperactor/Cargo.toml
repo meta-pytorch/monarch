@@ -16,11 +16,11 @@ name = "test_monarch_hyperactor"
 path = "tests/lib.rs"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-once-cell = "0.5.4"
 async-trait = "0.1.92"
 bincode = { version = "2", features = ["serde"] }
-bytes = { version = "1.12.1", features = ["serde"] }
+bytes = { version = "1.12.2", features = ["serde"] }
 erased-serde = "0.4.11"
 fastrand = "2.5.0"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
