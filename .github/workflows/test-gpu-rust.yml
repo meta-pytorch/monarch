@@ -97,13 +97,76 @@ jobs:
         stage_test_artifacts
         exit $rc
 
-  # ROCm has no OSDC runners, so it stays on linux_job_v2 with the same inputs.
+  # ROCm runners start this image as the job container. linux_job_v2 would
+  # docker-run it, and that daemon is not available on these runners.
   test-gpu-rust-rocm:
     name: Test GPU Rust (${{ matrix.name }}-py${{ matrix.python-version }})
     needs: set-matrix
     if: needs.set-matrix.outputs.rocm-test-matrix != ''
-    uses: pytorch/test-infra/.github/workflows/linux_job_v2.yml@main
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.set-matrix.outputs.rocm-test-matrix) }}
-    with: *test-gpu-rust-inputs
+    container:
+      image: ${{ matrix.docker-image }}
+      options: --user root --ipc=host --group-add video --shm-size 16g --cap-add=SYS_PTRACE --security-opt seccomp=unconfined
+    env:
+      RUNNER_ARTIFACT_DIR: /tmp/monarch-artifacts
+      RUNNER_TEST_RESULTS_DIR: /tmp/monarch-test-results
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+
+      - name: Download wheel
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: monarch-${{ matrix.name }}-${{ github.sha }}-py${{ matrix.python-version }}
+          path: /tmp/monarch-artifacts
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/monarch-artifacts /tmp/monarch-test-results
+          source scripts/common-setup.sh
+          python3 scripts/fetch_disabled_tests.py
+          setup_test_environment ${{ matrix.python-version }}
+          setup_rust_toolchain
+          install_system_dependencies
+          setup_tensor_engine
+          if [[ "${{ matrix.gpu-arch-type }}" == "cuda" ]]; then
+            setup_cuda_environment
+          elif [[ "${{ matrix.gpu-arch-type }}" == "rocm" ]]; then
+            setup_rocm_environment
+          fi
+          setup_pytorch_with_headers "${{ matrix.gpu-arch-type }}" "${{ matrix.gpu-arch-version }}" "${{ matrix.torch-spec }}"
+          echo "Running OSS Rust tests..."
+          ./monarch_mini/test_certs/generate.sh
+          rc=0
+          RUSTFLAGS="${RUSTFLAGS:-} --cfg hyperactor_verify_auto_traits" \
+            cargo nextest run --locked --workspace --profile ci \
+            -E "$(cat .config/nextest-filter.txt)" \
+            --exclude monarch_messages \
+            --exclude monarch_tensor_worker \
+            --exclude torch-sys-cuda \
+            --exclude monarch_rdma \
+            --exclude monarch_rdma_extension \
+            --exclude cuda_ping_pong \
+            --exclude parameter_server \
+            --exclude torch-sys || rc=$?
+          echo "=== sccache stats ==="
+          sccache --show-stats || true
+          echo "=== end sccache stats ==="
+          stage_test_artifacts
+          exit $rc
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-gpu-rust-${{ matrix.name }}-${{ github.sha }}
+          path: /tmp/monarch-artifacts/*.xml
+          if-no-files-found: ignore
