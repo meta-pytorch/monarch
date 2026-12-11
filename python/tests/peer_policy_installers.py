@@ -39,3 +39,43 @@ def returns_a_non_callable() -> object:
     global calls
     calls += 1
     return 42
+
+
+def exits() -> object:
+    global calls
+    calls += 1
+    raise SystemExit(3)
+
+
+def refuses(chain: list[bytes], ctx: dict[str, str]) -> bool:
+    return False
+
+
+class Unprintable(Exception):
+    """An exception whose text can't be formatted."""
+
+    def __repr__(self) -> str:
+        raise ValueError("can't format")
+
+    __str__ = __repr__
+
+
+class UnprintableExit(BaseException):
+    """An interruption whose text can't be formatted."""
+
+    def __repr__(self) -> str:
+        raise ValueError("can't format")
+
+    __str__ = __repr__
+
+
+def raises_unprintably() -> object:
+    global calls
+    calls += 1
+    raise Unprintable()
+
+
+def exits_unprintably() -> object:
+    global calls
+    calls += 1
+    raise UnprintableExit()

@@ -18,8 +18,14 @@ setup calls it from ``_init_client_context()``, before ``bootstrap_host()``.
 
 The installer runs once per process. It can read the job's configuration at
 startup and return a callback that uses it to decide which peers to admit.
-The installer can also return ``None`` to skip registration. The callback
-takes the certificates the peer presented, leaf first, and a dict of
+A named installer must produce a policy. If importing or running it raises
+an ``Exception``, or it returns ``None`` or something that isn't callable,
+or the callback can't be registered, ``ensure_peer_policy_installed()``
+raises ``PeerPolicyNotInstalled``. An interruption such as
+``KeyboardInterrupt`` propagates as itself on that call. Either way, every
+later call raises ``PeerPolicyNotInstalled``, and the worker loop or root
+client doesn't start. So does a process with
+``HYPERACTOR_TLS_PEER_POLICY_REQUIRED`` set and no installer named. The callback takes the certificates the peer presented, leaf first, and a dict of
 connection addresses, and returns a ``bool``. TLS authenticates the peer
 using the first certificate. The peer supplies the remaining certificates,
 which may include entries outside the verified path.
@@ -45,21 +51,60 @@ deadlock.
 """
 
 import importlib
-import logging
 import os
 import threading
+from dataclasses import dataclass
 
+from monarch._rust_bindings.monarch_hyperactor.config import get_global_config
 from monarch._rust_bindings.monarch_hyperactor.peer_policy import register_peer_policy
-
-logger: logging.Logger = logging.getLogger(__name__)
 
 # Names the Python installer to run at startup, in module:installer form.
 PEER_POLICY_ENV = "MONARCH_TLS_PEER_POLICY"
 
+
+class PeerPolicyNotInstalled(RuntimeError):
+    """The process can't have the peer policy it was configured to run.
+
+    Raised when ``MONARCH_TLS_PEER_POLICY`` names an installer whose policy
+    can't be installed, or when ``HYPERACTOR_TLS_PEER_POLICY_REQUIRED`` is set
+    and no installer is named. Worker-loop and root-client startup raise this, so
+    the process doesn't come up without its policy.
+    """
+
+
+# How to run without a policy, for the failure messages.
+_OPT_OUT = (
+    f"to run without a policy, leave {PEER_POLICY_ENV} empty and clear"
+    " HYPERACTOR_TLS_PEER_POLICY_REQUIRED"
+)
+
+
+# The recorded failure when something other than an installer error escapes.
+_INTERRUPTED = (
+    f"peer policy setup was interrupted, so the requested policy isn't"
+    f" installed; {_OPT_OUT}"
+)
+
+
+@dataclass(frozen=True)
+class _Failure:
+    """The first setup failure, raised afresh by every later call."""
+
+    message: str
+    cause: BaseException | None
+
+    def error(self) -> PeerPolicyNotInstalled:
+        error = PeerPolicyNotInstalled(self.message)
+        error.__cause__ = self.cause
+        return error
+
+
 # Concurrent callers wait here until the first call finishes policy setup.
 _lock = threading.Lock()
-# Set when the first call starts setup, even if no policy is registered.
-_installed = False
+# Set when setup finishes: whether it registered a policy.
+_registered: bool | None = None
+# Set when setup fails; every later call raises it again.
+_failure: _Failure | None = None
 
 
 def ensure_peer_policy_installed() -> None:
@@ -69,61 +114,83 @@ def ensure_peer_policy_installed() -> None:
     call loads it, runs it, and registers the callback it returns. Concurrent
     callers wait for that setup to finish.
 
-    An empty or unset setting skips registration. If importing or running
-    the installer raises an ``Exception``, or the installer returns something
-    that isn't callable, or registration fails, Monarch logs the reason and
-    registers nothing. A ``SystemExit`` or ``KeyboardInterrupt`` from the
-    installer propagates to the caller.
-    A process that requires a policy refuses incoming ``tls://`` and
-    ``metatls://`` connections while it has no registered policy.
+    If the setting names an installer and the requested policy can't be
+    installed, this raises ``PeerPolicyNotInstalled`` with the reason. That happens when
+    importing or running the installer raises an ``Exception``, when the
+    installer returns ``None`` or something that isn't callable, or when
+    registration fails, including when another policy is already registered.
+    Anything else that escapes setup, such as a ``SystemExit`` or
+    ``KeyboardInterrupt`` from the installer, propagates from this call.
+    Either way, every later call raises ``PeerPolicyNotInstalled`` without
+    rerunning the installer.
+
+    An empty or unset setting registers nothing. Then every call checks
+    ``HYPERACTOR_TLS_PEER_POLICY_REQUIRED``, and raises
+    ``PeerPolicyNotInstalled`` if it is set, rather than let the process
+    start and refuse every connection. That failure, or any error reading
+    the setting, is recorded like the others, so every later call raises it.
     """
-    global _installed
+    global _registered, _failure
     with _lock:
-        if _installed:
-            return
-        _installed = True
-        spec = os.environ.get(PEER_POLICY_ENV)
-        if spec:
-            _install(spec)
+        if _failure is not None:
+            raise _failure.error()
+        try:
+            if _registered is None:
+                spec = os.environ.get(PEER_POLICY_ENV)
+                if spec:
+                    _install(spec)
+                _registered = bool(spec)
+            if not _registered and get_global_config().get("tls_peer_policy_required"):
+                raise PeerPolicyNotInstalled(
+                    "HYPERACTOR_TLS_PEER_POLICY_REQUIRED is set but"
+                    f" {PEER_POLICY_ENV} names no installer, so every incoming"
+                    " TLS connection would be refused; name a policy, or clear"
+                    " the requirement to run without one"
+                )
+        except PeerPolicyNotInstalled as e:
+            _failure = _Failure(str(e), e.__cause__)
+            raise
+        except BaseException as e:
+            # Setup didn't finish, so no later call may treat it as done. The
+            # message is fixed: neither the exception nor its class is consulted.
+            _failure = _Failure(_INTERRUPTED, e)
+            raise
+
+
+def _not_installed(spec: str, reason: str) -> PeerPolicyNotInstalled:
+    return PeerPolicyNotInstalled(
+        f"the peer policy installer {spec!r} {reason}, so the requested policy"
+        f" isn't installed; {_OPT_OUT}"
+    )
 
 
 def _install(spec: str) -> None:
     """Load and run the installer named by ``spec`` (``module:installer``).
 
-    The installer returns the callback to register with Hyperactor, or
-    ``None`` to skip registration.
+    The installer returns the callback to register with Hyperactor. Raise
+    ``PeerPolicyNotInstalled`` if it doesn't produce one that registers. The
+    messages name types rather than format the installer's objects, which
+    might raise.
     """
     module_name, _, attribute = spec.partition(":")
     try:
         installer = getattr(importlib.import_module(module_name), attribute)
         admit = installer()
-    # Whatever goes wrong, the process registers no policy, and so fails
-    # closed where its launcher requires one.
-    except Exception:
-        logger.exception(
-            "the peer policy installer %r failed; no peer policy is registered", spec
-        )
-        return
+    except Exception as e:
+        raise _not_installed(spec, f"failed with {type(e).__name__}") from e
     if admit is None:
-        logger.warning(
-            "the peer policy installer %r returned None; no peer policy is registered",
-            spec,
-        )
-        return
+        raise _not_installed(spec, "returned None")
     if not callable(admit):
-        logger.error(
-            "the peer policy installer %r returned %r, which isn't callable; "
-            "no peer policy is registered",
-            spec,
-            admit,
+        raise _not_installed(
+            spec, f"returned a {type(admit).__name__}, which isn't callable"
         )
-        return
     try:
         registered = register_peer_policy(admit)
-    except ValueError:
-        logger.exception("couldn't register the peer policy from %r", spec)
-        return
+    except ValueError as e:
+        raise _not_installed(
+            spec, "returned a policy that couldn't be registered"
+        ) from e
     if not registered:
-        logger.info(
-            "this process already has a peer policy, so %r isn't registered", spec
+        raise _not_installed(
+            spec, "returned a policy, but another peer policy is already registered"
         )
