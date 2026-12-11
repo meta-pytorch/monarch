@@ -88,10 +88,11 @@ jobs:
               echo "::error::ROCm binary matrix from test-infra is empty" >&2
               exit 1
             fi
-            # One entry per nightly ROCm version. Docker image and the pip
-            # args come from the matrix (container_image, installation), the
-            # same fields pytorch/ao uses. build-python-only already left a
-            # single Python. The runner stays the pinned input; the matrix
+            # One entry per nightly ROCm version. Docker image, GPU arch,
+            # Python, and the torch install command come from the test-infra
+            # matrix. The job runs `pip install` plus the matrix command
+            # without its `pip3 install` prefix, because CUDA uses the same
+            # line. The runner stays the pinned input; the matrix
             # validation_runner is CPU-only.
             BUILD_MATRIX=$(echo "${ROCM_BINARY_MATRIX}" | jq -c '
               def torch_spec: (.installation | sub("^pip3 install "; ""));
