@@ -143,8 +143,8 @@ timeouts. *Supervision* is the controller-driven mechanism for managed
 meshes: `ActorMeshController` and `ProcMeshController` poll `ProcAgent`
 and `HostAgent` state and stream `MeshFailure` events to owners and
 subscribers. *Monitoring* is the direct mechanism: an `ActorMonitor` (or a
-`MeshMonitor` over a `DataActorMesh`) polls one actor's status itself, with
-no controller in between. Monitoring is not supervision, but its failures
+`MeshMonitor` over a `DataActorMesh`; see [Mesh Monitoring](mesh-monitoring.md))
+polls actor status itself, with no controller in between. Monitoring is not supervision, but its failures
 surface as the same `MeshFailure` values, so the timeouts are documented
 together here. All values below are read when the watcher is spawned;
 change them with `monarch.config.configure(...)` or the listed environment
@@ -173,7 +173,7 @@ its environment variable.
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
 | `actor_monitor_poll_interval` | `HYPERACTOR_ACTOR_MONITOR_POLL_INTERVAL` | 1s | Interval between an `ActorMonitor`'s status polls. Larger values poll less frequently and delay failure detection. |
-| `actor_monitor_request_timeout` | `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT` | 20s | A status or delivery-progress request gets no reply in time (`StatusRequestTimedOut`). Keep this plus the 2s initial delay and 5s keepalive interval below `data_supervision_timeout`. |
+| `actor_monitor_request_timeout` | `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT` | 20s | A status or delivery-progress request gets no reply in time (`StatusRequestTimedOut`). Keep this plus the 2s initial delay, the 1s `MeshMonitor` cast idle timeout, and the 5s keepalive interval below `data_supervision_timeout`. |
 | `actor_monitor_delivery_timeout` | `HYPERACTOR_ACTOR_MONITOR_DELIVERY_TIMEOUT` | 30s | Replies arrive but the actor makes no mailbox dequeue progress while behind (`DeliveryProgressStalled`). Only applies to delivery monitors from `ActorRef::monitor()` / endpoint `monitor()`; needs messages in flight to trigger. |
 
 For example, a proc that freezes its whole host for over 60 seconds trips

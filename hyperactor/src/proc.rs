@@ -167,6 +167,7 @@ use crate::ActorRef;
 use crate::Addr;
 use crate::Data;
 use crate::Handler;
+use crate::IdleFlushPortRef;
 use crate::Location;
 use crate::Message;
 use crate::PortAddr;
@@ -174,6 +175,9 @@ use crate::PortRef;
 use crate::ProcAddr;
 use crate::ProcId;
 use crate::RemoteMessage;
+use crate::accum::IdleFlushReducerOpts;
+use crate::accum::ReducerFactory;
+use crate::accum::ReducerSpec;
 use crate::actor::AbortReason;
 use crate::actor::ActorError;
 use crate::actor::ActorErrorKind;
@@ -218,7 +222,7 @@ use crate::mailbox::OncePortReceiver;
 use crate::mailbox::PortGone;
 use crate::mailbox::PortHandle;
 use crate::mailbox::PortReceiver;
-use crate::mailbox::PortSender as _;
+use crate::mailbox::PortSender;
 use crate::mailbox::TransportFailure;
 use crate::mailbox::TransportFailureReason;
 use crate::mailbox::Undeliverable;
@@ -228,6 +232,8 @@ use crate::metrics::ACTOR_MESSAGE_QUEUE_SIZE;
 use crate::metrics::ACTOR_MESSAGES_RECEIVED;
 use crate::port::Port;
 use crate::subject::AsSubject as _;
+use crate::value_mesh::ValueOverlay;
+use crate::value_mesh::ValueOverlayReducer;
 
 tokio::task_local! {
     static CURRENT_TASK_PROC: Proc;
@@ -668,6 +674,13 @@ pub enum StatusMessage {
         /// Reply port receiving `tag` and the status.
         reply: crate::OncePortRef<TaggedStatus>,
     },
+    /// Request one ranked status update for reduction along the cast tree.
+    GetStatusOverlay {
+        /// A [`StatusOverlayRank`] stamped by cast delivery.
+        rank: Part,
+        /// Reply port for sparse rank updates.
+        reply: IdleFlushPortRef<ActorStatusOverlay>,
+    },
 }
 wirevalue::register_type!(StatusMessage);
 
@@ -680,6 +693,82 @@ pub struct TerminalStatus {
     pub status: Option<ActorStatus>,
 }
 wirevalue::register_type!(TerminalStatus);
+
+/// Statuses by destination rank. A covered rank with `None` is an unknown
+/// actor, while an uncovered rank has yet to reply.
+pub type ActorStatusOverlay = ValueOverlay<Option<ActorStatus>>;
+wirevalue::register_type!(ActorStatusOverlay);
+
+/// The destination rank of a status-overlay request, filled in during cast delivery.
+#[derive(Debug, Clone, Serialize, Deserialize, Named)]
+pub struct StatusOverlayRank(pub Option<usize>);
+
+inventory::submit! {
+    ReducerFactory {
+        typehash_f: <ValueOverlayReducer<Option<ActorStatus>> as Named>::typehash,
+        builder_f: |_| Ok(Box::new(ValueOverlayReducer::<Option<ActorStatus>>::new())),
+    }
+}
+
+impl StatusMessage {
+    /// Build a status request that flushes when all destinations reply or
+    /// after `idle_timeout` without progress. Incomplete ports are released
+    /// after `abandon_timeout` without progress.
+    pub fn get_status_overlay(
+        reply: PortRef<ActorStatusOverlay>,
+        idle_timeout: Duration,
+        abandon_timeout: Duration,
+    ) -> Self {
+        let mut reply = PortRef::attest_reducible(
+            reply.into_port_addr(),
+            Some(ReducerSpec {
+                typehash: <ValueOverlayReducer<Option<ActorStatus>> as Named>::typehash(),
+                builder_params: None,
+            }),
+            Default::default(),
+        )
+        .into_idle_flush(IdleFlushReducerOpts {
+            idle_timeout,
+            abandon_timeout,
+            expected_updates_per_destination: hyperactor_config::NonZeroUsize::MIN,
+        });
+        reply.return_undeliverable(false);
+        Self::GetStatusOverlay {
+            rank: Part::serialize(&StatusOverlayRank(None)).expect("rank should serialize"),
+            reply,
+        }
+    }
+}
+
+/// Send the single-rank update used by live and dead proc status handlers.
+pub(crate) fn send_status_overlay(
+    sender: &impl PortSender,
+    rank: Part,
+    reply: IdleFlushPortRef<ActorStatusOverlay>,
+    status: Option<ActorStatus>,
+) {
+    let Some((rank, end)) = rank
+        .deserialized::<StatusOverlayRank>()
+        .ok()
+        .and_then(|StatusOverlayRank(rank)| rank)
+        .and_then(|rank| rank.checked_add(1).map(|end| (rank, end)))
+    else {
+        tracing::warn!("ignoring status-overlay request without a valid cast rank");
+        return;
+    };
+    let mut update = ActorStatusOverlay::new();
+    update
+        .push_run(rank..end, status)
+        .expect("a single nonempty status run is valid");
+    let return_undeliverable = reply.get_return_undeliverable();
+    let mut port = PortRef::attest(reply.into_port_addr());
+    port.return_undeliverable(return_undeliverable);
+    if let Err(err) =
+        sender.serialize_and_send(&port, update, crate::mailbox::monitored_return_handle())
+    {
+        tracing::error!("status-overlay reply failed: {err}");
+    }
+}
 
 /// Reply to [`StatusMessage::GetTaggedStatus`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
@@ -1133,6 +1222,9 @@ impl Proc {
                 ) {
                     tracing::error!("tagged status reply failed: {err}");
                 }
+            }
+            StatusMessage::GetStatusOverlay { rank, reply } => {
+                send_status_overlay(self, rank, reply, self.status_for_actor(actor_id));
             }
         }
     }
