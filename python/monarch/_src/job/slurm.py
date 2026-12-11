@@ -34,6 +34,48 @@ _SLURM_TERMINAL_STATES: FrozenSet[str] = frozenset(
 )
 
 
+def _allocated_hostnames(job_info: Dict[str, Any]) -> List[str]:
+    """Hostnames allocated to a running job, from one ``squeue --json`` job entry.
+
+    The layout of ``job_resources`` differs between Slurm releases, so each known
+    layout is tried in turn:
+
+    - newer releases list the nodes as ``job_resources.nodes.allocation[*].name``;
+    - older releases (e.g. 23.11) list them as
+      ``job_resources.allocated_nodes[*].nodename`` and make ``job_resources.nodes``
+      a hostlist expression such as ``"node[01-04]"``, which is the fallback if
+      neither list is present.
+    """
+    job_resources = job_info.get("job_resources") or {}
+    nodes_info = job_resources.get("nodes")
+
+    if isinstance(nodes_info, dict):
+        hostnames = [node["name"] for node in nodes_info.get("allocation") or []]
+        if hostnames:
+            return hostnames
+
+    allocated = job_resources.get("allocated_nodes") or []
+    hostnames = [node["nodename"] for node in allocated]
+    if hostnames:
+        return hostnames
+
+    if isinstance(nodes_info, str) and nodes_info:
+        try:
+            result = subprocess.run(
+                ["scontrol", "show", "hostnames", nodes_info],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(
+                f"Failed to expand SLURM node list {nodes_info!r}: {e.stderr}"
+            ) from e
+        return result.stdout.split()
+
+    return []
+
+
 class SlurmJob(JobTrait):
     """
     A job scheduler that uses SLURM command line tools to schedule jobs.
@@ -376,11 +418,7 @@ class SlurmJob(JobTrait):
                 job_state = job_info.get("job_state", [])
 
                 if "RUNNING" in job_state:
-                    # Extract hostnames from job_resources.nodes.allocation
-                    job_resources = job_info.get("job_resources", {})
-                    nodes_info = job_resources.get("nodes", {})
-                    allocation = nodes_info.get("allocation", [])
-                    hostnames = [node["name"] for node in allocation]
+                    hostnames = _allocated_hostnames(job_info)
 
                     logger.info(
                         f"SLURM job {job_id} is running on {len(hostnames)} nodes: {hostnames}"

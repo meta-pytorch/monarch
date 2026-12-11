@@ -374,6 +374,95 @@ def test_state_attaches_each_mesh_by_worker_address():
     assert attach.call_args_list[1].kwargs["workers"] == ["tcp://worker-b:22222"]
 
 
+def _fake_slurm_cli(job_info, hostlists=None):
+    """A ``subprocess.run`` stand-in whose ``squeue`` reports ``job_info``.
+
+    ``hostlists`` maps a hostlist expression to what ``scontrol show hostnames``
+    prints for it.
+    """
+    hostlists = hostlists or {}
+
+    def _run(*args, **kwargs):
+        command = args[0]
+        if command[0] == "squeue":
+            stdout = json.dumps({"jobs": [job_info]})
+        elif command[:3] == ["scontrol", "show", "hostnames"]:
+            stdout = hostlists[command[3]]
+        elif command[0] == "scancel":
+            stdout = ""
+        else:
+            raise AssertionError(f"unexpected command: {command}")
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+    return _run
+
+
+@pytest.mark.parametrize(
+    "job_info, hostlists",
+    [
+        pytest.param(
+            {
+                "job_state": ["RUNNING"],
+                "job_resources": {
+                    "nodes": {"allocation": [{"name": "host-a"}, {"name": "host-b"}]}
+                },
+            },
+            {},
+            id="nodes-allocation",
+        ),
+        pytest.param(
+            # ``job_resources`` as printed by ``squeue --json`` on Slurm 23.11
+            # (see #2330); ``job_state`` is a plain string there.
+            {
+                "job_state": "RUNNING",
+                "job_resources": {
+                    "nodes": "host-[a-b]",
+                    "allocated_hosts": 2,
+                    "allocated_nodes": [
+                        {"nodename": "host-a", "cpus_used": 0},
+                        {"nodename": "host-b", "cpus_used": 0},
+                    ],
+                },
+            },
+            {},
+            id="allocated-nodes",
+        ),
+        pytest.param(
+            {"job_state": ["RUNNING"], "job_resources": {"nodes": "host-[a-b]"}},
+            {"host-[a-b]": "host-a\nhost-b\n"},
+            id="hostlist-expression",
+        ),
+    ],
+)
+def test_wait_for_job_start_reads_hostnames_from_each_squeue_layout(
+    job_info, hostlists
+):
+    job = _make_job()
+    job._slurm_job_id = "12345"
+    with patch(
+        "monarch._src.job.slurm.subprocess.run",
+        side_effect=_fake_slurm_cli(job_info, hostlists),
+    ):
+        hostnames = job._wait_for_job_start("12345", expected_nodes=2, timeout=5)
+    assert hostnames == ["host-a", "host-b"]
+
+
+def test_wait_for_job_start_reports_unexpandable_hostlist():
+    job = _make_job()
+    job._slurm_job_id = "12345"
+    job_info = {"job_state": ["RUNNING"], "job_resources": {"nodes": "host-[a-"}}
+    fake_cli = _fake_slurm_cli(job_info)
+
+    def _run(*args, **kwargs):
+        if args[0][0] == "scontrol":
+            raise subprocess.CalledProcessError(1, args[0], stderr="invalid hostlist")
+        return fake_cli(*args, **kwargs)
+
+    with patch("monarch._src.job.slurm.subprocess.run", side_effect=_run):
+        with pytest.raises(RuntimeError, match="Failed to expand.*invalid hostlist"):
+            job._wait_for_job_start("12345", expected_nodes=2, timeout=5)
+
+
 def test_submit_raises_when_job_id_unparseable(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     no_id = subprocess.CompletedProcess(["sbatch"], 0, stdout="(nothing)\n", stderr="")
