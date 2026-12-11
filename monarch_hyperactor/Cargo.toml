@@ -41,7 +41,7 @@ nix = { version = "0.32.0", features = ["dir", "event", "hostname", "inotify", "
 opentelemetry = "0.31"
 pyo3 = { version = "0.27", features = ["anyhow", "multiple-pymethods", "py-clone"] }
 pyo3-async-runtimes = { version = "0.27", features = ["attributes", "tokio-runtime"] }
-rustls = { version = "0.23.46", features = ["ring"] }
+rustls = { version = "0.23.48", features = ["ring"] }
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
