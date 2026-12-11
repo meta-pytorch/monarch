@@ -482,6 +482,7 @@ async def test_proc_stop_is_lazy_and_survives_cancelled_observer() -> None:
         assert await asyncio.wait_for(actor.get_value.choose(), 30) == 41
 
         call_through = _ProcStopCallThrough(inner, release)
+        # pyrefly: ignore [invalid-cast]
         owner._proc_mesh = _ready_handle(cast(HyProcMesh, call_through))
         stop_future = owner.stop()
         assert not owner._stopped
