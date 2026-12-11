@@ -25,7 +25,7 @@ globset = { version = "0.4.22", features = ["serde1"] }
 ignore = "0.4.34"
 itertools = "0.15.0"
 memmap2 = "0.9.12"
-rattler_conda_types = "=0.59.1"
+rattler_conda_types = "=0.60.0"
 rattler_digest = "=2.1.1"
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
