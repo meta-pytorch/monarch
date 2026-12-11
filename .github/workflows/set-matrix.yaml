@@ -20,7 +20,7 @@ on:
         default: linux.g4dn.4xlarge.nvidia.gpu
     outputs:
       test-matrix:
-        description: Test matrix (py3.10 only)
+        description: Test matrix. CUDA stays on Python 3.10. ROCm Python comes from test-infra.
         value: ${{ jobs.set.outputs.test-matrix }}
       build-matrix:
         description: Build matrix (includes all python versions)
@@ -88,30 +88,36 @@ jobs:
               echo "::error::ROCm binary matrix from test-infra is empty" >&2
               exit 1
             fi
-            # One entry per unique ROCm version. build-python-only already left
-            # a single Python in the matrix.
+            # One entry per nightly ROCm version. Docker image and the pip
+            # args come from the matrix (container_image, installation), the
+            # same fields pytorch/ao uses. build-python-only already left a
+            # single Python. The runner stays the pinned input; the matrix
+            # validation_runner is CPU-only.
             BUILD_MATRIX=$(echo "${ROCM_BINARY_MATRIX}" | jq -c '
+              def torch_spec: (.installation | sub("^pip3 install "; ""));
               [
                 .include[]
                 | {
                     name: ("rocm" + .gpu_arch_version),
                     "python-version": .python_version,
-                    "docker-image": ("pytorch/manylinux2_28-builder:rocm" + .gpu_arch_version),
-                    "torch-spec": ("--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/rocm" + .gpu_arch_version + "/")
+                    "docker-image": .container_image,
+                    "torch-spec": torch_spec
                   }
               ]
               | unique_by(.name)
             ')
             TEST_MATRIX=$(echo "${ROCM_BINARY_MATRIX}" | jq -c --arg runner "${{ inputs.runner-rocm }}" '
+              def torch_spec: (.installation | sub("^pip3 install "; ""));
               [
                 .include[]
                 | {
                     name: ("rocm" + .gpu_arch_version),
                     runner: $runner,
-                    "gpu-arch-type": "rocm",
+                    "gpu-arch-type": .gpu_arch_type,
                     "gpu-arch-version": .gpu_arch_version,
-                    "docker-image": ("pytorch/manylinux2_28-builder:rocm" + .gpu_arch_version),
-                    "torch-spec": ("--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/rocm" + .gpu_arch_version + "/")
+                    "python-version": .python_version,
+                    "docker-image": .container_image,
+                    "torch-spec": torch_spec
                   }
               ]
               | unique_by(."gpu-arch-version")
