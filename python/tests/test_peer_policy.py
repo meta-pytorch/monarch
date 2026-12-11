@@ -15,7 +15,6 @@ Registration leaves the runtime uninitialized (PP-4 in
 the runtime when it first needs to check a connection.
 """
 
-import logging
 import subprocess
 import threading
 import time
@@ -35,8 +34,11 @@ from monarch._rust_bindings.monarch_hyperactor.testing import (
     _policy_runtime_built,
     _start_peer_policy_call,
 )
-from monarch._src.actor import actor_mesh, bootstrap
-from monarch._src.actor.peer_policy import ensure_peer_policy_installed, logger
+from monarch._src.actor import actor_mesh, bootstrap, peer_policy
+from monarch._src.actor.peer_policy import (
+    ensure_peer_policy_installed,
+    PeerPolicyNotInstalled,
+)
 
 # One more than Tokio's semaphore can hold on a 64-bit target.
 TOO_MANY_PENDING = str((2**64 - 1 >> 3) + 1)
@@ -48,19 +50,6 @@ TIMEOUT = 60.0
 def _spec(installer: str) -> dict[str, str]:
     """Set the child process's installer to a function in the test fixture."""
     return {"MONARCH_TLS_PEER_POLICY": f"peer_policy_installers:{installer}"}
-
-
-class _Records(logging.Handler):
-    """Capture Monarch's policy setup messages for assertions."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.messages: list[str] = []
-        logger.addHandler(self)
-        logger.setLevel(logging.INFO)
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.messages.append(record.getMessage())
 
 
 def _nothing_registered() -> bool:
@@ -80,6 +69,15 @@ def test_unset_variable_installs_nothing() -> None:
     assert _nothing_registered()
 
 
+@isolate_in_subprocess(
+    env={"HYPERACTOR_TLS_PEER_POLICY_REQUIRED": "1"}, timeout=TIMEOUT
+)
+def test_required_without_a_named_installer_fails() -> None:
+    with pytest.raises(PeerPolicyNotInstalled, match="names no installer"):
+        ensure_peer_policy_installed()
+    assert _nothing_registered()
+
+
 @isolate_in_subprocess(env=_spec("returns_admits"), timeout=TIMEOUT)
 def test_installer_runs_once_and_its_policy_is_registered() -> None:
     ensure_peer_policy_installed()
@@ -90,41 +88,127 @@ def test_installer_runs_once_and_its_policy_is_registered() -> None:
 
 
 @isolate_in_subprocess(env=_spec("returns_none"), timeout=TIMEOUT)
-def test_installer_returning_none_registers_nothing() -> None:
-    records = _Records()
-    ensure_peer_policy_installed()
-    assert any("returned None" in message for message in records.messages)
+def test_installer_returning_none_fails() -> None:
+    with pytest.raises(PeerPolicyNotInstalled, match="returned None"):
+        ensure_peer_policy_installed()
     assert _nothing_registered()
     assert not _policy_runtime_built()
 
 
 @isolate_in_subprocess(env=_spec("raises"), timeout=TIMEOUT)
-def test_failing_installer_registers_nothing_and_is_not_retried() -> None:
-    records = _Records()
-    ensure_peer_policy_installed()
-    ensure_peer_policy_installed()
+def test_failing_installer_fails_every_call_and_is_not_retried() -> None:
+    with pytest.raises(PeerPolicyNotInstalled, match="failed") as first:
+        ensure_peer_policy_installed()
+    assert isinstance(first.value.__cause__, RuntimeError)
+    with pytest.raises(PeerPolicyNotInstalled) as second:
+        ensure_peer_policy_installed()
+    assert str(second.value) == str(first.value), "a later call raises the same failure"
+    assert isinstance(second.value.__cause__, RuntimeError)
+    # The first failure comes from setup itself; later ones come from the
+    # record, so it takes two of those to show each is fresh.
+    with pytest.raises(PeerPolicyNotInstalled) as third:
+        ensure_peer_policy_installed()
+    assert len({id(first.value), id(second.value), id(third.value)}) == 3, (
+        "each call raises a fresh exception"
+    )
     assert peer_policy_installers.calls == 1, "the installer wasn't retried"
-    assert any("failed" in message for message in records.messages)
     assert _nothing_registered()
     assert not _policy_runtime_built()
+
+
+@isolate_in_subprocess(env=_spec("returns_admits"), timeout=TIMEOUT)
+def test_another_registered_policy_fails() -> None:
+    assert register_peer_policy(peer_policy_installers.refuses)
+    with pytest.raises(PeerPolicyNotInstalled, match="already registered"):
+        ensure_peer_policy_installed()
+    assert peer_policy_installers.calls == 1
+
+
+@isolate_in_subprocess(env=_spec("exits"), timeout=TIMEOUT)
+def test_setup_interrupted_by_system_exit_fails_every_later_call() -> None:
+    with pytest.raises(SystemExit):
+        ensure_peer_policy_installed()
+    with pytest.raises(PeerPolicyNotInstalled, match="interrupted") as later:
+        ensure_peer_policy_installed()
+    assert isinstance(later.value.__cause__, SystemExit)
+    assert peer_policy_installers.calls == 1, "the installer wasn't retried"
+    assert _nothing_registered()
+
+
+@isolate_in_subprocess(env=_spec("returns_admits"), timeout=TIMEOUT)
+def test_setup_interrupted_before_the_installer_fails_every_later_call() -> None:
+    with patch.object(peer_policy.os.environ, "get", side_effect=KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            ensure_peer_policy_installed()
+    with pytest.raises(PeerPolicyNotInstalled, match="interrupted") as later:
+        ensure_peer_policy_installed()
+    assert isinstance(later.value.__cause__, KeyboardInterrupt)
+    assert peer_policy_installers.calls == 0, "the installer never ran"
+    assert _nothing_registered()
+
+
+@isolate_in_subprocess(env=_spec("exits_unprintably"), timeout=TIMEOUT)
+def test_unprintable_interruption_still_fails_every_later_call() -> None:
+    with pytest.raises(peer_policy_installers.UnprintableExit):
+        ensure_peer_policy_installed()
+    with pytest.raises(PeerPolicyNotInstalled, match="interrupted") as later:
+        ensure_peer_policy_installed()
+    assert isinstance(later.value.__cause__, peer_policy_installers.UnprintableExit)
+    assert peer_policy_installers.calls == 1
+
+
+@isolate_in_subprocess(env=_spec("raises_unprintably"), timeout=TIMEOUT)
+def test_unprintable_installer_failure_fails() -> None:
+    with pytest.raises(PeerPolicyNotInstalled, match="Unprintable") as raised:
+        ensure_peer_policy_installed()
+    assert isinstance(raised.value.__cause__, peer_policy_installers.Unprintable)
+
+
+@isolate_in_subprocess(timeout=TIMEOUT)
+def test_failed_requirement_read_fails_every_later_call() -> None:
+    reads = [RuntimeError("config unavailable"), {"tls_peer_policy_required": False}]
+    with patch.object(peer_policy, "get_global_config", side_effect=reads):
+        with pytest.raises(RuntimeError):
+            ensure_peer_policy_installed()
+        with pytest.raises(PeerPolicyNotInstalled, match="interrupted") as later:
+            ensure_peer_policy_installed()
+    assert isinstance(later.value.__cause__, RuntimeError)
+
+
+@isolate_in_subprocess(timeout=TIMEOUT)
+def test_required_failure_stays_after_the_requirement_is_cleared() -> None:
+    reads = [{"tls_peer_policy_required": True}, {"tls_peer_policy_required": False}]
+    with patch.object(peer_policy, "get_global_config", side_effect=reads):
+        with pytest.raises(PeerPolicyNotInstalled, match="names no installer"):
+            ensure_peer_policy_installed()
+        with pytest.raises(PeerPolicyNotInstalled, match="names no installer"):
+            ensure_peer_policy_installed()
+
+
+@isolate_in_subprocess(timeout=TIMEOUT)
+def test_required_after_an_optional_startup_fails() -> None:
+    ensure_peer_policy_installed()
+    required = {"tls_peer_policy_required": True}
+    with patch.object(peer_policy, "get_global_config", return_value=required):
+        with pytest.raises(PeerPolicyNotInstalled, match="names no installer"):
+            ensure_peer_policy_installed()
 
 
 @isolate_in_subprocess(
     env={"MONARCH_TLS_PEER_POLICY": "no_such_module_for_peer_policy:installer"},
     timeout=TIMEOUT,
 )
-def test_installer_that_cannot_be_imported_registers_nothing() -> None:
-    records = _Records()
-    ensure_peer_policy_installed()
-    assert any("failed" in message for message in records.messages)
+def test_installer_that_cannot_be_imported_fails() -> None:
+    with pytest.raises(PeerPolicyNotInstalled, match="failed") as raised:
+        ensure_peer_policy_installed()
+    assert isinstance(raised.value.__cause__, ModuleNotFoundError)
     assert _nothing_registered()
 
 
 @isolate_in_subprocess(env=_spec("returns_a_non_callable"), timeout=TIMEOUT)
-def test_installer_returning_a_non_callable_registers_nothing() -> None:
-    records = _Records()
-    ensure_peer_policy_installed()
-    assert any("isn't callable" in message for message in records.messages)
+def test_installer_returning_a_non_callable_fails() -> None:
+    with pytest.raises(PeerPolicyNotInstalled, match="isn't callable"):
+        ensure_peer_policy_installed()
     assert _nothing_registered()
 
 
@@ -135,14 +219,16 @@ def test_installer_returning_a_non_callable_registers_nothing() -> None:
     },
     timeout=TIMEOUT,
 )
-def test_cap_too_large_is_logged_and_builds_no_runtime() -> None:
+def test_cap_too_large_fails_and_builds_no_runtime() -> None:
     # With this limit still set, the registration probe would be refused too.
     # The Rust test test_registration_refused_for_a_large_cap_registers_nothing
     # checks that the policy slot stays empty (ADM-4 in
     # hyperactor/src/channel/admission.rs).
-    records = _Records()
-    ensure_peer_policy_installed()
-    assert any("couldn't register" in message for message in records.messages)
+    with pytest.raises(
+        PeerPolicyNotInstalled, match="couldn't be registered"
+    ) as raised:
+        ensure_peer_policy_installed()
+    assert isinstance(raised.value.__cause__, ValueError)
     assert not _policy_runtime_built()
 
 
@@ -189,6 +275,35 @@ def test_client_installs_the_policy_before_bootstrapping() -> None:
     with patch.object(host_mesh, "bootstrap_host", side_effect=_stop_if_installed):
         with pytest.raises(_Stop):
             actor_mesh._init_client_context()
+
+
+def _must_not_start(*args: object, **kwargs: object) -> None:
+    raise AssertionError("native startup ran without the named policy")
+
+
+@isolate_in_subprocess(env=_spec("raises"), timeout=TIMEOUT)
+def test_worker_loop_does_not_start_without_its_policy() -> None:
+    with patch.object(
+        bootstrap, "_native_start_worker_loop_forever", side_effect=_must_not_start
+    ):
+        with pytest.raises(PeerPolicyNotInstalled):
+            bootstrap.start_worker_loop_forever(
+                ca="trust_all_connections", address="tcp://127.0.0.1:0"
+            )
+
+
+@isolate_in_subprocess(env=_spec("raises"), timeout=TIMEOUT)
+def test_client_does_not_start_without_its_policy() -> None:
+    with patch.object(host_mesh, "bootstrap_host", side_effect=_must_not_start):
+        with pytest.raises(PeerPolicyNotInstalled) as first:
+            actor_mesh._init_client_context()
+        with pytest.raises(PeerPolicyNotInstalled) as second:
+            actor_mesh._init_client_context()
+    assert str(second.value) == str(first.value), (
+        "a later context() raises the same failure"
+    )
+    assert second.value is not first.value, "each call raises a fresh exception"
+    assert peer_policy_installers.calls == 1, "the installer wasn't retried"
 
 
 @isolate_in_subprocess(timeout=TIMEOUT)
