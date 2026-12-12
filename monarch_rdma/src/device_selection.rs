@@ -125,6 +125,40 @@ pub fn cuda_pci_address(ordinal: u32) -> Result<PCIAddress> {
     })
 }
 
+/// A CUDA device as one end of a path to a NIC.
+#[derive(Debug, Clone, Copy)]
+pub struct CudaEndpoint {
+    pub address: PCIAddress,
+    /// Whether the device shares the host's page tables, as a Grace Hopper GPU
+    /// does over NVLink-C2C. Such a device still appears on a PCIe bus, but
+    /// traffic to and from the host does not use that link, so the link says
+    /// nothing about its bandwidth to the host.
+    pub host_coherent: bool,
+}
+
+/// The [`CudaEndpoint`] for runtime ordinal `ordinal`. Errors as
+/// [`cuda_pci_address`] does.
+pub fn cuda_endpoint(ordinal: u32) -> Result<CudaEndpoint> {
+    let address = cuda_pci_address(ordinal)?;
+    let mut device: rdmaxcel_sys::CUdevice = 0;
+    // SAFETY: FFI writes one `CUdevice` through the out-pointer; `ordinal` is in
+    // range, or `cuda_pci_address` would have failed.
+    let rc = unsafe { rdmaxcel_sys::rdmaxcel_cuDeviceGet(&mut device, ordinal as i32) };
+    anyhow::ensure!(
+        rc == rdmaxcel_sys::CUDA_SUCCESS,
+        "cuDeviceGet failed for CUDA device {ordinal}: {}",
+        cuda_error_string(rc),
+    );
+    let host_coherent = cuda_device_attribute(
+        rdmaxcel_sys::CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES,
+        device,
+    )? != 0;
+    Ok(CudaEndpoint {
+        address,
+        host_coherent,
+    })
+}
+
 /// A PCI address, e.g. `0000:07:00.0`, as found under
 /// `/sys/bus/pci/devices`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -271,6 +305,20 @@ pub fn pci_path(a: &PCIAddress, b: &PCIAddress) -> PciPath {
     )
 }
 
+/// [`pci_path`] from a CUDA device to the device at `nic`, except that a
+/// [`CudaEndpoint::host_coherent`] device sharing no PCIe ancestor with `nic`
+/// is limited only by the NIC's own PCIe chain: it reaches the CPU without
+/// using its PCIe link.
+pub fn cuda_path(gpu: &CudaEndpoint, nic: &PCIAddress) -> PciPath {
+    classify_cuda(
+        &ancestor_chain(&gpu.address),
+        numa_node(&gpu.address),
+        gpu.host_coherent,
+        &ancestor_chain(nic),
+        numa_node(nic),
+    )
+}
+
 /// Path from CPU memory to the device at `addr`. With a specific NUMA
 /// node, the device is [`PathType::Phb`] when it sits on that node and
 /// [`PathType::Sys`] otherwise; with `None` (any CPU) it is judged against
@@ -323,10 +371,39 @@ fn classify(a: &[PciHop], numa_a: Option<u32>, b: &[PciHop], numa_b: Option<u32>
             bottleneck_mbytes_per_sec,
         };
     }
-    // No shared PCIe ancestor: the path runs through the CPU. An unknown
-    // NUMA node cannot be proven same-node, so it takes the worst reachable
-    // class instead of being reported as unreachable.
-    let bottleneck_mbytes_per_sec = min_link_mbytes_per_sec(a).min(min_link_mbytes_per_sec(b));
+    // No shared PCIe ancestor: the path runs through the CPU.
+    through_cpu(
+        numa_a,
+        numa_b,
+        min_link_mbytes_per_sec(a).min(min_link_mbytes_per_sec(b)),
+    )
+}
+
+/// [`classify`] with a CUDA device at one end. Pure over its inputs.
+fn classify_cuda(
+    gpu: &[PciHop],
+    gpu_numa: Option<u32>,
+    host_coherent: bool,
+    nic: &[PciHop],
+    nic_numa: Option<u32>,
+) -> PciPath {
+    // Only where the two meet at the CPU: a NIC under the GPU's own PCIe
+    // hierarchy is reached over those links, coherent GPU or not.
+    if host_coherent && common_ancestor(gpu, nic).is_none() {
+        through_cpu(gpu_numa, nic_numa, min_link_mbytes_per_sec(nic))
+    } else {
+        classify(gpu, gpu_numa, nic, nic_numa)
+    }
+}
+
+/// A path between two endpoints that runs through the CPU. An unknown NUMA
+/// node cannot be proven same-node, so it takes the worst reachable class
+/// instead of being reported as unreachable.
+fn through_cpu(
+    numa_a: Option<u32>,
+    numa_b: Option<u32>,
+    bottleneck_mbytes_per_sec: u32,
+) -> PciPath {
     let path_type = match (numa_a, numa_b) {
         (Some(x), Some(y)) if x == y => PathType::Phb,
         _ => PathType::Sys,
@@ -696,5 +773,32 @@ mod tests {
         assert_eq!(classify(&a, None, &b, Some(0)).path_type, PathType::Sys);
         assert_eq!(classify(&a, Some(0), &b, None).path_type, PathType::Sys);
         assert_eq!(classify(&a, None, &b, None).path_type, PathType::Sys);
+    }
+
+    #[test]
+    fn test_classify_cuda_host_coherent_ignores_gpu_pcie_link() {
+        // A Grace Hopper GPU exposes a x1 PCIe link while its data goes over
+        // NVLink-C2C. That link must not cap, and thereby tie, every NIC.
+        let gpu = vec![hop("/d/gpu", 3938), hop("/d/gpu_root", 3000)];
+        let nic = vec![hop("/d/nic", 63000), hop("/d/nic_root", 63000)];
+
+        let coherent = classify_cuda(&gpu, Some(0), true, &nic, Some(0));
+        assert_eq!(coherent.path_type, PathType::Phb);
+        assert_eq!(coherent.bottleneck_mbytes_per_sec, 63000);
+        assert_eq!(
+            classify_cuda(&gpu, Some(0), true, &nic, Some(1)).path_type,
+            PathType::Sys
+        );
+
+        // A NIC that shares PCIe hierarchy with the GPU keeps the PCIe rule.
+        let shared = vec![hop("/d/nic", 63000), hop("/d/gpu_root", 3000)];
+        assert_eq!(
+            classify_cuda(&gpu, Some(0), true, &shared, Some(0)),
+            classify(&gpu, Some(0), &shared, Some(0))
+        );
+
+        // Any other GPU is still limited by its own link.
+        let pcie = classify_cuda(&gpu, Some(0), false, &nic, Some(0));
+        assert_eq!(pcie.bottleneck_mbytes_per_sec, 3000);
     }
 }
