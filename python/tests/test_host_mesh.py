@@ -392,6 +392,7 @@ def _install_host_teardown_call_through(
     # HostMesh reads this value through the Handle interface. The test wrapper
     # preserves that interface and forwards every teardown call to the exact
     # native object it replaced.
+    # pyrefly: ignore [invalid-cast]
     host._inner_host_mesh = _ready_handle(cast(HyHostMesh, call_through))
     return call_through
 
