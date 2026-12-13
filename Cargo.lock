@@ -1794,7 +1794,7 @@ dependencies = [
  "serde_json",
  "tinytemplate",
  "tokio",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -2874,7 +2874,7 @@ version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7ad16bf5f84253b50d6557681c58c3ab67c47c77d39fed9aeb56e947290bd10"
 dependencies = [
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -4339,7 +4339,7 @@ dependencies = [
  "memchr",
  "regex-automata",
  "same-file",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "winapi-util",
 ]
 
@@ -4606,7 +4606,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
 
@@ -5935,7 +5935,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "walkdir 2.5.0",
+ "walkdir 2.5.1",
  "wasm-bindgen-futures",
  "web-time",
 ]
@@ -9403,9 +9403,9 @@ dependencies = [
 
 [[package]]
 name = "walkdir"
-version = "2.5.0"
+version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
