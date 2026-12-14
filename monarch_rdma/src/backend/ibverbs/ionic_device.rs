@@ -58,7 +58,7 @@ impl IbvDeviceImpl for IonicDevice {
     }
 
     /// Seeds ionic limits over the generic defaults. Checked against
-    /// `ibv_devinfo -v` on AINIC 25.08 (part 4099):
+    /// `ibv_devinfo -v` on AINIC 25.08 and 1.117.5-a-196 (part 4099):
     ///
     /// - `qp_type`: ionic has no mlx5dv or EFA verbs. `Auto` resolves from a
     ///   process-wide probe of whichever ibverbs device enumerates first, so
