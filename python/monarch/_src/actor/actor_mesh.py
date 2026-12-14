@@ -617,6 +617,7 @@ def _init_client_context(via: Optional[str] = None) -> Context:
     bind_addr = (
         "tcp://127.0.0.1:0" if via is not None and sys.platform == "darwin" else None
     )
+    # PI-5 in peer_policy.py.
     ensure_peer_policy_installed()
     hy_host_mesh, hy_proc_mesh, hy_instance = bootstrap_host(
         default_bootstrap_cmd(), via=via, bind_addr=bind_addr
