@@ -1,6 +1,8 @@
 # DevX
 
 Features that help agents and users iterate on solutions faster and more easily.
+Both mounts attach directly to any Monarch [Job](jobs) and persist across runs
+on a cached allocation.
 
 | Feature | What it does |
 |---------|--------------|
