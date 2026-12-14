@@ -43,7 +43,7 @@ inventory = "0.3.25"
 libc = "0.2.191"
 ndslice = { version = "0.0.0", path = "../ndslice" }
 opentelemetry = "0.31"
-pin-project = "1.1.13"
+pin-project = "1.2.0"
 preempt_rwlock = { version = "0.0.0", path = "../preempt_rwlock" }
 rand = "0.10.3"
 reqwest = { version = "0.13.5", features = ["blocking", "charset", "cookies", "gzip", "http2", "json", "multipart", "rustls", "socks", "stream", "system-proxy"], default-features = false }
