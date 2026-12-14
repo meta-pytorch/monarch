@@ -9,8 +9,9 @@
 //! Static rdma-core build script
 //!
 //! This build script:
-//! 1. Obtains rdma-core source (from MONARCH_RDMA_CORE_SRC or by cloning)
-//! 2. Builds rdma-core with static libraries (libibverbs.a, libmlx5.a)
+//! 1. Obtains rdma-core source (from MONARCH_RDMA_CORE_SRC, or by cloning
+//!    RDMA_CORE_TAG and applying the patches in `rdma-core-patches/`)
+//! 2. Builds rdma-core with static libraries (libibverbs.a, libmlx5.a, ...)
 //! 3. Emits link directives for downstream crates
 
 use std::path::Path;
@@ -19,7 +20,15 @@ use std::process::Command;
 
 // Repository configuration
 const RDMA_CORE_REPO: &str = "https://github.com/linux-rdma/rdma-core";
-const RDMA_CORE_TAG: &str = "224154663a9ad5b1ad5629fb76a0c40c675fb936";
+// v66.0. The ionic provider needs v66.0 or later for AMD AINIC 26.x drivers
+// (receive-CQ completion handling).
+const RDMA_CORE_TAG: &str = "0fa90c60fbc274edb3495f30c1afd02b3f5fd38e";
+// Patches applied, in file-name order, to the cloned rdma-core (not to a
+// MONARCH_RDMA_CORE_SRC tree, which is used as-is).
+const RDMA_CORE_PATCH_DIR: &str = "rdma-core-patches";
+// Records which source a vendored rdma-core tree came from, so a changed pin
+// or patch set replaces a cached tree instead of silently reusing it.
+const SOURCE_STAMP: &str = ".monarch-source";
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -45,20 +54,40 @@ fn main() {
 /// Get or clone rdma-core source.
 ///
 /// If MONARCH_RDMA_CORE_SRC is set, copies from that directory.
-/// Otherwise, clones from GitHub at the specified tag.
+/// Otherwise, clones from GitHub at the specified tag and applies the patches
+/// in RDMA_CORE_PATCH_DIR.
 fn get_or_clone_rdma_core(target_dir: &Path) {
-    // Skip if already exists
+    println!("cargo:rerun-if-env-changed=MONARCH_RDMA_CORE_SRC");
+    let src_env = std::env::var("MONARCH_RDMA_CORE_SRC").ok();
+    let patches = rdma_core_patches();
+    let stamp = match &src_env {
+        Some(src) => format!("src={}\n", src),
+        None => format!(
+            "repo={}\ntag={}\npatches={:016x}\n",
+            RDMA_CORE_REPO,
+            RDMA_CORE_TAG,
+            patches_digest(&patches)
+        ),
+    };
+
+    // Reuse a cached tree only if it came from the same source.
     if target_dir.exists() {
+        let cached = std::fs::read_to_string(target_dir.join(SOURCE_STAMP)).unwrap_or_default();
+        if cached == stamp {
+            println!(
+                "cargo:warning=rdma-core source already exists at {}",
+                target_dir.display()
+            );
+            return;
+        }
         println!(
-            "cargo:warning=rdma-core source already exists at {}",
+            "cargo:warning=rdma-core source at {} is from a different pin or patch set; replacing it",
             target_dir.display()
         );
-        return;
+        std::fs::remove_dir_all(target_dir).expect("Failed to remove stale rdma-core source");
     }
 
-    // Check for MONARCH_RDMA_CORE_SRC environment variable
-    println!("cargo:rerun-if-env-changed=MONARCH_RDMA_CORE_SRC");
-    if let Ok(src_path) = std::env::var("MONARCH_RDMA_CORE_SRC") {
+    if let Some(src_path) = src_env {
         let src_dir = PathBuf::from(src_path);
         println!(
             "cargo:warning=Using rdma-core source from MONARCH_RDMA_CORE_SRC: {}",
@@ -71,6 +100,67 @@ fn get_or_clone_rdma_core(target_dir: &Path) {
             RDMA_CORE_REPO, RDMA_CORE_TAG
         );
         clone_rdma_core(target_dir);
+        apply_rdma_core_patches(target_dir, &patches);
+    }
+    std::fs::write(target_dir.join(SOURCE_STAMP), stamp)
+        .expect("Failed to write rdma-core source stamp");
+}
+
+/// The patch files in RDMA_CORE_PATCH_DIR, sorted by file name.
+fn rdma_core_patches() -> Vec<PathBuf> {
+    let dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"))
+            .join(RDMA_CORE_PATCH_DIR);
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut patches: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|ext| ext == "patch"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    patches.sort();
+    for patch in &patches {
+        println!("cargo:rerun-if-changed={}", patch.display());
+    }
+    patches
+}
+
+/// FNV-1a over the patch names and contents (stable across toolchains, unlike
+/// `DefaultHasher`), used only to detect a changed patch set.
+fn patches_digest(patches: &[PathBuf]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for patch in patches {
+        let name = patch
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let body = std::fs::read(patch).expect("Failed to read rdma-core patch");
+        for byte in name.bytes().chain(body) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+
+/// Apply the patches to a cloned rdma-core tree with `git apply`.
+fn apply_rdma_core_patches(target_dir: &Path, patches: &[PathBuf]) {
+    for patch in patches {
+        let status = Command::new("git")
+            .args(["apply", "--whitespace=nowarn"])
+            .arg(patch)
+            .current_dir(target_dir)
+            .status()
+            .expect("Failed to execute git apply");
+        if !status.success() {
+            panic!(
+                "Failed to apply {} to rdma-core {}",
+                patch.display(),
+                RDMA_CORE_TAG
+            );
+        }
+        println!("cargo:warning=Applied rdma-core patch {}", patch.display());
     }
 }
 

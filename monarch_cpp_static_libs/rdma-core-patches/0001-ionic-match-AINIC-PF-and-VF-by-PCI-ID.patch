@@ -1,0 +1,30 @@
+ionic: match AINIC PF and VF by PCI ID
+
+The ionic provider matches devices only by the driver id the kernel reports
+(VERBS_DRIVER_ID(RDMA_DRIVER_IONIC)). AMD AINIC hosts run the out-of-tree
+ionic_rdma driver on top of MLNX_OFED's RDMA core, and libibverbs gets no
+driver id for those devices, so the provider never binds and every ionic
+device is skipped ("no userspace device-specific driver found"). Seen with
+ionic_rdma 26.08.17.001 / NIC firmware 1.117.5-a-196.
+
+Also match the AINIC PCI IDs (vendor 0x1dd8, device 0x1002 PF / 0x1003 VF),
+as AMD's own ionic provider does.
+
+diff --git a/providers/ionic/ionic.c b/providers/ionic/ionic.c
+index bd976d4..2951059 100644
+--- a/providers/ionic/ionic.c
++++ b/providers/ionic/ionic.c
+@@ -123,8 +123,13 @@ err_ctx:
+ 	return NULL;
+ }
+ 
++#define PCI_VENDOR_ID_PENSANDO 0x1dd8
++
+ static const struct verbs_match_ent cna_table[] = {
+ 	VERBS_DRIVER_ID(RDMA_DRIVER_IONIC),
++	/* AINIC PF and VF, for kernels whose RDMA core reports no driver id. */
++	VERBS_PCI_MATCH(PCI_VENDOR_ID_PENSANDO, 0x1002, NULL),
++	VERBS_PCI_MATCH(PCI_VENDOR_ID_PENSANDO, 0x1003, NULL),
+ 	{}
+ };
+ 
