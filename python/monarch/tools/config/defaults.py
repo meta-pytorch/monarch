@@ -32,10 +32,12 @@ def scheduler_factories() -> dict[str, SchedulerFactory]:
     """Supported schedulers (name -> scheduler static factory method)"""
     return {
         # --- local schedulers (no multi-host support) ---
+        # pyrefly: ignore [bad-assignment]
         "local_cwd": local_scheduler.create_scheduler,
         "local_docker": docker_scheduler.create_scheduler,
         # --- remote schedulers (yes multi-host support) ---
         "slurm": slurm_scheduler.create_scheduler,
+        # pyrefly: ignore [bad-assignment]
         "k8s": kubernetes_scheduler.create_scheduler,
     }
 
