@@ -75,6 +75,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                 workers.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 workers.kill()
+                workers.wait()
     sys.exit(returncode)
 
 

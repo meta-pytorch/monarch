@@ -8,7 +8,7 @@ import json
 import os
 import shlex
 import subprocess
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from monarch._src.job import _pbs_batch
@@ -347,6 +347,28 @@ def test_runner_seeds_workers_with_mpiexec_then_runs_the_client(nodefile, monkey
     assert client_env["MONARCH_BATCH_JOB"] == "1"
     assert not any(name.startswith("MONARCH_SERVICE_PROC") for name in client_env)
     assert calls["terminated"]
+
+
+def test_runner_reaps_workers_after_termination_timeout(nodefile):
+    with (
+        patch.object(_pbs_batch.subprocess, "Popen") as popen,
+        patch.object(_pbs_batch.subprocess, "run") as run_client,
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        workers = popen.return_value
+        workers.poll.return_value = None
+        workers.wait.side_effect = [subprocess.TimeoutExpired("mpiexec", 30), -9]
+        run_client.return_value.returncode = 3
+        _pbs_batch.main(["python train.py"])
+
+    assert exit_info.value.code == 3
+    assert workers.method_calls == [
+        call.poll(),
+        call.terminate(),
+        call.wait(timeout=30),
+        call.kill(),
+        call.wait(),
+    ]
 
 
 def test_worker_bootstrap_starts_without_rank_variables(monkeypatch):

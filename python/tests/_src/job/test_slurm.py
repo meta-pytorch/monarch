@@ -513,6 +513,7 @@ class _FakeWorkers:
         self._wait_times_out = wait_times_out
         self.terminated = False
         self.killed = False
+        self.reaped = False
 
     def poll(self):
         return None  # still running when the client exits
@@ -521,8 +522,9 @@ class _FakeWorkers:
         self.terminated = True
 
     def wait(self, timeout=None):
-        if self._wait_times_out:
+        if self._wait_times_out and not self.killed:
             raise subprocess.TimeoutExpired(cmd="srun", timeout=timeout)
+        self.reaped = True
         return 0
 
     def kill(self):
@@ -566,6 +568,8 @@ def test_runner_marks_client_and_tears_down_workers(monkeypatch):
 
 def test_runner_kills_workers_if_terminate_times_out(monkeypatch):
     workers = _FakeWorkers(wait_times_out=True)
-    _run_runner(monkeypatch, workers)
+    code, _ = _run_runner(monkeypatch, workers)
+    assert code == 7
+    assert workers.reaped is True
     assert workers.terminated is True
     assert workers.killed is True  # falls back to SIGKILL when terminate hangs
