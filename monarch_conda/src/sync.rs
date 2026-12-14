@@ -28,7 +28,6 @@ use anyhow::ensure;
 use async_tempfile::TokioTempFile;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
-use filetime::FileTime;
 use futures::SinkExt;
 use futures::StreamExt;
 use futures::try_join;
@@ -423,8 +422,12 @@ async fn persist(tmp: TokioTempFile, path: &Path) -> Result<(), std::io::Error> 
 
 /// Helper function to set the FileTime for every file, symlink, and directory in a directory tree
 async fn set_mtime(path: &Path, mtime: SystemTime) -> Result<(), std::io::Error> {
-    let mtime = FileTime::from_system_time(mtime);
-    filetime::set_symlink_file_times(path, mtime, mtime)?;
+    std::fs::set_times_nofollow(
+        path,
+        std::fs::FileTimes::new()
+            .set_accessed(mtime)
+            .set_modified(mtime),
+    )?;
     Ok(())
 }
 
