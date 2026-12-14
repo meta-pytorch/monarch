@@ -14,8 +14,8 @@ Registration leaves the runtime uninitialized (PP-4 in
 ``monarch_hyperactor/src/peer_policy.rs``). The adapter starts
 the runtime when it first needs to check a connection.
 
-Each test names the invariants it checks. PI-1 to PI-5 are defined in
-``monarch/_src/actor/peer_policy.py``, and PI-6 in
+Each test names the invariants it checks. PI-1 to PI-5 and PI-8 are defined
+in ``monarch/_src/actor/peer_policy.py``, and PI-6 in
 ``monarch/_src/actor/bootstrap_main.py``.
 """
 
@@ -51,7 +51,14 @@ from monarch._rust_bindings.monarch_hyperactor.testing import (
 from monarch._src.actor import actor_mesh, bootstrap, bootstrap_main, peer_policy
 from monarch._src.actor.peer_policy import (
     ensure_peer_policy_installed,
+    Failed,
+    Installed,
+    NoPolicy,
+    NotStarted,
+    peer_policy_state,
     PeerPolicyNotInstalled,
+    register_peer_policy_from,
+    Registered,
 )
 
 # One more than Tokio's semaphore can hold on a 64-bit target.
@@ -460,6 +467,83 @@ def test_concurrent_callers_wait_for_one_setup() -> None:
             second.result(timeout=10)
     assert peer_policy_installers.calls == 1, "the installer ran once"
     assert not _nothing_registered()
+
+
+# PI-8
+@isolate_in_subprocess(timeout=TIMEOUT)
+def test_state_reports_no_policy_after_setup_with_none_named() -> None:
+    assert peer_policy_state() == NotStarted()
+    ensure_peer_policy_installed()
+    assert peer_policy_state() == NoPolicy()
+
+
+# PI-8
+@isolate_in_subprocess(env=_spec("returns_admits"), timeout=TIMEOUT)
+def test_state_reports_the_installer_read_at_setup() -> None:
+    ensure_peer_policy_installed()
+    os.environ["MONARCH_TLS_PEER_POLICY"] = "peer_policy_installers:raises"
+    assert peer_policy_state() == Installed("peer_policy_installers:returns_admits")
+
+
+# PI-8
+@isolate_in_subprocess(env=_spec("raises"), timeout=TIMEOUT)
+def test_state_reports_a_failed_setup() -> None:
+    with pytest.raises(PeerPolicyNotInstalled) as failure:
+        ensure_peer_policy_installed()
+    assert peer_policy_state() == Failed(str(failure.value))
+
+
+# PI-1, PI-3, PI-8
+@isolate_in_subprocess(
+    env={
+        "HYPERACTOR_TLS_PEER_POLICY_REQUIRED": "1",
+        **_spec("returns_admits"),
+    },
+    timeout=TIMEOUT,
+)
+def test_a_registered_policy_is_setups_result() -> None:
+    register_peer_policy_from("the door", peer_policy_installers.admits)
+    ensure_peer_policy_installed()
+    assert peer_policy_installers.calls == 0, "no installer runs after it"
+    assert peer_policy_state() == Registered("the door")
+    assert not _nothing_registered()
+
+
+# PI-8
+@isolate_in_subprocess(timeout=TIMEOUT)
+def test_registration_after_setup_raises() -> None:
+    ensure_peer_policy_installed()
+    with pytest.raises(PeerPolicyNotInstalled, match="has already run"):
+        register_peer_policy_from("the door", peer_policy_installers.admits)
+    assert peer_policy_state() == NoPolicy()
+    assert _nothing_registered()
+
+
+# PI-8
+@isolate_in_subprocess(timeout=TIMEOUT)
+def test_registration_over_another_policy_raises() -> None:
+    assert register_peer_policy(peer_policy_installers.admits)
+    with pytest.raises(PeerPolicyNotInstalled, match="already registered"):
+        register_peer_policy_from("the door", peer_policy_installers.refuses)
+    assert peer_policy_state() == NotStarted()
+
+
+# PI-8
+@isolate_in_subprocess(env=_spec("blocks_until_released"), timeout=TIMEOUT)
+def test_state_waits_for_a_setup_in_progress() -> None:
+    lock = _WatchedLock()
+    with patch.object(peer_policy, "_lock", lock):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            setup = pool.submit(ensure_peer_policy_installed)
+            assert peer_policy_installers.entered.wait(10), "setup is in progress"
+            state = pool.submit(peer_policy_state)
+            assert lock.contended.wait(10), "the state read reached the lock"
+            assert not state.done(), "the state read waits for setup"
+            peer_policy_installers.released.set()
+            setup.result(timeout=10)
+            assert state.result(timeout=10) == Installed(
+                "peer_policy_installers:blocks_until_released"
+            )
 
 
 # PI-1, PI-5, PI-6
