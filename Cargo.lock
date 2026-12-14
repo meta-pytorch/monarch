@@ -4491,6 +4491,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5249,7 +5258,7 @@ dependencies = [
  "futures 0.3.34",
  "globset",
  "ignore",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "memmap2",
  "rattler_conda_types",
  "rattler_digest",
@@ -5582,7 +5591,7 @@ dependencies = [
  "futures 0.3.34",
  "hyperactor",
  "hyperactor_mesh",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "monarch_gil",
  "monarch_hyperactor",
  "monarch_messages",
@@ -5667,7 +5676,7 @@ dependencies = [
  "cityhasher",
  "clap",
  "hyperactor_config",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nom 8.0.0",
  "proc-macro2",
  "proptest",
