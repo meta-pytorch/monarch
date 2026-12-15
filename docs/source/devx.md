@@ -1,4 +1,4 @@
-# DevX
+# DevX Loop
 
 Monarch lets you and your agents develop and iterate at cluster scale with the
 speed and simplicity of local development. Code and test locally, then
@@ -150,6 +150,9 @@ Run torchrun-style SPMD training interactively with <code>serve()</code> and <co
 ```{toctree}
 :maxdepth: 1
 :hidden:
+jobs
 remote-mount
 gather-mount
+observability
+generated/examples/ddp/spmd_job
 ```
