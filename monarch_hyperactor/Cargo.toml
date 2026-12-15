@@ -21,7 +21,7 @@ async-once-cell = "0.5.4"
 async-trait = "0.1.92"
 bincode = { version = "2", features = ["serde"] }
 bytes = { version = "1.12.2", features = ["serde"] }
-erased-serde = "0.4.11"
+erased-serde = "0.4.12"
 fastrand = "2.5.0"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 humantime = "2.4.0"
