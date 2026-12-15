@@ -53,7 +53,7 @@ wirevalue = { version = "0.0.0", path = "../wirevalue" }
 
 [dev-dependencies]
 dir-diff = "0.3.3"
-rcgen = { version = "0.14.10", features = ["x509-parser"] }
+rcgen = { version = "0.14.12", features = ["x509-parser"] }
 tracing-test = { version = "0.2.6", features = ["no-env-filter"] }
 
 [build-dependencies]
