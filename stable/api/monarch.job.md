@@ -2,8 +2,10 @@
 
 The `monarch.job` module provides a declarative interface for managing
 distributed job resources. Jobs abstract away the details of different
-schedulers (SLURM, local execution, etc.) and provide a unified way to
-allocate hosts and create HostMesh objects.
+schedulers (SLURM, PBS, Kubernetes, local execution, etc.) and provide a unified
+way to allocate hosts and create HostMesh objects. See the [Jobs](../jobs.html) guide
+for an end-to-end walkthrough of backends, allocation caching, and the
+`monarch` CLI.
 
 # Job Model
 

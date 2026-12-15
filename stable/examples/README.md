@@ -1,17 +1,120 @@
 # Examples
 
-- [ping_pong.py](../generated/examples/ping_pong.html): Demonstrates the basics of Monarch's Actor/endpoint API with a ping-pong communication example
-- [crawler.py](../generated/examples/crawler.html): Demonstrates Monarch's actor API and many-to-one communications with a web crawler example
-- [spmd_ddp.py](../generated/examples/ddp/spmd_ddp.html): Shows how to run PyTorch's Distributed Data Parallel (DDP) using SPMDActor
-- [Interactive SPMD Job](../generated/examples/ddp/spmd_job.html): Shows how to use `serve()` and `run_spmd()` for interactive SPMD training with job caching and debugging
-- [kubernetes_ddp.py](../generated/examples/ddp/kubernetes_ddp.html): Extends the DDP example to run on Kubernetes using MonarchMesh CRD and operator
-- [grpo_actor.py](../generated/examples/grpo_actor.html): Implements a distributed PPO-like reinforcement learning algorithm using the Monarch actor framework
-- [grpo_yield.py](../generated/examples/grpo_yield.html): Same GRPO task as `grpo_actor.py`, wired with direct port messaging instead of queue actors and `RDMABuffer`; each actor's `run` endpoint is structured like a Python generator that yields values to, and receives values from, the next actor in the ring
-- [kubernetes_grpo.py](../generated/examples/grpo/kubernetes_grpo.html): Extends the GRPO example to run on Kubernetes using MonarchMesh CRDs, fine-tuning the open-source Qwen3.5-0.8B model on the GSM8K math dataset
-- [gpu_sharing.py](../generated/examples/gpu_sharing.html): Places several roles on the same GPUs, running concurrently or taking turns, with per-process memory caps and co-located actors
-- [sglang_actors.py](../generated/examples/sglang_actors.html): Runs a fleet of in-process SGLang engine replicas on Kubernetes for RL rollouts, with a sticky router, versioned tensor weight updates, and replica failover
-- [distributed_tensors.py](../generated/examples/distributed_tensors.html): Shows how to dispatch tensors and tensor level operations to a distributed mesh of workers and GPUs
-- [debugging.py](../generated/examples/debugging.html): Shows how to use the Monarch debugger to debug a distributed program
-- [otel_collector.py](../generated/examples/otel_collector.html): Exports Monarch metrics and logs to an OpenTelemetry Collector deployed on Kubernetes, with Grafana for visualization
-- [Multinode Slurm Tutorial](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html): Multinode distributed training tutorial using Monarch and Slurm to run an SPMD training job.
-- [Running on Kubernetes using Skypilot](https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot): Run Monarch on Kubernetes and cloud VMs via SkyPilot.
+End-to-end Monarch workloads covering actor messaging, RL and post-training,
+distributed PyTorch training, cluster schedulers, and live observability.
+New to Monarch? Start with [Getting Started](../generated/examples/getting_started.html),
+or see the [Cookbook](../cookbook.html) for short, task-oriented recipes.
+
+## Core Basics
+
+Ping Pong
+
+Minimal walkthrough of Monarch's `Actor` and `@endpoint` API with
+two-actor ping-pong messaging.
+
+[Monarch Actor API: Ping Pong](../generated/examples/ping_pong.html)
+
+Web Crawler
+
+Many-to-one actor communication and fan-out/fan-in coordination with a
+distributed web crawler.
+
+[Distributed Web Crawler](../generated/examples/crawler.html)
+
+## RL & Post-Training
+
+GRPO with Actors
+
+Distributed PPO/GRPO reinforcement learning loop built with Monarch
+actor meshes.
+
+[Reinforcement Learning with Actors](../generated/examples/grpo_actor.html)
+
+GRPO with Ports & RDMA
+
+Same GRPO workload wired with direct port messaging and `RDMABuffer`,
+using generator-style `run` endpoints that yield between ring stages.
+
+[GRPO with Direct Port Messaging](../generated/examples/grpo_yield.html)
+
+Kubernetes GRPO (Qwen3.5-0.8B)
+
+Fine-tune Qwen3.5-0.8B on GSM8K across heterogeneous `MonarchMesh`
+CRDs on Kubernetes.
+
+[GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K)](../generated/examples/grpo/kubernetes_grpo.html)
+
+SGLang Rollout Fleet
+
+In-process SGLang engine replicas on Kubernetes for RL rollouts, with
+sticky routing, versioned weight updates, and replica failover.
+
+[SGLang Rollout Engines](../generated/examples/sglang_actors.html)
+
+## Distributed Training & SPMD
+
+Interactive SPMD Job
+
+Use `serve()` and `run_spmd()` for interactive SPMD training with
+cached job allocations and live debugging.
+
+[SPMD Job Example](../generated/examples/ddp/spmd_job.html)
+
+SPMD DDP
+
+Run PyTorch Distributed Data Parallel (DDP) using `SPMDActor`.
+
+[DDP using SPMDActor](../generated/examples/ddp/spmd_ddp.html)
+
+Kubernetes DDP
+
+Scale PyTorch DDP across Kubernetes pods using the `MonarchMesh` CRD
+and operator.
+
+[DDP on Kubernetes](../generated/examples/ddp/kubernetes_ddp.html)
+
+GPU Sharing & Colocation
+
+Place multiple actor roles on the same GPUs--concurrently or taking
+turns--with per-process memory caps and co-located actors.
+
+[Sharing GPUs Between Actors](../generated/examples/gpu_sharing.html)
+
+## Cluster Schedulers
+
+Multinode Slurm Tutorial
+
+Multinode distributed training tutorial using Monarch and Slurm to run
+an SPMD training job (PyTorch Tutorials).
+
+[https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html](https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html)
+
+Kubernetes & Cloud via SkyPilot
+
+Launch Monarch workloads on Kubernetes clusters and cloud VMs via
+SkyPilot.
+
+[https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot](https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot)
+
+## Debugging, Observability & Research
+
+Distributed Debugger
+
+Use the Monarch debugger to step through and inspect a live
+distributed program.
+
+[Debugging Python Actors with pdb in Monarch](../generated/examples/debugging.html)
+
+OpenTelemetry & Grafana on Kubernetes
+
+Export Monarch metrics and logs to an OpenTelemetry Collector on
+Kubernetes with Grafana dashboards.
+
+[Exporting Metrics, Logs, and Traces with OpenTelemetry](../generated/examples/otel_collector.html)
+
+Distributed Tensors
+
+Dispatch tensor and tensor-level operations across a distributed mesh
+of workers and GPUs.
+
+[Distributed Tensors in Monarch](../generated/examples/distributed_tensors.html)

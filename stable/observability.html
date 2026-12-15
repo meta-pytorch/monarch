@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=48ca8f83" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -523,16 +523,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="installation.html">
             Installation
           </a>
@@ -541,22 +536,37 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="generated/examples/getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="devx.html">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="devx.html">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
@@ -570,19 +580,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="#">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown current active">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal active" href="#">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="#">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -630,100 +654,7 @@ document.write(`
         
       </li>
     
-      <li class="nav-item dropdown">
-        
-          
-          <div class="nav-item-with-toggle">
-            <a class="nav-link nav-internal" href="generated/examples/index.html">
-              Examples
-            </a>
-          </div>
-          <ul class="dropdown-menu" id="dropdown-5">
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
-                  Monarch Actor API: Ping Pong
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/crawler.html">
-                  Distributed Web Crawler
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_ddp.html">
-                  DDP using SPMDActor
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
-                  SPMD Job Example
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/kubernetes_ddp.html">
-                  DDP on Kubernetes
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo_actor.html">
-                  Reinforcement Learning with Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo_yield.html">
-                  GRPO with Direct Port Messaging
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo/kubernetes_grpo.html">
-                  GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K)
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/gpu_sharing.html">
-                  Sharing GPUs Between Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/sglang_actors.html">
-                  SGLang Rollout Engines
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/distributed_tensors.html">
-                  Distributed Tensors in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/debugging.html">
-                  Debugging Python Actors with pdb in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/otel_collector.html">
-                  Exporting Metrics, Logs, and Traces with OpenTelemetry
-                </a>
-              </li>
-            
-          </ul>
-        
-      </li>
-    
 
-    
     
       <li class="nav-item dropdown more-dropdown">
         <div class="nav-item-with-toggle">
@@ -732,6 +663,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="generated/examples/index.html">
+                Examples
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="cookbook.html">
@@ -943,16 +880,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="installation.html">
             Installation
           </a>
@@ -961,22 +893,37 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="generated/examples/getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="devx.html">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="devx.html">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
@@ -990,19 +937,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="#">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown current active">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal active" href="#">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="#">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1052,13 +1013,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="generated/examples/index.html">
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-5">
+          <ul class="dropdown-menu" id="dropdown-6">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="generated/examples/index.html">Examples Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1144,7 +1107,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="cookbook.html">
             Monarch Cookbook
           </a>
@@ -1153,13 +1115,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="api/index.html">
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-7">
+          <ul class="dropdown-menu" id="dropdown-8">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="api/index.html">Python API Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1203,7 +1167,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="rust-api.html">
             Internal APIs
           </a>
@@ -1212,7 +1175,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="actors.html">
             Monarch Actors: Complete Guide
           </a>
@@ -1220,7 +1182,6 @@ document.write(`
       </li>
     
 
-    
     
   </ul>
 </nav>
@@ -1382,6 +1343,9 @@ document.write(`
         <i class="fa-solid fa-home"></i>
       </a>
     </li>
+    
+    <li class="breadcrumb-item"><a href="devx.html" class="nav-link">DevX Loop</a></li>
+    
     <li class="breadcrumb-item active" aria-current="page">Observability</li>
   </ul>
 </nav>
@@ -1424,8 +1388,14 @@ document.write(`
   <div style="display:none;" itemscope itemtype="https://schema.org/BreadcrumbList">
     
     <div itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-      <meta itemprop="name" content="Observability">
+      <link itemprop="item" href="devx.html">
+      <meta itemprop="name" content="DevX Loop">
       <meta itemprop="position" content="1">
+    </div>
+    
+    <div itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+      <meta itemprop="name" content="Observability">
+      <meta itemprop="position" content="2">
     </div>
   </div>
 
@@ -1507,7 +1477,8 @@ export to an external backend can run alongside it on the same job.</p>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">enable_telemetry()</span></code> also enables mesh admin and periodic introspection
 snapshots. Adapt the example to your existing <code class="docutils literal notranslate"><span class="pre">LocalJob</span></code>, <code class="docutils literal notranslate"><span class="pre">ProcessJob</span></code>,
-<code class="docutils literal notranslate"><span class="pre">SlurmJob</span></code>, or <code class="docutils literal notranslate"><span class="pre">KubernetesJob</span></code> rather than creating a second job.</p>
+<code class="docutils literal notranslate"><span class="pre">SlurmJob</span></code>, <code class="docutils literal notranslate"><span class="pre">PBSJob</span></code>, or <code class="docutils literal notranslate"><span class="pre">KubernetesJob</span></code> (see <a class="reference internal" href="jobs.html"><span class="doc std std-doc">Jobs</span></a>) rather than
+creating a second job.</p>
 <p>The returned state exposes each surface:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">state</span><span class="o">.</span><span class="n">dashboard_url</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">state</span><span class="o">.</span><span class="n">admin_url</span><span class="p">)</span>
@@ -1979,7 +1950,7 @@ That supports the TUI, but it does not provide the dashboard or SQL history.</p>
        "headline": "Observability",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/observability.html",
-       "articleBody": "Observability# Monarch provides one observability setup with four complementary job-local surfaces: distributed telemetry for SQL analysis, the Monarch Dashboard for visual monitoring, monarch profile for actor activity traces, and the Mesh Admin TUI for live diagnostics. Enable telemetry on a job to support all four surfaces consistently. OpenTelemetry supplies metrics to distributed telemetry and can independently export metrics, logs, and spans to external backends. Choose a surface# Use case Surface What it provides Query actor, mesh, message, trace, metric, and host resource history Distributed telemetry DataFusion SQL across host-local collectors Inspect saved telemetry after a job stops Telemetry persistence SQL and dashboards over persisted Arrow data Monitor topology, status, failures, traffic, and resources in a browser Monarch Dashboard Live summaries, hierarchy views, host and GPU resources, and a job DAG Trace endpoint calls and handler execution across a job Actor profiling Perfetto traces grouped by process and actor, with call-to-handler links Diagnose a running mesh from a terminal Mesh Admin TUI Live topology, health checks, and py-spy stack traces Export metrics, logs, and spans to an external backend OpenTelemetry OTLP export to systems such as Prometheus and Loki The dashboard and profiler read distributed telemetry. The TUI reads the Mesh Admin API. Periodic mesh-admin snapshots also flow into telemetry so the dashboard can show the live administrative topology. Distributed telemetry is a job-scoped, in-memory query system. OpenTelemetry export to an external backend can run alongside it on the same job. Enable observability# Configure observability before calling state(): from monarch.job import ProcessJob, TelemetryConfig job = ProcessJob({\"workers\": 2}).enable_telemetry( TelemetryConfig( retention_secs=3600, include_dashboard=True, dashboard_port=8265, snapshot_interval_secs=30, ) ) state = job.state(cached_path=None) enable_telemetry() also enables mesh admin and periodic introspection snapshots. Adapt the example to your existing LocalJob, ProcessJob, SlurmJob, or KubernetesJob rather than creating a second job. The returned state exposes each surface: print(state.dashboard_url) print(state.admin_url) client = state.query_engine_client if client is None: raise RuntimeError(\"telemetry did not start\") result = client.query( \"SELECT new_status, COUNT(*) AS count \" \"FROM actor_status_events GROUP BY new_status\" ) print(result[\"rows\"]) Use state.dashboard_url in a browser. Pass state.admin_url to monarch-tui --addr. The job sidecar runs the admin server for the life of the job, so later state() calls and monarch commands reuse it. If the admin address (default [::]:1729) is taken, state() raises. Stop the other process, or pass MeshAdminConfig(admin_addr=...). Metrics# Monarch records its built-in metrics through one process-global OpenTelemetry meter provider. Libraries record counters, gauges, and histograms without choosing a destination. Independent readers can send the same instruments to job-local distributed telemetry, an external OTLP endpoint, or both. Path Enablement Destination Primary use Distributed telemetry job.enable_telemetry(...) Job-local SQL tables Debugging and analysis within the current job OTLP OTEL_EXPORTER_OTLP_ENDPOINT OpenTelemetry Collector over OTLP/HTTP External aggregation, monitoring, and visualization See Metrics for provider scope, collection and flushing behavior, configuration, and both export paths. Host and GPU metrics# Each telemetry host also records its own resource usage, so you can line up actor and message activity with what the machine was doing at the time. Table Default Contents host_metrics Every second CPU utilization and count, load averages, memory, swap, cumulative network and disk byte counters, and free space on / and /tmp gpu_metrics Every second Per-GPU utilization, memory used and total, temperature, and power, read through NVML Samplers run next to each host\u2019s telemetry collector, including the client host, and write one row per host, or one row per GPU, per interval. Both tables follow retention_secs. A host without NVIDIA GPUs or NVML skips GPU sampling and leaves gpu_metrics empty. See Distributed telemetry for columns, row keys, and example queries. To turn either sampler off, set its interval to 0: TelemetryConfig(host_metrics_interval_secs=0, gpu_metrics_interval_secs=0) For example, this query reports each GPU\u2019s average utilization over the last five minutes: SELECT hostname, gpu_index, AVG(utilization_percent) AS avg_util, MAX(memory_used_bytes) AS max_memory_used FROM gpu_metrics WHERE timestamp_us \u003e (SELECT MAX(timestamp_us) FROM gpu_metrics) - 300000000 GROUP BY hostname, gpu_index ORDER BY hostname, gpu_index Data flow# actor and proc events \u2500\u2500\u003e host-local collectors \u2500\u2500\u003e distributed query engine \u251c\u2500\u003e SQL query client \u251c\u2500\u003e Monarch Dashboard \u2514\u2500\u003e monarch profile \u2500\u2500\u003e Perfetto trace host and GPU samplers \u2500\u2500\u003e host-local collectors OTel instruments \u2500\u2500\u003e process-global meter provider \u2500\u2500\u252c\u2500\u003e UDS metric exporter \u2502 \u2514\u2500\u003e host-local collectors \u2514\u2500\u003e external metric exporter live mesh \u2500\u2500\u003e Mesh Admin API \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u003e Mesh Admin TUI \u2514\u2500\u2500\u2500\u2500\u2500\u2500\u003e periodic snapshots \u2500\u2500\u003e distributed telemetry \u2500\u003e Dashboard DAG Telemetry collection and distributed query fan-out are best-effort. A failed or slow worker collector can reduce query coverage without failing the job. Telemetry tables are in memory and belong to the current job allocation; they are not a durable event archive. Configuration# TelemetryConfig field Default Effect retention_secs 3600 Retention window for message, trace, and metric tables; 0 disables retention include_dashboard False Advertise the browser dashboard dashboard_port 8265 Preferred dashboard port; use 0 for an ephemeral port snapshot_interval_secs 30 Mesh-introspection snapshot interval; 0 disables periodic snapshots host_metrics_interval_secs 1.0 host_metrics sampling interval on every telemetry host; 0 disables host sampling gpu_metrics_interval_secs 1.0 gpu_metrics sampling interval on every telemetry host; 0 disables GPU sampling For an admin server without distributed telemetry, call job.enable_admin(). That supports the TUI, but it does not provide the dashboard or SQL history. Next steps# Understand metric collection and export Query distributed telemetry Save and analyze telemetry after shutdown Profile actor activity Use the Monarch Dashboard Diagnose a mesh with the Admin TUI Export metrics and logs with OpenTelemetry Read worker log files locally with a gather mount",
+       "articleBody": "Observability# Monarch provides one observability setup with four complementary job-local surfaces: distributed telemetry for SQL analysis, the Monarch Dashboard for visual monitoring, monarch profile for actor activity traces, and the Mesh Admin TUI for live diagnostics. Enable telemetry on a job to support all four surfaces consistently. OpenTelemetry supplies metrics to distributed telemetry and can independently export metrics, logs, and spans to external backends. Choose a surface# Use case Surface What it provides Query actor, mesh, message, trace, metric, and host resource history Distributed telemetry DataFusion SQL across host-local collectors Inspect saved telemetry after a job stops Telemetry persistence SQL and dashboards over persisted Arrow data Monitor topology, status, failures, traffic, and resources in a browser Monarch Dashboard Live summaries, hierarchy views, host and GPU resources, and a job DAG Trace endpoint calls and handler execution across a job Actor profiling Perfetto traces grouped by process and actor, with call-to-handler links Diagnose a running mesh from a terminal Mesh Admin TUI Live topology, health checks, and py-spy stack traces Export metrics, logs, and spans to an external backend OpenTelemetry OTLP export to systems such as Prometheus and Loki The dashboard and profiler read distributed telemetry. The TUI reads the Mesh Admin API. Periodic mesh-admin snapshots also flow into telemetry so the dashboard can show the live administrative topology. Distributed telemetry is a job-scoped, in-memory query system. OpenTelemetry export to an external backend can run alongside it on the same job. Enable observability# Configure observability before calling state(): from monarch.job import ProcessJob, TelemetryConfig job = ProcessJob({\"workers\": 2}).enable_telemetry( TelemetryConfig( retention_secs=3600, include_dashboard=True, dashboard_port=8265, snapshot_interval_secs=30, ) ) state = job.state(cached_path=None) enable_telemetry() also enables mesh admin and periodic introspection snapshots. Adapt the example to your existing LocalJob, ProcessJob, SlurmJob, PBSJob, or KubernetesJob (see Jobs) rather than creating a second job. The returned state exposes each surface: print(state.dashboard_url) print(state.admin_url) client = state.query_engine_client if client is None: raise RuntimeError(\"telemetry did not start\") result = client.query( \"SELECT new_status, COUNT(*) AS count \" \"FROM actor_status_events GROUP BY new_status\" ) print(result[\"rows\"]) Use state.dashboard_url in a browser. Pass state.admin_url to monarch-tui --addr. The job sidecar runs the admin server for the life of the job, so later state() calls and monarch commands reuse it. If the admin address (default [::]:1729) is taken, state() raises. Stop the other process, or pass MeshAdminConfig(admin_addr=...). Metrics# Monarch records its built-in metrics through one process-global OpenTelemetry meter provider. Libraries record counters, gauges, and histograms without choosing a destination. Independent readers can send the same instruments to job-local distributed telemetry, an external OTLP endpoint, or both. Path Enablement Destination Primary use Distributed telemetry job.enable_telemetry(...) Job-local SQL tables Debugging and analysis within the current job OTLP OTEL_EXPORTER_OTLP_ENDPOINT OpenTelemetry Collector over OTLP/HTTP External aggregation, monitoring, and visualization See Metrics for provider scope, collection and flushing behavior, configuration, and both export paths. Host and GPU metrics# Each telemetry host also records its own resource usage, so you can line up actor and message activity with what the machine was doing at the time. Table Default Contents host_metrics Every second CPU utilization and count, load averages, memory, swap, cumulative network and disk byte counters, and free space on / and /tmp gpu_metrics Every second Per-GPU utilization, memory used and total, temperature, and power, read through NVML Samplers run next to each host\u2019s telemetry collector, including the client host, and write one row per host, or one row per GPU, per interval. Both tables follow retention_secs. A host without NVIDIA GPUs or NVML skips GPU sampling and leaves gpu_metrics empty. See Distributed telemetry for columns, row keys, and example queries. To turn either sampler off, set its interval to 0: TelemetryConfig(host_metrics_interval_secs=0, gpu_metrics_interval_secs=0) For example, this query reports each GPU\u2019s average utilization over the last five minutes: SELECT hostname, gpu_index, AVG(utilization_percent) AS avg_util, MAX(memory_used_bytes) AS max_memory_used FROM gpu_metrics WHERE timestamp_us \u003e (SELECT MAX(timestamp_us) FROM gpu_metrics) - 300000000 GROUP BY hostname, gpu_index ORDER BY hostname, gpu_index Data flow# actor and proc events \u2500\u2500\u003e host-local collectors \u2500\u2500\u003e distributed query engine \u251c\u2500\u003e SQL query client \u251c\u2500\u003e Monarch Dashboard \u2514\u2500\u003e monarch profile \u2500\u2500\u003e Perfetto trace host and GPU samplers \u2500\u2500\u003e host-local collectors OTel instruments \u2500\u2500\u003e process-global meter provider \u2500\u2500\u252c\u2500\u003e UDS metric exporter \u2502 \u2514\u2500\u003e host-local collectors \u2514\u2500\u003e external metric exporter live mesh \u2500\u2500\u003e Mesh Admin API \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u003e Mesh Admin TUI \u2514\u2500\u2500\u2500\u2500\u2500\u2500\u003e periodic snapshots \u2500\u2500\u003e distributed telemetry \u2500\u003e Dashboard DAG Telemetry collection and distributed query fan-out are best-effort. A failed or slow worker collector can reduce query coverage without failing the job. Telemetry tables are in memory and belong to the current job allocation; they are not a durable event archive. Configuration# TelemetryConfig field Default Effect retention_secs 3600 Retention window for message, trace, and metric tables; 0 disables retention include_dashboard False Advertise the browser dashboard dashboard_port 8265 Preferred dashboard port; use 0 for an ephemeral port snapshot_interval_secs 30 Mesh-introspection snapshot interval; 0 disables periodic snapshots host_metrics_interval_secs 1.0 host_metrics sampling interval on every telemetry host; 0 disables host sampling gpu_metrics_interval_secs 1.0 gpu_metrics sampling interval on every telemetry host; 0 disables GPU sampling For an admin server without distributed telemetry, call job.enable_admin(). That supports the TUI, but it does not provide the dashboard or SQL history. Next steps# Understand metric collection and export Query distributed telemetry Save and analyze telemetry after shutdown Profile actor activity Use the Monarch Dashboard Diagnose a mesh with the Admin TUI Export metrics and logs with OpenTelemetry Read worker log files locally with a gather mount",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

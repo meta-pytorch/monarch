@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=48ca8f83" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -522,16 +522,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="installation.html">
             Installation
           </a>
@@ -540,22 +535,37 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="generated/examples/getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="devx.html">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="devx.html">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
@@ -569,19 +579,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="observability.html">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="observability.html">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -629,100 +653,7 @@ document.write(`
         
       </li>
     
-      <li class="nav-item dropdown">
-        
-          
-          <div class="nav-item-with-toggle">
-            <a class="nav-link nav-internal" href="generated/examples/index.html">
-              Examples
-            </a>
-          </div>
-          <ul class="dropdown-menu" id="dropdown-5">
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
-                  Monarch Actor API: Ping Pong
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/crawler.html">
-                  Distributed Web Crawler
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_ddp.html">
-                  DDP using SPMDActor
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
-                  SPMD Job Example
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/kubernetes_ddp.html">
-                  DDP on Kubernetes
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo_actor.html">
-                  Reinforcement Learning with Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo_yield.html">
-                  GRPO with Direct Port Messaging
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo/kubernetes_grpo.html">
-                  GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K)
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/gpu_sharing.html">
-                  Sharing GPUs Between Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/sglang_actors.html">
-                  SGLang Rollout Engines
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/distributed_tensors.html">
-                  Distributed Tensors in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/debugging.html">
-                  Debugging Python Actors with pdb in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/otel_collector.html">
-                  Exporting Metrics, Logs, and Traces with OpenTelemetry
-                </a>
-              </li>
-            
-          </ul>
-        
-      </li>
-    
 
-    
     
       <li class="nav-item dropdown more-dropdown">
         <div class="nav-item-with-toggle">
@@ -731,6 +662,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="generated/examples/index.html">
+                Examples
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="cookbook.html">
@@ -940,16 +877,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="installation.html">
             Installation
           </a>
@@ -958,22 +890,37 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="generated/examples/getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="devx.html">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="devx.html">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
@@ -987,19 +934,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="observability.html">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="observability.html">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1049,13 +1010,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="generated/examples/index.html">
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-5">
+          <ul class="dropdown-menu" id="dropdown-6">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="generated/examples/index.html">Examples Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1141,7 +1104,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="cookbook.html">
             Monarch Cookbook
           </a>
@@ -1150,13 +1112,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="api/index.html">
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-7">
+          <ul class="dropdown-menu" id="dropdown-8">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="api/index.html">Python API Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1200,7 +1164,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="rust-api.html">
             Internal APIs
           </a>
@@ -1209,7 +1172,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="actors.html">
             Monarch Actors: Complete Guide
           </a>
@@ -1217,7 +1179,6 @@ document.write(`
       </li>
     
 
-    
     
   </ul>
 </nav>
@@ -1585,11 +1546,17 @@ Native RDMA</label><div class="sd-tab-content docutils">
 </div>
 <div class="monarch-section monarch-grid docutils">
 <h2 class="rubric" id="explore-the-docs">Explore the docs</h2>
-<p class="monarch-section-sub">
-Also see <a href="installation.html">Installation</a> and the <a href="rust-api.html">Rust API</a>.
-</p>
 <div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
 <div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-download monarch-pillar-icon"></i> Installation</div>
+<p class="sd-card-text">PyPI wheels (<code>pip</code>/<code>uv</code>), PyTorch &amp; Kubernetes extras, and Docker images.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="installation.html"><span class="doc">Installation</span></a></div>
+</div>
 <div class="sd-col sd-d-flex-row docutils">
 <div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
 <div class="sd-card-body docutils">
@@ -1603,10 +1570,19 @@ Also see <a href="installation.html">Installation</a> and the <a href="rust-api.
 <div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
 <div class="sd-card-body docutils">
 <div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-server monarch-pillar-icon"></i> Jobs</div>
+<p class="sd-card-text">Run and reuse allocations on local hosts, Slurm, PBS, Kubernetes, or custom schedulers.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="jobs.html"><span class="doc">Jobs</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
 <i class="fa-solid fa-terminal monarch-pillar-icon"></i> DevX</div>
 <p class="sd-card-text">Fast iteration with remote mounts and gather mounts.</p>
 </div>
-<a class="sd-stretched-link sd-hide-link-text reference internal" href="devx.html"><span class="doc">DevX</span></a></div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="devx.html"><span class="doc">DevX Loop</span></a></div>
 </div>
 <div class="sd-col sd-d-flex-row docutils">
 <div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
@@ -1643,6 +1619,15 @@ Also see <a href="installation.html">Installation</a> and the <a href="rust-api.
 <p class="sd-card-text">Full reference for actors, jobs, RDMA, and telemetry.</p>
 </div>
 <a class="sd-stretched-link sd-hide-link-text reference internal" href="api/index.html"><span class="doc">Python API</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-brands fa-rust monarch-pillar-icon"></i> Rust API</div>
+<p class="sd-card-text">Crate documentation for <code>hyperactor</code> and Monarch’s Rust internals.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="rust-api.html"><span class="doc">Internal APIs</span></a></div>
 </div>
 </div>
 </div>
@@ -1871,7 +1856,7 @@ BSD-3 licensed (<a href="https://github.com/meta-pytorch/monarch/blob/main/LICEN
        "headline": "PyTorch Monarch",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/index.html",
-       "articleBody": "PyTorch Ecosystem PyTorch Monarch Program thousands of CPUs and GPUs portably from one Python script. Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike. Get Started Install Examples $ pip install torchmonarch Slurm \u00b7 Kubernetes \u00b7 Local \u00b7 Custom \u00a0|\u00a0 Linux \u00b7 MacOS Process Orchestration Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision. Live Introspection Query live state with SQL, inspect meshes in the dashboard or TUI, gather logs, and capture py-spy or Perfetto traces. Fast DevX Iterate faster; reuse hardware allocations, rapidly re-sync code changes, and leverage powerful debugging. Batteries Included Fully portable FUSE filesystems, RDMA, metrics, profiling, and more; work across schedulers with ease. See Monarch in action Orchestration from monarch.actor import Actor, context, endpoint, this_host class Generator(Actor): @endpoint def sample(self, prompt: str) -\u003e str: rank = context().actor_instance.rank[\"gpus\"] return f\"rollout from gpu {rank}: {prompt}\" class Trainer(Actor): def __init__(self, generators: Generator): self.generators = generators @endpoint async def step(self, prompt: str) -\u003e str: rollout = await self.generators.sample.choose(prompt) return f\"trained on ({rollout})\" gen_procs = this_host().spawn_procs(per_host={\"gpus\": 4}) train_procs = this_host().spawn_procs(per_host={\"gpus\": 4}) generators = gen_procs.spawn(\"generators\", Generator) trainers = train_procs.spawn(\"trainers\", Trainer, generators) results = trainers.step.call(\"hello monarch\").get() Fault Tolerance from monarch.actor import Actor, HostMesh, MeshFailure, endpoint class TrainerSupervisor(Actor): def __init__(self, hosts: HostMesh, max_restarts: int = 3): self.hosts = hosts self.restarts_left = max_restarts self.procs = hosts.spawn_procs(per_host={\"gpus\": 8}) self.trainers = self.procs.spawn(\"trainers\", Trainer) @endpoint async def run_step(self, step: int): return await self.trainers.train.call(step=step) async def __supervise__(self, failure: MeshFailure) -\u003e bool: if self.restarts_left == 0: return False # Escalate up the supervision tree self.restarts_left -= 1 print(f\"Recovering {failure.mesh_name}: {failure.report()}\") await self.procs.stop() self.procs = self.hosts.spawn_procs(per_host={\"gpus\": 8}) self.trainers = self.procs.spawn(\"trainers\", Trainer) return True # Handled; stop propagating Observability \u0026 SQL import urllib.request from monarch.job import ProcessJob, TelemetryConfig job = ProcessJob({\"workers\": 2}).enable_telemetry( TelemetryConfig(include_dashboard=True) ) state = job.state(cached_path=None) # Check live actor message queue depths with DataFusion SQL queues = state.query_engine_client.query( \"SELECT actor, MAX(value_u64) AS max_depth \" \"FROM metric_gauges WHERE name = \u0027actor.message_queue_size\u0027 \" \"GROUP BY actor ORDER BY max_depth DESC\" )[\"rows\"] # Capture a live py-spy stack trace from any proc via the Admin API stack = urllib.request.urlopen(f\"{state.admin_url}/v1/pyspy/{proc_ref}\").read() Portable Mounts from monarch.job import SlurmJob job = SlurmJob(meshes={\"trainers\": 4}, partition=\"gpu\", gpus_per_node=8) job.remote_mount(\"/home/me/project\") # Sync local code \u0026 .venv on demand job.gather_mount(\"/tmp/logs\", \"./worker_logs\") # Read every host\u0027s logs locally state = job.state() # Reuses cached allocation \u0026 refreshes edits on rerun Native RDMA import torch from monarch.actor import Actor, endpoint, this_host from monarch.rdma import RDMABuffer class ParameterServer(Actor): def __init__(self): self.weights = torch.rand(1000, 1000) self.buf = RDMABuffer(self.weights.flatten()) @endpoint def get_weights(self) -\u003e RDMABuffer: return self.buf # Lightweight handle over the control plane class Worker(Actor): def __init__(self): self.local = torch.zeros(1000, 1000) @endpoint def sync(self, server: ParameterServer): ref = server.get_weights.call_one().get() ref.read_into(self.local.flatten()).get() # One-sided RDMA server = this_host().spawn_procs().spawn(\"server\", ParameterServer) worker = this_host().spawn_procs().spawn(\"worker\", Worker) worker.sync.call_one(server).get() Understand your job and its performance Turn on telemetry once to inspect any live job. No external monitoring stack required, and built for both engineers and coding agents. Dashboard \u2014 live mesh topology, health, and message traffic. SQL Telemetry \u2014 DataFusion SQL over actors, queues, traces, and metrics. Admin API \u0026 TUI \u2014 HTTP introspection endpoints, terminal tree view, and live py-spy stack traces. Profiler \u2014 Perfetto traces linking controller calls to workers. Observability guide Explore the docs Also see Installation and the Rust API. Getting Started Core concepts: actors, meshes, supervision trees, and RDMA. Getting Started DevX Fast iteration with remote mounts and gather mounts. DevX Examples End-to-end DDP, GRPO, and multi-host PyTorch workloads. Examples Cookbook Short, CI-tested recipes for common mesh patterns. Monarch Cookbook Actors Guide Lifecycles, mesh slicing, channels, and failure handling. Monarch Actors: Complete Guide Python API Full reference for actors, jobs, RDMA, and telemetry. Python API Talks, blogs, and tutorials Talks Monarch: Single-Machine DevX at Distributed Scale, PyTorch Conference North America 2026 Monarch: An API to Your Supercomputer (lightning talk), PyTorch Conference Europe 2026 Bringing PyTorch Monarch to AMD GPUs, PyTorch Conference Europe 2026 TorchStore: Distributed Storage for Async RL, PyTorch Conference Europe 2026 Monarch: A Distributed Execution Engine for PyTorch, PyTorch Conference 2025 PyTorch-Native Stack for Agents (TorchForge), PyTorch Conference 2025 Blog posts Monarch: An API to Your Supercomputer, PyTorch blog, April 2026 Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm, PyTorch blog Introducing PyTorch Monarch, PyTorch blog, October 2025 Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training, PyTorch blog, October 2025 Tutorials \u0026 notebooks Interactive Distributed Applications with Monarch, PyTorch tutorials Monarch for GPU Mode, a hands-on walkthrough Large-scale interactive training with Monarch, Lightning AI Studio Demo notebook Community \u0026 License Contributions welcome on GitHub \u2014 browse open issues or send a PR. BSD-3 licensed (LICENSE) \u00b7 Terms of Use \u00b7 Privacy Policy Citation BibTeX citation for Monarch @software{monarch2025, title = {Monarch: A distributed programming framework for PyTorch}, author = {{Monarch maintainers and contributors}}, url = {https://github.com/meta-pytorch/monarch}, license = {BSD-3-Clause}, year = {2025} }",
+       "articleBody": "PyTorch Ecosystem PyTorch Monarch Program thousands of CPUs and GPUs portably from one Python script. Workload orchestration, live cluster introspection, and local-speed DevX at distributed scale for humans and agents alike. Get Started Install Examples $ pip install torchmonarch Slurm \u00b7 Kubernetes \u00b7 Local \u00b7 Custom \u00a0|\u00a0 Linux \u00b7 MacOS Process Orchestration Orchestrate processes across thousands of CPUs and GPUs with scalable multicast and native supervision. Live Introspection Query live state with SQL, inspect meshes in the dashboard or TUI, gather logs, and capture py-spy or Perfetto traces. Fast DevX Iterate faster; reuse hardware allocations, rapidly re-sync code changes, and leverage powerful debugging. Batteries Included Fully portable FUSE filesystems, RDMA, metrics, profiling, and more; work across schedulers with ease. See Monarch in action Orchestration from monarch.actor import Actor, context, endpoint, this_host class Generator(Actor): @endpoint def sample(self, prompt: str) -\u003e str: rank = context().actor_instance.rank[\"gpus\"] return f\"rollout from gpu {rank}: {prompt}\" class Trainer(Actor): def __init__(self, generators: Generator): self.generators = generators @endpoint async def step(self, prompt: str) -\u003e str: rollout = await self.generators.sample.choose(prompt) return f\"trained on ({rollout})\" gen_procs = this_host().spawn_procs(per_host={\"gpus\": 4}) train_procs = this_host().spawn_procs(per_host={\"gpus\": 4}) generators = gen_procs.spawn(\"generators\", Generator) trainers = train_procs.spawn(\"trainers\", Trainer, generators) results = trainers.step.call(\"hello monarch\").get() Fault Tolerance from monarch.actor import Actor, HostMesh, MeshFailure, endpoint class TrainerSupervisor(Actor): def __init__(self, hosts: HostMesh, max_restarts: int = 3): self.hosts = hosts self.restarts_left = max_restarts self.procs = hosts.spawn_procs(per_host={\"gpus\": 8}) self.trainers = self.procs.spawn(\"trainers\", Trainer) @endpoint async def run_step(self, step: int): return await self.trainers.train.call(step=step) async def __supervise__(self, failure: MeshFailure) -\u003e bool: if self.restarts_left == 0: return False # Escalate up the supervision tree self.restarts_left -= 1 print(f\"Recovering {failure.mesh_name}: {failure.report()}\") await self.procs.stop() self.procs = self.hosts.spawn_procs(per_host={\"gpus\": 8}) self.trainers = self.procs.spawn(\"trainers\", Trainer) return True # Handled; stop propagating Observability \u0026 SQL import urllib.request from monarch.job import ProcessJob, TelemetryConfig job = ProcessJob({\"workers\": 2}).enable_telemetry( TelemetryConfig(include_dashboard=True) ) state = job.state(cached_path=None) # Check live actor message queue depths with DataFusion SQL queues = state.query_engine_client.query( \"SELECT actor, MAX(value_u64) AS max_depth \" \"FROM metric_gauges WHERE name = \u0027actor.message_queue_size\u0027 \" \"GROUP BY actor ORDER BY max_depth DESC\" )[\"rows\"] # Capture a live py-spy stack trace from any proc via the Admin API stack = urllib.request.urlopen(f\"{state.admin_url}/v1/pyspy/{proc_ref}\").read() Portable Mounts from monarch.job import SlurmJob job = SlurmJob(meshes={\"trainers\": 4}, partition=\"gpu\", gpus_per_node=8) job.remote_mount(\"/home/me/project\") # Sync local code \u0026 .venv on demand job.gather_mount(\"/tmp/logs\", \"./worker_logs\") # Read every host\u0027s logs locally state = job.state() # Reuses cached allocation \u0026 refreshes edits on rerun Native RDMA import torch from monarch.actor import Actor, endpoint, this_host from monarch.rdma import RDMABuffer class ParameterServer(Actor): def __init__(self): self.weights = torch.rand(1000, 1000) self.buf = RDMABuffer(self.weights.flatten()) @endpoint def get_weights(self) -\u003e RDMABuffer: return self.buf # Lightweight handle over the control plane class Worker(Actor): def __init__(self): self.local = torch.zeros(1000, 1000) @endpoint def sync(self, server: ParameterServer): ref = server.get_weights.call_one().get() ref.read_into(self.local.flatten()).get() # One-sided RDMA server = this_host().spawn_procs().spawn(\"server\", ParameterServer) worker = this_host().spawn_procs().spawn(\"worker\", Worker) worker.sync.call_one(server).get() Understand your job and its performance Turn on telemetry once to inspect any live job. No external monitoring stack required, and built for both engineers and coding agents. Dashboard \u2014 live mesh topology, health, and message traffic. SQL Telemetry \u2014 DataFusion SQL over actors, queues, traces, and metrics. Admin API \u0026 TUI \u2014 HTTP introspection endpoints, terminal tree view, and live py-spy stack traces. Profiler \u2014 Perfetto traces linking controller calls to workers. Observability guide Explore the docs Installation PyPI wheels (pip/uv), PyTorch \u0026 Kubernetes extras, and Docker images. Installation Getting Started Core concepts: actors, meshes, supervision trees, and RDMA. Getting Started Jobs Run and reuse allocations on local hosts, Slurm, PBS, Kubernetes, or custom schedulers. Jobs DevX Fast iteration with remote mounts and gather mounts. DevX Loop Examples End-to-end DDP, GRPO, and multi-host PyTorch workloads. Examples Cookbook Short, CI-tested recipes for common mesh patterns. Monarch Cookbook Actors Guide Lifecycles, mesh slicing, channels, and failure handling. Monarch Actors: Complete Guide Python API Full reference for actors, jobs, RDMA, and telemetry. Python API Rust API Crate documentation for hyperactor and Monarch\u2019s Rust internals. Internal APIs Talks, blogs, and tutorials Talks Monarch: Single-Machine DevX at Distributed Scale, PyTorch Conference North America 2026 Monarch: An API to Your Supercomputer (lightning talk), PyTorch Conference Europe 2026 Bringing PyTorch Monarch to AMD GPUs, PyTorch Conference Europe 2026 TorchStore: Distributed Storage for Async RL, PyTorch Conference Europe 2026 Monarch: A Distributed Execution Engine for PyTorch, PyTorch Conference 2025 PyTorch-Native Stack for Agents (TorchForge), PyTorch Conference 2025 Blog posts Monarch: An API to Your Supercomputer, PyTorch blog, April 2026 Bringing PyTorch Monarch to AMD GPUs: Single-Controller Distributed Training on ROCm, PyTorch blog Introducing PyTorch Monarch, PyTorch blog, October 2025 Monarch + Lightning AI: Unlocking New Possibilities in Distributed Training, PyTorch blog, October 2025 Tutorials \u0026 notebooks Interactive Distributed Applications with Monarch, PyTorch tutorials Monarch for GPU Mode, a hands-on walkthrough Large-scale interactive training with Monarch, Lightning AI Studio Demo notebook Community \u0026 License Contributions welcome on GitHub \u2014 browse open issues or send a PR. BSD-3 licensed (LICENSE) \u00b7 Terms of Use \u00b7 Privacy Policy Citation BibTeX citation for Monarch @software{monarch2025, title = {Monarch: A distributed programming framework for PyTorch}, author = {{Monarch maintainers and contributors}}, url = {https://github.com/meta-pytorch/monarch}, license = {BSD-3-Clause}, year = {2025} }",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

@@ -45,7 +45,8 @@ state = job.state(cached_path=None)
 
 `enable_telemetry()` also enables mesh admin and periodic introspection
 snapshots. Adapt the example to your existing `LocalJob`, `ProcessJob`,
-`SlurmJob`, or `KubernetesJob` rather than creating a second job.
+`SlurmJob`, `PBSJob`, or `KubernetesJob` (see [Jobs](jobs.html)) rather than
+creating a second job.
 
 The returned state exposes each surface:
 

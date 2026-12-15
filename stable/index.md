@@ -163,7 +163,11 @@ Turn on telemetry once to inspect any live job. No external monitoring stack req
 
 ## Explore the docs
 
-Also see [Installation](installation.html) and the [Rust API](rust-api.html).
+ Installation
+
+PyPI wheels (`pip`/`uv`), PyTorch & Kubernetes extras, and Docker images.
+
+[Installation](installation.html)
 
  Getting Started
 
@@ -171,11 +175,17 @@ Core concepts: actors, meshes, supervision trees, and RDMA.
 
 [Getting Started](generated/examples/getting_started.html)
 
+ Jobs
+
+Run and reuse allocations on local hosts, Slurm, PBS, Kubernetes, or custom schedulers.
+
+[Jobs](jobs.html)
+
  DevX
 
 Fast iteration with remote mounts and gather mounts.
 
-[DevX](devx.html)
+[DevX Loop](devx.html)
 
  Examples
 
@@ -200,6 +210,12 @@ Lifecycles, mesh slicing, channels, and failure handling.
 Full reference for actors, jobs, RDMA, and telemetry.
 
 [Python API](api/index.html)
+
+ Rust API
+
+Crate documentation for `hyperactor` and Monarch's Rust internals.
+
+[Internal APIs](rust-api.html)
 
 ## Talks, blogs, and tutorials
 
