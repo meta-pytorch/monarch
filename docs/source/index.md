@@ -379,7 +379,7 @@ BSD-3 licensed (<a href="https://github.com/meta-pytorch/monarch/blob/main/LICEN
 installation
 ./generated/examples/getting_started
 jobs
-devx
+DevX <devx>
 observability
 ./generated/examples/index
 cookbook
