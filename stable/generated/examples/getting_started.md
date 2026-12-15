@@ -5,6 +5,12 @@ to download the full example code.
 
 # Getting Started
 
+Note
+
+Before running the examples below, install Monarch with
+`pip install torchmonarch`--see [Installation](../../installation.html) for
+`uv`, PyTorch, Kubernetes, and Docker options.
+
 This guide introduces the core concepts of Monarch, a framework for building
 multi-machine training programs using actors. We'll cover:
 

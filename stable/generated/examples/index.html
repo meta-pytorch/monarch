@@ -11,10 +11,10 @@
 <meta property="og:type" content="website" />
 <meta property="og:url" content="http://pytorch.org/generated/examples/index.html" />
 <meta property="og:site_name" content="Monarch" />
-<meta property="og:description" content="ping_pong.py: Demonstrates the basics of Monarch’s Actor/endpoint API with a ping-pong communication example, crawler.py: Demonstrates Monarch’s actor API and many-to-one communications with a web ..." />
+<meta property="og:description" content="End-to-end Monarch workloads covering actor messaging, RL and post-training, distributed PyTorch training, cluster schedulers, and live observability. New to Monarch? Start with Getting Started, or..." />
 <meta property="og:image" content="https://pytorch.org/assets/images/social-share.jpg" />
 <meta property="og:image:alt" content="Monarch" />
-<meta name="description" content="ping_pong.py: Demonstrates the basics of Monarch’s Actor/endpoint API with a ping-pong communication example, crawler.py: Demonstrates Monarch’s actor API and many-to-one communications with a web ..." />
+<meta name="description" content="End-to-end Monarch workloads covering actor messaging, RL and post-training, distributed PyTorch training, cluster schedulers, and live observability. New to Monarch? Start with Getting Started, or..." />
 
     <title>Examples &#8212; Monarch v0.8.1 documentation</title>
   
@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="../../_static/custom.css?v=80b70688" />
+    <link rel="stylesheet" type="text/css" href="../../_static/custom.css?v=48ca8f83" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -68,7 +68,7 @@
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="Monarch Actor API: Ping Pong" href="ping_pong.html" />
-    <link rel="prev" title="Monarch Dashboard" href="../../monarch-dashboard.html" />
+    <link rel="prev" title="SPMD Job Example" href="ddp/spmd_job.html" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
@@ -523,16 +523,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="../../installation.html">
             Installation
           </a>
@@ -541,22 +536,37 @@ document.write(`
     
       <li class="nav-item current active">
         
-          
           <a class="nav-link nav-internal active" href="getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="../../jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../../devx.html">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="../../devx.html">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../../jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../../remote-mount.html">
@@ -570,19 +580,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../../observability.html">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../../observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="../../observability.html">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../../distributed-telemetry.html">
@@ -630,100 +654,7 @@ document.write(`
         
       </li>
     
-      <li class="nav-item dropdown current active">
-        
-          
-          <div class="nav-item-with-toggle">
-            <a class="nav-link nav-internal active" href="#">
-              Examples
-            </a>
-          </div>
-          <ul class="dropdown-menu" id="dropdown-5">
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="ping_pong.html">
-                  Monarch Actor API: Ping Pong
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="crawler.html">
-                  Distributed Web Crawler
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="ddp/spmd_ddp.html">
-                  DDP using SPMDActor
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="ddp/spmd_job.html">
-                  SPMD Job Example
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="ddp/kubernetes_ddp.html">
-                  DDP on Kubernetes
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="grpo_actor.html">
-                  Reinforcement Learning with Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="grpo_yield.html">
-                  GRPO with Direct Port Messaging
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="grpo/kubernetes_grpo.html">
-                  GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K)
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="gpu_sharing.html">
-                  Sharing GPUs Between Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="sglang_actors.html">
-                  SGLang Rollout Engines
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="distributed_tensors.html">
-                  Distributed Tensors in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="debugging.html">
-                  Debugging Python Actors with pdb in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="otel_collector.html">
-                  Exporting Metrics, Logs, and Traces with OpenTelemetry
-                </a>
-              </li>
-            
-          </ul>
-        
-      </li>
-    
 
-    
     
       <li class="nav-item dropdown more-dropdown">
         <div class="nav-item-with-toggle">
@@ -732,6 +663,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="current active">
+              <a class="nav-link dropdown-item nav-internal" href="#">
+                Examples
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="../../cookbook.html">
@@ -943,16 +880,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="../../installation.html">
             Installation
           </a>
@@ -961,22 +893,37 @@ document.write(`
     
       <li class="nav-item current active">
         
-          
           <a class="nav-link nav-internal active" href="getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="../../jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../../devx.html">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="../../devx.html">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../../jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../../remote-mount.html">
@@ -990,19 +937,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="../../observability.html">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../../observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="../../observability.html">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../../distributed-telemetry.html">
@@ -1052,13 +1013,15 @@ document.write(`
     
       <li class="nav-item dropdown current active">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal active" href="#">
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-5">
+          <ul class="dropdown-menu" id="dropdown-6">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="#">Examples Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="ping_pong.html">
@@ -1144,7 +1107,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="../../cookbook.html">
             Monarch Cookbook
           </a>
@@ -1153,13 +1115,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="../../api/index.html">
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-7">
+          <ul class="dropdown-menu" id="dropdown-8">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="../../api/index.html">Python API Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="../../api/monarch.actor.html">
@@ -1203,7 +1167,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="../../rust-api.html">
             Internal APIs
           </a>
@@ -1212,7 +1175,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="../../actors.html">
             Monarch Actors: Complete Guide
           </a>
@@ -1220,7 +1182,6 @@ document.write(`
       </li>
     
 
-    
     
   </ul>
 </nav>
@@ -1456,26 +1417,207 @@ document.write(`
                   
   <section id="examples">
 <h1>Examples<a class="headerlink" href="#examples" title="Link to this heading">#</a></h1>
-<ul class="simple">
-<li><p><a class="reference internal" href="ping_pong.html"><span class="doc">ping_pong.py</span></a>: Demonstrates the basics of Monarch’s Actor/endpoint API with a ping-pong communication example</p></li>
-<li><p><a class="reference internal" href="crawler.html"><span class="doc">crawler.py</span></a>: Demonstrates Monarch’s actor API and many-to-one communications with a web crawler example</p></li>
-<li><p><a class="reference internal" href="ddp/spmd_ddp.html"><span class="doc">spmd_ddp.py</span></a>: Shows how to run PyTorch’s Distributed Data Parallel (DDP) using SPMDActor</p></li>
-<li><p><a class="reference internal" href="ddp/spmd_job.html"><span class="doc">Interactive SPMD Job</span></a>: Shows how to use <code class="docutils literal notranslate"><span class="pre">serve()</span></code> and <code class="docutils literal notranslate"><span class="pre">run_spmd()</span></code> for interactive SPMD training with job caching and debugging</p></li>
-<li><p><a class="reference internal" href="ddp/kubernetes_ddp.html"><span class="doc">kubernetes_ddp.py</span></a>: Extends the DDP example to run on Kubernetes using MonarchMesh CRD and operator</p></li>
-<li><p><a class="reference internal" href="grpo_actor.html"><span class="doc">grpo_actor.py</span></a>: Implements a distributed PPO-like reinforcement learning algorithm using the Monarch actor framework</p></li>
-<li><p><a class="reference internal" href="grpo_yield.html"><span class="doc">grpo_yield.py</span></a>: Same GRPO task as <code class="docutils literal notranslate"><span class="pre">grpo_actor.py</span></code>, wired with direct port messaging instead of queue actors and <code class="docutils literal notranslate"><span class="pre">RDMABuffer</span></code>; each actor’s <code class="docutils literal notranslate"><span class="pre">run</span></code> endpoint is structured like a Python generator that yields values to, and receives values from, the next actor in the ring</p></li>
-<li><p><a class="reference internal" href="grpo/kubernetes_grpo.html"><span class="doc">kubernetes_grpo.py</span></a>: Extends the GRPO example to run on Kubernetes using MonarchMesh CRDs, fine-tuning the open-source Qwen3.5-0.8B model on the GSM8K math dataset</p></li>
-<li><p><a class="reference internal" href="gpu_sharing.html"><span class="doc">gpu_sharing.py</span></a>: Places several roles on the same GPUs, running concurrently or taking turns, with per-process memory caps and co-located actors</p></li>
-<li><p><a class="reference internal" href="sglang_actors.html"><span class="doc">sglang_actors.py</span></a>: Runs a fleet of in-process SGLang engine replicas on Kubernetes for RL rollouts, with a sticky router, versioned tensor weight updates, and replica failover</p></li>
-<li><p><a class="reference internal" href="distributed_tensors.html"><span class="doc">distributed_tensors.py</span></a>: Shows how to dispatch tensors and tensor level operations to a distributed mesh of workers and GPUs</p></li>
-<li><p><a class="reference internal" href="debugging.html"><span class="doc">debugging.py</span></a>: Shows how to use the Monarch debugger to debug a distributed program</p></li>
-<li><p><a class="reference internal" href="otel_collector.html"><span class="doc">otel_collector.py</span></a>: Exports Monarch metrics and logs to an OpenTelemetry Collector deployed on Kubernetes, with Grafana for visualization</p></li>
-<li><p><a class="reference external" href="https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html">Multinode Slurm Tutorial</a>: Multinode distributed training tutorial using Monarch and Slurm to run an SPMD training job.</p></li>
-<li><p><a class="reference external" href="https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot">Running on Kubernetes using Skypilot</a>: Run Monarch on Kubernetes and cloud VMs via SkyPilot.</p></li>
-</ul>
+<p>End-to-end Monarch workloads covering actor messaging, RL and post-training,
+distributed PyTorch training, cluster schedulers, and live observability.
+New to Monarch? Start with <a class="reference internal" href="getting_started.html"><span class="doc">Getting Started</span></a>,
+or see the <a class="reference internal" href="../../cookbook.html"><span class="doc">Cookbook</span></a> for short, task-oriented recipes.</p>
+<section id="core-basics">
+<h2>Core Basics<a class="headerlink" href="#core-basics" title="Link to this heading">#</a></h2>
+<div class="monarch-grid docutils container">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Ping Pong</div>
+<p class="sd-card-text">Minimal walkthrough of Monarch’s <code class="docutils literal notranslate"><span class="pre">Actor</span></code> and <code class="docutils literal notranslate"><span class="pre">&#64;endpoint</span></code> API with
+two-actor ping-pong messaging.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="ping_pong.html"><span class="doc">Monarch Actor API: Ping Pong</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Web Crawler</div>
+<p class="sd-card-text">Many-to-one actor communication and fan-out/fan-in coordination with a
+distributed web crawler.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="crawler.html"><span class="doc">Distributed Web Crawler</span></a></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="rl-post-training">
+<h2>RL &amp; Post-Training<a class="headerlink" href="#rl-post-training" title="Link to this heading">#</a></h2>
+<div class="monarch-grid docutils container">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+GRPO with Actors</div>
+<p class="sd-card-text">Distributed PPO/GRPO reinforcement learning loop built with Monarch
+actor meshes.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="grpo_actor.html"><span class="doc">Reinforcement Learning with Actors</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+GRPO with Ports &amp; RDMA</div>
+<p class="sd-card-text">Same GRPO workload wired with direct port messaging and <code class="docutils literal notranslate"><span class="pre">RDMABuffer</span></code>,
+using generator-style <code class="docutils literal notranslate"><span class="pre">run</span></code> endpoints that yield between ring stages.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="grpo_yield.html"><span class="doc">GRPO with Direct Port Messaging</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Kubernetes GRPO (Qwen3.5-0.8B)</div>
+<p class="sd-card-text">Fine-tune Qwen3.5-0.8B on GSM8K across heterogeneous <code class="docutils literal notranslate"><span class="pre">MonarchMesh</span></code>
+CRDs on Kubernetes.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="grpo/kubernetes_grpo.html"><span class="doc">GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K)</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+SGLang Rollout Fleet</div>
+<p class="sd-card-text">In-process SGLang engine replicas on Kubernetes for RL rollouts, with
+sticky routing, versioned weight updates, and replica failover.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="sglang_actors.html"><span class="doc">SGLang Rollout Engines</span></a></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="distributed-training-spmd">
+<h2>Distributed Training &amp; SPMD<a class="headerlink" href="#distributed-training-spmd" title="Link to this heading">#</a></h2>
+<div class="monarch-grid docutils container">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Interactive SPMD Job</div>
+<p class="sd-card-text">Use <code class="docutils literal notranslate"><span class="pre">serve()</span></code> and <code class="docutils literal notranslate"><span class="pre">run_spmd()</span></code> for interactive SPMD training with
+cached job allocations and live debugging.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="ddp/spmd_job.html"><span class="doc">SPMD Job Example</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+SPMD DDP</div>
+<p class="sd-card-text">Run PyTorch Distributed Data Parallel (DDP) using <code class="docutils literal notranslate"><span class="pre">SPMDActor</span></code>.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="ddp/spmd_ddp.html"><span class="doc">DDP using SPMDActor</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Kubernetes DDP</div>
+<p class="sd-card-text">Scale PyTorch DDP across Kubernetes pods using the <code class="docutils literal notranslate"><span class="pre">MonarchMesh</span></code> CRD
+and operator.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="ddp/kubernetes_ddp.html"><span class="doc">DDP on Kubernetes</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+GPU Sharing &amp; Colocation</div>
+<p class="sd-card-text">Place multiple actor roles on the same GPUs—concurrently or taking
+turns—with per-process memory caps and co-located actors.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="gpu_sharing.html"><span class="doc">Sharing GPUs Between Actors</span></a></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="cluster-schedulers">
+<h2>Cluster Schedulers<a class="headerlink" href="#cluster-schedulers" title="Link to this heading">#</a></h2>
+<div class="monarch-grid docutils container">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Multinode Slurm Tutorial</div>
+<p class="sd-card-text">Multinode distributed training tutorial using Monarch and Slurm to run
+an SPMD training job (PyTorch Tutorials).</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference external" href="https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html"><span>https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Kubernetes &amp; Cloud via SkyPilot</div>
+<p class="sd-card-text">Launch Monarch workloads on Kubernetes clusters and cloud VMs via
+SkyPilot.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference external" href="https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot"><span>https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot</span></a></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="debugging-observability-research">
+<h2>Debugging, Observability &amp; Research<a class="headerlink" href="#debugging-observability-research" title="Link to this heading">#</a></h2>
+<div class="monarch-grid docutils container">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Distributed Debugger</div>
+<p class="sd-card-text">Use the Monarch debugger to step through and inspect a live
+distributed program.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="debugging.html"><span class="doc">Debugging Python Actors with pdb in Monarch</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+OpenTelemetry &amp; Grafana on Kubernetes</div>
+<p class="sd-card-text">Export Monarch metrics and logs to an OpenTelemetry Collector on
+Kubernetes with Grafana dashboards.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="otel_collector.html"><span class="doc">Exporting Metrics, Logs, and Traces with OpenTelemetry</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+Distributed Tensors</div>
+<p class="sd-card-text">Dispatch tensor and tensor-level operations across a distributed mesh
+of workers and GPUs.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="distributed_tensors.html"><span class="doc">Distributed Tensors in Monarch</span></a></div>
+</div>
+</div>
+</div>
+</div>
 <div class="toctree-wrapper compound">
 </div>
 <div id='sg-tag-list' class='sphx-glr-tag-list'></div></section>
+</section>
 
 
                 </article>
@@ -1520,12 +1662,12 @@ document.write(`
 
 <div class="prev-next-area">
     <a class="left-prev"
-       href="../../monarch-dashboard.html"
+       href="ddp/spmd_job.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Monarch Dashboard</p>
+        <p class="prev-next-title">SPMD Job Example</p>
       </div>
     </a>
     <a class="right-next"
@@ -1559,12 +1701,12 @@ document.write(`
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="../../monarch-dashboard.html"
+       href="ddp/spmd_job.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Monarch Dashboard</p>
+        <p class="prev-next-title">SPMD Job Example</p>
       </div>
     </a>
     <a class="right-next"
@@ -1585,6 +1727,22 @@ document.write(`
               
                 <div class="bd-sidebar-secondary bd-toc">
 <div class="sidebar-secondary-items sidebar-secondary__inner">
+    
+       <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#core-basics">Core Basics</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#rl-post-training">RL &amp; Post-Training</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#distributed-training-spmd">Distributed Training &amp; SPMD</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cluster-schedulers">Cluster Schedulers</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#debugging-observability-research">Debugging, Observability &amp; Research</a></li>
+</ul>
+  </nav></div>
     
        <div class="sidebar-secondary-item">
 
@@ -1754,7 +1912,7 @@ document.write(`
        "headline": "Examples",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/generated/examples/index.html",
-       "articleBody": "Examples# ping_pong.py: Demonstrates the basics of Monarch\u2019s Actor/endpoint API with a ping-pong communication example crawler.py: Demonstrates Monarch\u2019s actor API and many-to-one communications with a web crawler example spmd_ddp.py: Shows how to run PyTorch\u2019s Distributed Data Parallel (DDP) using SPMDActor Interactive SPMD Job: Shows how to use serve() and run_spmd() for interactive SPMD training with job caching and debugging kubernetes_ddp.py: Extends the DDP example to run on Kubernetes using MonarchMesh CRD and operator grpo_actor.py: Implements a distributed PPO-like reinforcement learning algorithm using the Monarch actor framework grpo_yield.py: Same GRPO task as grpo_actor.py, wired with direct port messaging instead of queue actors and RDMABuffer; each actor\u2019s run endpoint is structured like a Python generator that yields values to, and receives values from, the next actor in the ring kubernetes_grpo.py: Extends the GRPO example to run on Kubernetes using MonarchMesh CRDs, fine-tuning the open-source Qwen3.5-0.8B model on the GSM8K math dataset gpu_sharing.py: Places several roles on the same GPUs, running concurrently or taking turns, with per-process memory caps and co-located actors sglang_actors.py: Runs a fleet of in-process SGLang engine replicas on Kubernetes for RL rollouts, with a sticky router, versioned tensor weight updates, and replica failover distributed_tensors.py: Shows how to dispatch tensors and tensor level operations to a distributed mesh of workers and GPUs debugging.py: Shows how to use the Monarch debugger to debug a distributed program otel_collector.py: Exports Monarch metrics and logs to an OpenTelemetry Collector deployed on Kubernetes, with Grafana for visualization Multinode Slurm Tutorial: Multinode distributed training tutorial using Monarch and Slurm to run an SPMD training job. Running on Kubernetes using Skypilot: Run Monarch on Kubernetes and cloud VMs via SkyPilot.",
+       "articleBody": "Examples# End-to-end Monarch workloads covering actor messaging, RL and post-training, distributed PyTorch training, cluster schedulers, and live observability. New to Monarch? Start with Getting Started, or see the Cookbook for short, task-oriented recipes. Core Basics# Ping Pong Minimal walkthrough of Monarch\u2019s Actor and @endpoint API with two-actor ping-pong messaging. Monarch Actor API: Ping Pong Web Crawler Many-to-one actor communication and fan-out/fan-in coordination with a distributed web crawler. Distributed Web Crawler RL \u0026 Post-Training# GRPO with Actors Distributed PPO/GRPO reinforcement learning loop built with Monarch actor meshes. Reinforcement Learning with Actors GRPO with Ports \u0026 RDMA Same GRPO workload wired with direct port messaging and RDMABuffer, using generator-style run endpoints that yield between ring stages. GRPO with Direct Port Messaging Kubernetes GRPO (Qwen3.5-0.8B) Fine-tune Qwen3.5-0.8B on GSM8K across heterogeneous MonarchMesh CRDs on Kubernetes. GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K) SGLang Rollout Fleet In-process SGLang engine replicas on Kubernetes for RL rollouts, with sticky routing, versioned weight updates, and replica failover. SGLang Rollout Engines Distributed Training \u0026 SPMD# Interactive SPMD Job Use serve() and run_spmd() for interactive SPMD training with cached job allocations and live debugging. SPMD Job Example SPMD DDP Run PyTorch Distributed Data Parallel (DDP) using SPMDActor. DDP using SPMDActor Kubernetes DDP Scale PyTorch DDP across Kubernetes pods using the MonarchMesh CRD and operator. DDP on Kubernetes GPU Sharing \u0026 Colocation Place multiple actor roles on the same GPUs\u2014concurrently or taking turns\u2014with per-process memory caps and co-located actors. Sharing GPUs Between Actors Cluster Schedulers# Multinode Slurm Tutorial Multinode distributed training tutorial using Monarch and Slurm to run an SPMD training job (PyTorch Tutorials). https://docs.pytorch.org/tutorials/intermediate/monarch_distributed_tutorial.html Kubernetes \u0026 Cloud via SkyPilot Launch Monarch workloads on Kubernetes clusters and cloud VMs via SkyPilot. https://github.com/meta-pytorch/monarch/tree/main/examples/skypilot Debugging, Observability \u0026 Research# Distributed Debugger Use the Monarch debugger to step through and inspect a live distributed program. Debugging Python Actors with pdb in Monarch OpenTelemetry \u0026 Grafana on Kubernetes Export Monarch metrics and logs to an OpenTelemetry Collector on Kubernetes with Grafana dashboards. Exporting Metrics, Logs, and Traces with OpenTelemetry Distributed Tensors Dispatch tensor and tensor-level operations across a distributed mesh of workers and GPUs. Distributed Tensors in Monarch",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

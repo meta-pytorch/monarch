@@ -7,16 +7,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta property="og:title" content="DevX" />
+<meta property="og:title" content="DevX Loop" />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="http://pytorch.org/devx.html" />
 <meta property="og:site_name" content="Monarch" />
-<meta property="og:description" content="Features that help agents and users iterate on solutions faster and more easily.,, Feature, What it does,,, Remote Mount, Syncs local code and artifacts to every worker efficiently, so you can edit..." />
+<meta property="og:description" content="Monarch lets you and your agents develop and iterate at cluster scale with the speed and simplicity of local development. Code and test locally, then provision and reuse jobs with persistent worker..." />
 <meta property="og:image" content="https://pytorch.org/assets/images/social-share.jpg" />
 <meta property="og:image:alt" content="Monarch" />
-<meta name="description" content="Features that help agents and users iterate on solutions faster and more easily.,, Feature, What it does,,, Remote Mount, Syncs local code and artifacts to every worker efficiently, so you can edit..." />
+<meta name="description" content="Monarch lets you and your agents develop and iterate at cluster scale with the speed and simplicity of local development. Code and test locally, then provision and reuse jobs with persistent worker..." />
 
-    <title>DevX &#8212; Monarch v0.8.1 documentation</title>
+    <title>DevX Loop &#8212; Monarch v0.8.1 documentation</title>
   
   
   
@@ -43,7 +43,7 @@
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="_static/sg_gallery-rendered-html.css?v=1277b6f3" />
     <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
-    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=80b70688" />
+    <link rel="stylesheet" type="text/css" href="_static/custom.css?v=48ca8f83" />
   
   <!-- Pre-loaded scripts that we'll load fully later -->
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
@@ -68,7 +68,7 @@
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
     <link rel="next" title="Remote Mount" href="remote-mount.html" />
-    <link rel="prev" title="Getting Started" href="generated/examples/getting_started.html" />
+    <link rel="prev" title="Jobs" href="jobs.html" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
@@ -78,7 +78,7 @@
 <meta name="llm:site-type" content="documentation">
 <meta name="llm:framework" content="PyTorch">
 
-<meta name="llm:description" content="DevX - Documentation for Monarch, part of the PyTorch ecosystem.">
+<meta name="llm:description" content="DevX Loop - Documentation for Monarch, part of the PyTorch ecosystem.">
 
 
 
@@ -523,16 +523,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="installation.html">
             Installation
           </a>
@@ -541,22 +536,37 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="generated/examples/getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown current active">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal active" href="#">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="#">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
@@ -570,19 +580,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="observability.html">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="observability.html">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -630,100 +654,7 @@ document.write(`
         
       </li>
     
-      <li class="nav-item dropdown">
-        
-          
-          <div class="nav-item-with-toggle">
-            <a class="nav-link nav-internal" href="generated/examples/index.html">
-              Examples
-            </a>
-          </div>
-          <ul class="dropdown-menu" id="dropdown-5">
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
-                  Monarch Actor API: Ping Pong
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/crawler.html">
-                  Distributed Web Crawler
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_ddp.html">
-                  DDP using SPMDActor
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
-                  SPMD Job Example
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/kubernetes_ddp.html">
-                  DDP on Kubernetes
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo_actor.html">
-                  Reinforcement Learning with Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo_yield.html">
-                  GRPO with Direct Port Messaging
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/grpo/kubernetes_grpo.html">
-                  GRPO on Kubernetes (Qwen3.5-0.8B-Base on GSM8K)
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/gpu_sharing.html">
-                  Sharing GPUs Between Actors
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/sglang_actors.html">
-                  SGLang Rollout Engines
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/distributed_tensors.html">
-                  Distributed Tensors in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/debugging.html">
-                  Debugging Python Actors with pdb in Monarch
-                </a>
-              </li>
-            
-              <li class=" ">
-                <a class="nav-link dropdown-item nav-internal" href="generated/examples/otel_collector.html">
-                  Exporting Metrics, Logs, and Traces with OpenTelemetry
-                </a>
-              </li>
-            
-          </ul>
-        
-      </li>
-    
 
-    
     
       <li class="nav-item dropdown more-dropdown">
         <div class="nav-item-with-toggle">
@@ -732,6 +663,12 @@ document.write(`
           </span>
         </div>
         <ul id="pst-nav-more-links" class="dropdown-menu">
+          
+            <li class="">
+              <a class="nav-link dropdown-item nav-internal" href="generated/examples/index.html">
+                Examples
+              </a>
+            </li>
           
             <li class="">
               <a class="nav-link dropdown-item nav-internal" href="cookbook.html">
@@ -943,16 +880,11 @@ document.write(`
 
 
 
-
-
-
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
-    
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="installation.html">
             Installation
           </a>
@@ -961,22 +893,37 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="generated/examples/getting_started.html">
             Getting Started
           </a>
         
       </li>
     
+      <li class="nav-item">
+        
+          <a class="nav-link nav-internal" href="jobs.html">
+            Jobs
+          </a>
+        
+      </li>
+    
       <li class="nav-item dropdown current active">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal active" href="#">
               DevX
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-3">
+          <ul class="dropdown-menu" id="dropdown-4">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="#">DevX Loop</a>
+            </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="jobs.html">
+                  Jobs
+                </a>
+              </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="remote-mount.html">
@@ -990,19 +937,33 @@ document.write(`
                 </a>
               </li>
             
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="observability.html">
+                  Observability
+                </a>
+              </li>
+            
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="generated/examples/ddp/spmd_job.html">
+                  SPMD Job Example
+                </a>
+              </li>
+            
           </ul>
         
       </li>
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="observability.html">
               Observability
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-4">
+          <ul class="dropdown-menu" id="dropdown-5">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="observability.html">Observability Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="distributed-telemetry.html">
@@ -1052,13 +1013,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="generated/examples/index.html">
               Examples
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-5">
+          <ul class="dropdown-menu" id="dropdown-6">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="generated/examples/index.html">Examples Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="generated/examples/ping_pong.html">
@@ -1144,7 +1107,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="cookbook.html">
             Monarch Cookbook
           </a>
@@ -1153,13 +1115,15 @@ document.write(`
     
       <li class="nav-item dropdown">
         
-          
           <div class="nav-item-with-toggle">
             <a class="nav-link nav-internal" href="api/index.html">
               Python API
             </a>
           </div>
-          <ul class="dropdown-menu" id="dropdown-7">
+          <ul class="dropdown-menu" id="dropdown-8">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item nav-internal" href="api/index.html">Python API Overview</a>
+            </li>
             
               <li class=" ">
                 <a class="nav-link dropdown-item nav-internal" href="api/monarch.actor.html">
@@ -1203,7 +1167,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="rust-api.html">
             Internal APIs
           </a>
@@ -1212,7 +1175,6 @@ document.write(`
     
       <li class="nav-item">
         
-          
           <a class="nav-link nav-internal" href="actors.html">
             Monarch Actors: Complete Guide
           </a>
@@ -1220,7 +1182,6 @@ document.write(`
       </li>
     
 
-    
     
   </ul>
 </nav>
@@ -1338,8 +1299,20 @@ document.write(`
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="jobs.html">Jobs</a></li>
 <li class="toctree-l1"><a class="reference internal" href="remote-mount.html">Remote Mount</a></li>
 <li class="toctree-l1"><a class="reference internal" href="gather-mount.html">Gather Mount</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="observability.html">Observability</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="distributed-telemetry.html">Distributed Telemetry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="telemetry-persistence.html">Telemetry persistence</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling.html">Profiling Actor Activity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="metrics.html">Metrics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="opentelemetry.html">OpenTelemetry</a></li>
+<li class="toctree-l2"><a class="reference internal" href="admin-tui.html">Mesh Admin TUI</a></li>
+<li class="toctree-l2"><a class="reference internal" href="monarch-dashboard.html">Monarch Dashboard</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="generated/examples/ddp/spmd_job.html">SPMD Job Example</a></li>
 </ul>
 </div>
 </nav></div>
@@ -1377,7 +1350,7 @@ document.write(`
         <i class="fa-solid fa-home"></i>
       </a>
     </li>
-    <li class="breadcrumb-item active" aria-current="page">DevX</li>
+    <li class="breadcrumb-item active" aria-current="page">DevX Loop</li>
   </ul>
 </nav>
 </div>
@@ -1419,7 +1392,7 @@ document.write(`
   <div style="display:none;" itemscope itemtype="https://schema.org/BreadcrumbList">
     
     <div itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-      <meta itemprop="name" content="DevX">
+      <meta itemprop="name" content="DevX Loop">
       <meta itemprop="position" content="1">
     </div>
   </div>
@@ -1433,27 +1406,172 @@ document.write(`
 <div id="searchbox"></div>
                 <article class="bd-article">
                   
-  <section id="devx">
-<h1>DevX<a class="headerlink" href="#devx" title="Link to this heading">#</a></h1>
-<p>Features that help agents and users iterate on solutions faster and more easily.</p>
+  <section id="devx-loop">
+<h1>DevX Loop<a class="headerlink" href="#devx-loop" title="Link to this heading">#</a></h1>
+<p>Monarch lets you and your agents develop and iterate at cluster scale with the
+speed and simplicity of local development. Code and test locally, then
+provision and reuse <a class="reference internal" href="jobs.html"><span class="doc std std-doc">jobs</span></a> with persistent workers across popular
+schedulers without repeated queue waits. Efficiently sync and resync code,
+workspaces, and artifacts across the fleet with <a class="reference internal" href="remote-mount.html"><span class="doc std std-doc">Remote Mount</span></a> as
+your project evolves.</p>
+<p>When debugging, read remote logs locally on your machine with
+<a class="reference internal" href="gather-mount.html"><span class="doc std std-doc">Gather Mount</span></a>, query live host, GPU, and application state with
+<a class="reference internal" href="distributed-telemetry.html"><span class="doc std std-doc">native SQL</span></a>, and traverse the live object tree or run
+commands like <code class="docutils literal notranslate"><span class="pre">py-spy</span></code> from <a class="reference internal" href="admin-tui.html"><span class="doc std std-doc">local APIs and CLIs</span></a>. Easily stop and
+re-launch your distributed app with your changes as you find issues.</p>
+<p>Together, these tools give you and your agents an easy-to-use and tightly
+optimized development loop for distributed systems to help you finish the same
+work faster.</p>
+<a class="only-light monarch-diagram reference internal image-reference" href="_images/devx-loop-light.svg"><img alt="Monarch iterative development loop: allocate once on Slurm, Kubernetes, PBS, or Custom; edit locally, sync via remote_mount, rerun on the same hosts, and inspect via gather_mount, SQL, and TUI" class="only-light monarch-diagram" src="_images/devx-loop-light.svg" width="100%" /></a>
+<a class="only-dark monarch-diagram reference internal image-reference" href="_images/devx-loop-dark.svg"><img alt="Monarch iterative development loop: allocate once on Slurm, Kubernetes, PBS, or Custom; edit locally, sync via remote_mount, rerun on the same hosts, and inspect via gather_mount, SQL, and TUI" class="only-dark monarch-diagram" src="_images/devx-loop-dark.svg" width="100%" /></a>
+<section id="built-for-coding-agents">
+<h2>Built for Coding Agents<a class="headerlink" href="#built-for-coding-agents" title="Link to this heading">#</a></h2>
+<p>Coding agents already excel at editing local files, running shell commands,
+reading logs, and writing SQL. Monarch exposes your entire distributed cluster
+through those exact local primitives:</p>
+<ul class="simple">
+<li><p><strong>Local filesystem interface:</strong> Agents edit code in your workspace
+(<a class="reference internal" href="remote-mount.html"><span class="doc std std-doc">Remote Mount</span></a>) and read every worker’s logs and profiler
+outputs as ordinary local files (<a class="reference internal" href="gather-mount.html"><span class="doc std std-doc">Gather Mount</span></a>).</p></li>
+<li><p><strong>Structured live state:</strong> <code class="docutils literal notranslate"><span class="pre">monarch</span> <span class="pre">query</span> <span class="pre">--format</span> <span class="pre">json</span></code> runs DataFusion SQL
+over live actors, failures, message queues, and metrics without external
+monitoring infrastructure.</p></li>
+<li><p><strong>Self-discoverable CLI &amp; Admin API:</strong> <code class="docutils literal notranslate"><span class="pre">monarch</span> <span class="pre">--help</span></code> embeds a concise
+usage guide (<code class="docutils literal notranslate"><span class="pre">SKILL.md</span></code>), and the Mesh Admin server exposes structured JSON
+introspection and live <code class="docutils literal notranslate"><span class="pre">py-spy</span></code> capture endpoints.</p></li>
+</ul>
+</section>
+<section id="traditional-vs-monarch-workflow">
+<h2>Traditional vs. Monarch Workflow<a class="headerlink" href="#traditional-vs-monarch-workflow" title="Link to this heading">#</a></h2>
 <div class="pst-scrollable-table-container"><table class="table">
 <thead>
-<tr class="row-odd"><th class="head"><p>Feature</p></th>
-<th class="head"><p>What it does</p></th>
+<tr class="row-odd"><th class="head"><p>Step</p></th>
+<th class="head"><p>Traditional cluster workflow</p></th>
+<th class="head"><p>Monarch DevX loop</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><a class="reference internal" href="remote-mount.html"><span class="doc std std-doc">Remote Mount</span></a></p></td>
-<td><p>Syncs local code and artifacts to every worker efficiently, so you can edit locally and rerun on an existing allocation without building an image</p></td>
+<tr class="row-even"><td><p><strong>Change code or deps</strong></p></td>
+<td><p>Rebuild/push container images, <code class="docutils literal notranslate"><span class="pre">rsync</span></code> environments, or depend on cluster-specific shared filesystems</p></td>
+<td><p>Edit locally; <a class="reference internal" href="remote-mount.html"><span class="doc std std-doc">Remote Mount</span></a> serves changes scalably on demand over FUSE—portable across schedulers</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="gather-mount.html"><span class="doc std std-doc">Gather Mount</span></a></p></td>
-<td><p>Shows worker logs and files on the client as they change, in one directory with a subdirectory per host</p></td>
+<tr class="row-odd"><td><p><strong>Stop and re-run a workload</strong></p></td>
+<td><p>Cancel and submit a new batch job to wait in the queue, or manually manage interactive allocations</p></td>
+<td><p>Stop with <code class="docutils literal notranslate"><span class="pre">Ctrl-C</span></code>, edit locally, and reconnect to a cached <a class="reference internal" href="jobs.html"><span class="doc std std-doc">Job</span></a> via <code class="docutils literal notranslate"><span class="pre">job.state()</span></code> or <code class="docutils literal notranslate"><span class="pre">monarch</span> <span class="pre">exec</span></code>—same workflow on Slurm, PBS, Kubernetes, and custom schedulers</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Understand and debug</strong></p></td>
+<td><p>Attach to individual nodes (<code class="docutils literal notranslate"><span class="pre">srun</span></code>/<code class="docutils literal notranslate"><span class="pre">kubectl</span> <span class="pre">exec</span></code>) or rely on cluster-specific monitoring stacks</p></td>
+<td><p>Query live state with <code class="docutils literal notranslate"><span class="pre">monarch</span> <span class="pre">query</span></code> (SQL), inspect the live actor tree and capture <code class="docutils literal notranslate"><span class="pre">py-spy</span></code> stacks via the <a class="reference internal" href="admin-tui.html"><span class="doc std std-doc">Admin API &amp; TUI</span></a>, or collect <a class="reference internal" href="profiling.html"><span class="doc std std-doc">Perfetto traces</span></a></p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>Read worker logs</strong></p></td>
+<td><p>SSH into nodes, fan out <code class="docutils literal notranslate"><span class="pre">kubectl</span> <span class="pre">logs</span></code>, or chase per-rank files across shared storage</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">grep</span></code> and <code class="docutils literal notranslate"><span class="pre">tail</span> <span class="pre">-f</span></code> every host’s logs locally in one tree via <a class="reference internal" href="gather-mount.html"><span class="doc std std-doc">Gather Mount</span></a></p></td>
 </tr>
 </tbody>
 </table>
 </div>
+</section>
+<section id="end-to-end-example">
+<h2>End-to-End Example<a class="headerlink" href="#end-to-end-example" title="Link to this heading">#</a></h2>
+<p>Declare your allocation, mounts, and telemetry once in a job file (for example
+<code class="docutils literal notranslate"><span class="pre">myjob.py</span></code>):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">monarch.job</span><span class="w"> </span><span class="kn">import</span> <span class="n">SlurmJob</span><span class="p">,</span> <span class="n">TelemetryConfig</span>
+
+<span class="n">job</span> <span class="o">=</span> <span class="n">SlurmJob</span><span class="p">(</span><span class="n">meshes</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;trainers&quot;</span><span class="p">:</span> <span class="mi">4</span><span class="p">},</span> <span class="n">partition</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span> <span class="n">gpus_per_node</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
+<span class="n">job</span><span class="o">.</span><span class="n">remote_mount</span><span class="p">(</span><span class="s2">&quot;/home/me/project&quot;</span><span class="p">)</span>  <span class="c1"># Serves code &amp; .venv on every worker</span>
+<span class="n">job</span><span class="o">.</span><span class="n">gather_mount</span><span class="p">(</span><span class="s2">&quot;/tmp/logs&quot;</span><span class="p">,</span> <span class="s2">&quot;./worker_logs&quot;</span><span class="p">)</span>  <span class="c1"># Surfaces every host&#39;s logs locally</span>
+<span class="n">job</span><span class="o">.</span><span class="n">enable_telemetry</span><span class="p">(</span><span class="n">TelemetryConfig</span><span class="p">(</span><span class="n">include_dashboard</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+</pre></div>
+</div>
+<p>Then allocate once and iterate in seconds from your terminal:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># 1. Allocate workers once (sidecar keeps mounts &amp; telemetry alive across runs)</span>
+monarch<span class="w"> </span>apply<span class="w"> </span>myjob.job
+
+<span class="c1"># 2. Launch across all ranks</span>
+monarch<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>--all<span class="w"> </span>--per-host<span class="w"> </span><span class="nv">gpu</span><span class="o">=</span><span class="m">8</span><span class="w"> </span>python<span class="w"> </span>train.py
+
+<span class="c1"># 3. Inspect worker logs locally and query live cluster state</span>
+grep<span class="w"> </span>-h<span class="w"> </span><span class="s2">&quot;loss&quot;</span><span class="w"> </span>worker_logs/hosts_*/train.log
+monarch<span class="w"> </span>query<span class="w"> </span><span class="s1">&#39;SELECT new_status, COUNT(*) AS count FROM actor_status_events GROUP BY new_status&#39;</span>
+monarch<span class="w"> </span>tui<span class="w"> </span>--addr<span class="w"> </span>&lt;admin_url&gt;
+
+<span class="c1"># 4. Stop with Ctrl-C, edit train.py locally, and re-run on the same hosts</span>
+<span class="c1">#    (remote_mount refreshes workers automatically—no queue wait, no rebuild)</span>
+monarch<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>--all<span class="w"> </span>--per-host<span class="w"> </span><span class="nv">gpu</span><span class="o">=</span><span class="m">8</span><span class="w"> </span>python<span class="w"> </span>train.py
+
+<span class="c1"># 5. Release the allocation when finished</span>
+monarch<span class="w"> </span><span class="nb">kill</span>
+</pre></div>
+</div>
+<p>Because the mounts and telemetry live in the job’s sidecar process, they stay
+active between runs and tear down automatically on <code class="docutils literal notranslate"><span class="pre">monarch</span> <span class="pre">kill</span></code> (or
+<code class="docutils literal notranslate"><span class="pre">job.kill()</span></code>).</p>
+</section>
+<section id="devx-building-blocks">
+<h2>DevX Building Blocks<a class="headerlink" href="#devx-building-blocks" title="Link to this heading">#</a></h2>
+<div class="monarch-grid docutils">
+<div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-server monarch-pillar-icon"></i> Persistent Jobs &amp; CLI</div>
+<p class="sd-card-text">Allocate once on Slurm, PBS, Kubernetes, or local hosts and reuse live workers via cached <code>job.state()</code> or <code>monarch exec</code>.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="jobs.html"><span class="doc">Jobs</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-upload monarch-pillar-icon"></i> Remote Mount</div>
+<p class="sd-card-text">Serve a local directory—code and virtual environment—on every worker via chain-broadcast FUSE with no image rebuilds.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="remote-mount.html"><span class="doc">Remote Mount</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-download monarch-pillar-icon"></i> Gather Mount</div>
+<p class="sd-card-text">View every worker’s logs and output files as one local directory with a subdirectory per host.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="gather-mount.html"><span class="doc">Gather Mount</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-magnifying-glass-chart monarch-pillar-icon"></i> Live Observability &amp; SQL</div>
+<p class="sd-card-text">Query live actors, queues, and metrics with DataFusion SQL (<code>monarch query</code>) and inspect topology in the Monarch Dashboard.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="observability.html"><span class="doc">Observability</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-terminal monarch-pillar-icon"></i> Mesh Admin TUI &amp; py-spy</div>
+<p class="sd-card-text">Browse running host and actor meshes from your terminal and capture live <code>py-spy</code> stack traces on any worker.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="admin-tui.html"><span class="doc">Mesh Admin TUI</span></a></div>
+</div>
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+<i class="fa-solid fa-arrows-rotate monarch-pillar-icon"></i> Interactive SPMD</div>
+<p class="sd-card-text">Run torchrun-style SPMD training interactively with <code>serve()</code> and <code>run_spmd()</code> on a cached allocation.</p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="generated/examples/ddp/spmd_job.html"><span class="doc">SPMD Job Example</span></a></div>
+</div>
+</div>
+</div>
+</div>
 <div class="toctree-wrapper compound">
 </div>
+</section>
 </section>
 
 
@@ -1499,12 +1617,12 @@ document.write(`
 
 <div class="prev-next-area">
     <a class="left-prev"
-       href="generated/examples/getting_started.html"
+       href="jobs.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Getting Started</p>
+        <p class="prev-next-title">Jobs</p>
       </div>
     </a>
     <a class="right-next"
@@ -1538,12 +1656,12 @@ document.write(`
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="generated/examples/getting_started.html"
+       href="jobs.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Getting Started</p>
+        <p class="prev-next-title">Jobs</p>
       </div>
     </a>
     <a class="right-next"
@@ -1564,6 +1682,21 @@ document.write(`
               
                 <div class="bd-sidebar-secondary bd-toc">
 <div class="sidebar-secondary-items sidebar-secondary__inner">
+    
+       <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#built-for-coding-agents">Built for Coding Agents</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#traditional-vs-monarch-workflow">Traditional vs. Monarch Workflow</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#end-to-end-example">End-to-End Example</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#devx-building-blocks">DevX Building Blocks</a></li>
+</ul>
+  </nav></div>
     
        <div class="sidebar-secondary-item">
 
@@ -1729,11 +1862,11 @@ document.write(`
     {
        "@context": "https://schema.org",
        "@type": "Article",
-       "name": "DevX",
-       "headline": "DevX",
+       "name": "DevX Loop",
+       "headline": "DevX Loop",
        "description": "PyTorch Documentation. Explore PyTorch, an open-source machine learning library that accelerates the path from research prototyping to production deployment.",
        "url": "/devx.html",
-       "articleBody": "DevX# Features that help agents and users iterate on solutions faster and more easily. Feature What it does Remote Mount Syncs local code and artifacts to every worker efficiently, so you can edit locally and rerun on an existing allocation without building an image Gather Mount Shows worker logs and files on the client as they change, in one directory with a subdirectory per host",
+       "articleBody": "DevX Loop# Monarch lets you and your agents develop and iterate at cluster scale with the speed and simplicity of local development. Code and test locally, then provision and reuse jobs with persistent workers across popular schedulers without repeated queue waits. Efficiently sync and resync code, workspaces, and artifacts across the fleet with Remote Mount as your project evolves. When debugging, read remote logs locally on your machine with Gather Mount, query live host, GPU, and application state with native SQL, and traverse the live object tree or run commands like py-spy from local APIs and CLIs. Easily stop and re-launch your distributed app with your changes as you find issues. Together, these tools give you and your agents an easy-to-use and tightly optimized development loop for distributed systems to help you finish the same work faster. Built for Coding Agents# Coding agents already excel at editing local files, running shell commands, reading logs, and writing SQL. Monarch exposes your entire distributed cluster through those exact local primitives: Local filesystem interface: Agents edit code in your workspace (Remote Mount) and read every worker\u2019s logs and profiler outputs as ordinary local files (Gather Mount). Structured live state: monarch query --format json runs DataFusion SQL over live actors, failures, message queues, and metrics without external monitoring infrastructure. Self-discoverable CLI \u0026 Admin API: monarch --help embeds a concise usage guide (SKILL.md), and the Mesh Admin server exposes structured JSON introspection and live py-spy capture endpoints. Traditional vs. Monarch Workflow# Step Traditional cluster workflow Monarch DevX loop Change code or deps Rebuild/push container images, rsync environments, or depend on cluster-specific shared filesystems Edit locally; Remote Mount serves changes scalably on demand over FUSE\u2014portable across schedulers Stop and re-run a workload Cancel and submit a new batch job to wait in the queue, or manually manage interactive allocations Stop with Ctrl-C, edit locally, and reconnect to a cached Job via job.state() or monarch exec\u2014same workflow on Slurm, PBS, Kubernetes, and custom schedulers Understand and debug Attach to individual nodes (srun/kubectl exec) or rely on cluster-specific monitoring stacks Query live state with monarch query (SQL), inspect the live actor tree and capture py-spy stacks via the Admin API \u0026 TUI, or collect Perfetto traces Read worker logs SSH into nodes, fan out kubectl logs, or chase per-rank files across shared storage grep and tail -f every host\u2019s logs locally in one tree via Gather Mount End-to-End Example# Declare your allocation, mounts, and telemetry once in a job file (for example myjob.py): from monarch.job import SlurmJob, TelemetryConfig job = SlurmJob(meshes={\"trainers\": 4}, partition=\"gpu\", gpus_per_node=8) job.remote_mount(\"/home/me/project\") # Serves code \u0026 .venv on every worker job.gather_mount(\"/tmp/logs\", \"./worker_logs\") # Surfaces every host\u0027s logs locally job.enable_telemetry(TelemetryConfig(include_dashboard=True)) Then allocate once and iterate in seconds from your terminal: # 1. Allocate workers once (sidecar keeps mounts \u0026 telemetry alive across runs) monarch apply myjob.job # 2. Launch across all ranks monarch exec --all --per-host gpu=8 python train.py # 3. Inspect worker logs locally and query live cluster state grep -h \"loss\" worker_logs/hosts_*/train.log monarch query \u0027SELECT new_status, COUNT(*) AS count FROM actor_status_events GROUP BY new_status\u0027 monarch tui --addr \u003cadmin_url\u003e # 4. Stop with Ctrl-C, edit train.py locally, and re-run on the same hosts # (remote_mount refreshes workers automatically\u2014no queue wait, no rebuild) monarch exec --all --per-host gpu=8 python train.py # 5. Release the allocation when finished monarch kill Because the mounts and telemetry live in the job\u2019s sidecar process, they stay active between runs and tear down automatically on monarch kill (or job.kill()). DevX Building Blocks# Persistent Jobs \u0026 CLI Allocate once on Slurm, PBS, Kubernetes, or local hosts and reuse live workers via cached job.state() or monarch exec. Jobs Remote Mount Serve a local directory\u2014code and virtual environment\u2014on every worker via chain-broadcast FUSE with no image rebuilds. Remote Mount Gather Mount View every worker\u2019s logs and output files as one local directory with a subdirectory per host. Gather Mount Live Observability \u0026 SQL Query live actors, queues, and metrics with DataFusion SQL (monarch query) and inspect topology in the Monarch Dashboard. Observability Mesh Admin TUI \u0026 py-spy Browse running host and actor meshes from your terminal and capture live py-spy stack traces on any worker. Mesh Admin TUI Interactive SPMD Run torchrun-style SPMD training interactively with serve() and run_spmd() on a cached allocation. SPMD Job Example",
        "author": {
          "@type": "Organization",
          "name": "PyTorch Contributors",

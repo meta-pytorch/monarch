@@ -21,6 +21,11 @@
 Getting Started
 ===============
 
+.. note::
+   Before running the examples below, install Monarch with
+   ``pip install torchmonarch``—see :doc:`Installation </installation>` for
+   ``uv``, PyTorch, Kubernetes, and Docker options.
+
 This guide introduces the core concepts of Monarch, a framework for building
 multi-machine training programs using actors. We'll cover:
 
@@ -30,7 +35,7 @@ multi-machine training programs using actors. We'll cover:
 - The supervision tree for fault tolerance
 - Distributed tensors and RDMA capabilities
 
-.. GENERATED FROM PYTHON SOURCE LINES 24-31
+.. GENERATED FROM PYTHON SOURCE LINES 29-36
 
 Defining an Actor
 -----------------
@@ -40,7 +45,7 @@ can be called by other actors in the system and their responses gathered asynchr
 
 Let's start by defining a simple actor:
 
-.. GENERATED FROM PYTHON SOURCE LINES 31-48
+.. GENERATED FROM PYTHON SOURCE LINES 36-53
 
 .. code-block:: Python
 
@@ -62,19 +67,19 @@ Let's start by defining a simple actor:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 49-52
+.. GENERATED FROM PYTHON SOURCE LINES 54-57
 
 The decorator `endpoint` specifies functions of the Actor that can be called remotely
 from other actors. We do it this way to ensure that IDE can offer autocompletions of
 actor calls with correct types.
 
-.. GENERATED FROM PYTHON SOURCE LINES 54-57
+.. GENERATED FROM PYTHON SOURCE LINES 59-62
 
 Spawning An Actor In The Local Process
 ======================================
 We can then spawn an actor in the currently running process like so:
 
-.. GENERATED FROM PYTHON SOURCE LINES 57-60
+.. GENERATED FROM PYTHON SOURCE LINES 62-65
 
 .. code-block:: Python
 
@@ -82,7 +87,7 @@ We can then spawn an actor in the currently running process like so:
     counter: Counter = this_proc().spawn("counter", Counter, initial_value=0)
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 61-67
+.. GENERATED FROM PYTHON SOURCE LINES 66-72
 
 ``this_proc()`` is a handle to a process and lets us directly control where an actor runs.
 Monarch is very literal about where things run so that code can be written in the most
@@ -91,13 +96,13 @@ have the same memory space. Two actors on the same host can communicate through 
 Note that passing messages between two actors (even if they are on the same proc) currently
 always implies serialization.
 
-.. GENERATED FROM PYTHON SOURCE LINES 69-72
+.. GENERATED FROM PYTHON SOURCE LINES 74-77
 
 Sending A Simple Message
 ========================
 Once spawned we can send messages to the actor:
 
-.. GENERATED FROM PYTHON SOURCE LINES 72-80
+.. GENERATED FROM PYTHON SOURCE LINES 77-85
 
 .. code-block:: Python
 
@@ -110,7 +115,7 @@ Once spawned we can send messages to the actor:
     print(f"Counter value: {value}")
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 81-88
+.. GENERATED FROM PYTHON SOURCE LINES 86-93
 
 Here we invoked the get_value message, returning 0, the current value of the Counter.
 We refer to the ``call_one`` method as an 'adverb' because it modifies how results of the
@@ -120,7 +125,7 @@ Notice the return value is a Future[int] -- the message is sent asynchronously, 
 the sender do other things before it needs the reply. ``get()`` waits on the result.
 Futures can also be awaited if you are in an asyncio context.
 
-.. GENERATED FROM PYTHON SOURCE LINES 90-101
+.. GENERATED FROM PYTHON SOURCE LINES 95-106
 
 Multiple Actors at Once
 =======================
@@ -134,7 +139,7 @@ multidimensional container with named dimensions. For instance a cluster might h
 dimensions {"hosts": 32, "gpus": 8}. Dimension names are normally things like "hosts",
 indexing across the hosts in a cluster, or "gpus", indexing across things in a machine.
 
-.. GENERATED FROM PYTHON SOURCE LINES 101-104
+.. GENERATED FROM PYTHON SOURCE LINES 106-109
 
 .. code-block:: Python
 
@@ -142,11 +147,11 @@ indexing across the hosts in a cluster, or "gpus", indexing across things in a m
     from monarch.actor import ProcMesh, this_host
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 105-106
+.. GENERATED FROM PYTHON SOURCE LINES 110-111
 
 To create a mesh of actors, we first create a mesh of processes, and spawn an actor on them:
 
-.. GENERATED FROM PYTHON SOURCE LINES 106-109
+.. GENERATED FROM PYTHON SOURCE LINES 111-114
 
 .. code-block:: Python
 
@@ -154,13 +159,13 @@ To create a mesh of actors, we first create a mesh of processes, and spawn an ac
     counters: Counter = procs.spawn("counters", Counter, 0)
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 110-113
+.. GENERATED FROM PYTHON SOURCE LINES 115-118
 
 Broadcasting Messages
 ---------------------
 Now messages can be sent to all the actors in the mesh:
 
-.. GENERATED FROM PYTHON SOURCE LINES 113-117
+.. GENERATED FROM PYTHON SOURCE LINES 118-122
 
 .. code-block:: Python
 
@@ -169,20 +174,20 @@ Now messages can be sent to all the actors in the mesh:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 118-122
+.. GENERATED FROM PYTHON SOURCE LINES 123-127
 
 The `broadcast` adverb means that we are sending a message to all members of the mesh.
 `broadcast` is inherently asynchronous: it does not return a future that you can wait on.
 Note however that all messages (including broadcasts) are delivered in the order sent by
 the client (about which more later).
 
-.. GENERATED FROM PYTHON SOURCE LINES 125-128
+.. GENERATED FROM PYTHON SOURCE LINES 130-133
 
 Slicing Meshes
 --------------
 We can also slice up the mesh and send to only some of it (gpus 0 through 4):
 
-.. GENERATED FROM PYTHON SOURCE LINES 128-132
+.. GENERATED FROM PYTHON SOURCE LINES 133-137
 
 .. code-block:: Python
 
@@ -191,12 +196,12 @@ We can also slice up the mesh and send to only some of it (gpus 0 through 4):
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 133-135
+.. GENERATED FROM PYTHON SOURCE LINES 138-140
 
 The ``call`` adverb lets us broadcast a message to a group of actors, and then aggregate
 their responses back:
 
-.. GENERATED FROM PYTHON SOURCE LINES 135-138
+.. GENERATED FROM PYTHON SOURCE LINES 140-143
 
 .. code-block:: Python
 
@@ -204,13 +209,13 @@ their responses back:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 139-142
+.. GENERATED FROM PYTHON SOURCE LINES 144-147
 
 ``broadcast`` and ``call`` are the most commonly used adverbs. The ``call_one`` adverb we used
 earlier is actually just a special case of ``call``, asserting that you know there is only
 a single actor being messaged.
 
-.. GENERATED FROM PYTHON SOURCE LINES 144-150
+.. GENERATED FROM PYTHON SOURCE LINES 149-155
 
 Multiple Hosts
 ==============
@@ -219,7 +224,7 @@ running the top-level script. For larger jobs, monarch controls many machines. H
 machines are obtained depends on the scheduling system (Slurm, Kubernetes, SkyPilot, etc.),
 but these schedulers are typically encapsulated in a config file.
 
-.. GENERATED FROM PYTHON SOURCE LINES 150-155
+.. GENERATED FROM PYTHON SOURCE LINES 155-160
 
 .. code-block:: Python
 
@@ -229,11 +234,11 @@ but these schedulers are typically encapsulated in a config file.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 156-157
+.. GENERATED FROM PYTHON SOURCE LINES 161-162
 
 We obtain the mesh of hosts for the job by loading that config:
 
-.. GENERATED FROM PYTHON SOURCE LINES 157-165
+.. GENERATED FROM PYTHON SOURCE LINES 162-170
 
 .. code-block:: Python
 
@@ -246,11 +251,11 @@ We obtain the mesh of hosts for the job by loading that config:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 166-167
+.. GENERATED FROM PYTHON SOURCE LINES 171-172
 
 Let's imagine we are writing a trainer across multiple hosts:
 
-.. GENERATED FROM PYTHON SOURCE LINES 167-178
+.. GENERATED FROM PYTHON SOURCE LINES 172-183
 
 .. code-block:: Python
 
@@ -266,11 +271,11 @@ Let's imagine we are writing a trainer across multiple hosts:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 179-180
+.. GENERATED FROM PYTHON SOURCE LINES 184-185
 
 Spawn the trainers
 
-.. GENERATED FROM PYTHON SOURCE LINES 180-183
+.. GENERATED FROM PYTHON SOURCE LINES 185-188
 
 .. code-block:: Python
 
@@ -278,11 +283,11 @@ Spawn the trainers
     trainers = trainer_procs.spawn("trainer", Trainer)
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 184-185
+.. GENERATED FROM PYTHON SOURCE LINES 189-190
 
 Do one training step and wait for all to finish it
 
-.. GENERATED FROM PYTHON SOURCE LINES 185-188
+.. GENERATED FROM PYTHON SOURCE LINES 190-193
 
 .. code-block:: Python
 
@@ -290,7 +295,7 @@ Do one training step and wait for all to finish it
     print(trainers.step.call().get())
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 189-195
+.. GENERATED FROM PYTHON SOURCE LINES 194-200
 
 Logging
 ---------------------
@@ -299,7 +304,7 @@ User logs from a Monarch job are routed to stdout and stderr of the correspondin
 In distributed runs, you can stream all worker logs to the client and aggregate them to reduce verbosity.
 ``logging_option`` is an async method, so it must be awaited:
 
-.. GENERATED FROM PYTHON SOURCE LINES 195-201
+.. GENERATED FROM PYTHON SOURCE LINES 200-206
 
 .. code-block:: Python
 
@@ -310,7 +315,7 @@ In distributed runs, you can stream all worker logs to the client and aggregate 
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 202-208
+.. GENERATED FROM PYTHON SOURCE LINES 207-213
 
 With stream_to_client=True, Monarch forwards logs from all processes (best effort)
 and applies a windowed aggregator that collapses similar lines and emits summaries that allow to get a holistic view of the job.
@@ -319,7 +324,7 @@ If you wish to inspect Monarch system logs, you can find them at ``/tmp/$USER/mo
 You can override the log levels by setting ``MONARCH_FILE_LOG`` (stdout), and ``MONARCH_STDERR_LOG`` (stderr).  Valid values
 include ``["TRACE", "DEBUG", "INFO", "WARN", "ERROR"]``.
 
-.. GENERATED FROM PYTHON SOURCE LINES 210-218
+.. GENERATED FROM PYTHON SOURCE LINES 215-223
 
 Actor and Process References
 ============================
@@ -330,7 +335,7 @@ then pass the dataloaders to the trainers. The nice part of doing it this way in
 the trainers launch the data loaders is that we can relocate the data loader to live on another host
 without the trainer needing to be modified.
 
-.. GENERATED FROM PYTHON SOURCE LINES 218-246
+.. GENERATED FROM PYTHON SOURCE LINES 223-251
 
 .. code-block:: Python
 
@@ -363,7 +368,7 @@ without the trainer needing to be modified.
     print(dtrainers.step.call().get())
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 247-256
+.. GENERATED FROM PYTHON SOURCE LINES 252-261
 
 The Supervision Tree
 ====================
@@ -375,7 +380,7 @@ fault tolerance.
 We borrow from Erlang the idea of a tree of supervision. Each process, and each actor
 has a parent that launched it and is responsible for its health.
 
-.. GENERATED FROM PYTHON SOURCE LINES 256-264
+.. GENERATED FROM PYTHON SOURCE LINES 261-269
 
 .. code-block:: Python
 
@@ -388,11 +393,11 @@ has a parent that launched it and is responsible for its health.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 265-266
+.. GENERATED FROM PYTHON SOURCE LINES 270-271
 
 If we are calling the endpoint and expecting a response, the error will get routed to the caller:
 
-.. GENERATED FROM PYTHON SOURCE LINES 266-273
+.. GENERATED FROM PYTHON SOURCE LINES 271-278
 
 .. code-block:: Python
 
@@ -404,7 +409,7 @@ If we are calling the endpoint and expecting a response, the error will get rout
         print("It didn't say hello")
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 274-279
+.. GENERATED FROM PYTHON SOURCE LINES 279-284
 
 Broadcasting Without Response
 ----------------------------
@@ -412,7 +417,7 @@ We also might call something and provide it no way to respond.
 In this case, the error will not show up as an exception, but will be delivered
 to the owner of "e".
 
-.. GENERATED FROM PYTHON SOURCE LINES 279-284
+.. GENERATED FROM PYTHON SOURCE LINES 284-289
 
 .. code-block:: Python
 
@@ -422,14 +427,14 @@ to the owner of "e".
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 285-289
+.. GENERATED FROM PYTHON SOURCE LINES 290-294
 
 The default behavior of the supervision tree means that an error at any level of process
 or actor creation will not go unreported. This can prevent a lot of accidental deadlocks
 compared to the standard unix-style defaults where threads and processes exiting do not
 stop the spawning processes.
 
-.. GENERATED FROM PYTHON SOURCE LINES 291-307
+.. GENERATED FROM PYTHON SOURCE LINES 296-312
 
 Fine-grained Supervision
 ========================
@@ -448,7 +453,7 @@ creator of that mesh, not the holder of the reference. There is currently
 no way to transfer the ownership from the original creator, this way we ensure
 every actor has a single owner to report errors to.
 
-.. GENERATED FROM PYTHON SOURCE LINES 307-332
+.. GENERATED FROM PYTHON SOURCE LINES 312-337
 
 .. code-block:: Python
 
@@ -478,13 +483,13 @@ every actor has a single owner to report errors to.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 333-336
+.. GENERATED FROM PYTHON SOURCE LINES 338-341
 
 If a MeshFailure is not handled by any __supervise__ in the supervision tree,
 it reaches the client. By default, the client then exits the process with a
 KeyboardInterrupt.
 
-.. GENERATED FROM PYTHON SOURCE LINES 336-353
+.. GENERATED FROM PYTHON SOURCE LINES 341-358
 
 .. code-block:: Python
 
@@ -506,7 +511,7 @@ KeyboardInterrupt.
     set_client_hooks(LoggingClientHooks())
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 354-366
+.. GENERATED FROM PYTHON SOURCE LINES 359-371
 
 Point-to-Point RDMA
 ====================
@@ -521,7 +526,7 @@ RDMA transfers use libibverbs to transfer data over infiniband or RoCE.
 Unlike traditional NCCL collectives where a send must be matched to a receive,
 once an actor has a handle to a buffer, it can read or write to the buffer without the owner of the buffer.
 
-.. GENERATED FROM PYTHON SOURCE LINES 366-407
+.. GENERATED FROM PYTHON SOURCE LINES 371-412
 
 .. code-block:: Python
 
@@ -567,14 +572,14 @@ once an actor has a handle to a buffer, it can read or write to the buffer witho
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 408-412
+.. GENERATED FROM PYTHON SOURCE LINES 413-417
 
 RDMABuffers are intentionally low-level: they do just the data movement when requested. It is up
 to the caller to ensure that the data is not modified until the movement is complete. We intend to
 build higher-level libraries for transferring tensors or implementing collective operations
 on top of these primitives.
 
-.. GENERATED FROM PYTHON SOURCE LINES 415-421
+.. GENERATED FROM PYTHON SOURCE LINES 420-426
 
 Distributed Tensors
 ===================
@@ -583,7 +588,7 @@ This lets a single actor directly compute with tensors distributed across a mesh
 
 We can use distributed features by 'activating' a ProcMesh:
 
-.. GENERATED FROM PYTHON SOURCE LINES 421-427
+.. GENERATED FROM PYTHON SOURCE LINES 426-432
 
 .. code-block:: Python
 
@@ -594,12 +599,12 @@ We can use distributed features by 'activating' a ProcMesh:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 428-430
+.. GENERATED FROM PYTHON SOURCE LINES 433-435
 
 The tensor `t` is now a distributed tensor with a unique value across each process in the mesh.
 we can examine the values on each proc using built in functions:
 
-.. GENERATED FROM PYTHON SOURCE LINES 430-437
+.. GENERATED FROM PYTHON SOURCE LINES 435-442
 
 .. code-block:: Python
 
@@ -611,11 +616,11 @@ we can examine the values on each proc using built in functions:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 438-439
+.. GENERATED FROM PYTHON SOURCE LINES 443-444
 
 and compute with the tensors using any torch function:
 
-.. GENERATED FROM PYTHON SOURCE LINES 439-446
+.. GENERATED FROM PYTHON SOURCE LINES 444-451
 
 .. code-block:: Python
 
@@ -627,13 +632,13 @@ and compute with the tensors using any torch function:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 447-450
+.. GENERATED FROM PYTHON SOURCE LINES 452-455
 
 A distributed tensor can be passed to any mesh of actors that is located on the same mesh
 of processes as the tensors. Each actor will receive the shard of the distributed tensor
 that is on the same process as the actor:
 
-.. GENERATED FROM PYTHON SOURCE LINES 450-454
+.. GENERATED FROM PYTHON SOURCE LINES 455-459
 
 .. code-block:: Python
 
@@ -642,11 +647,11 @@ that is on the same process as the actor:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 455-456
+.. GENERATED FROM PYTHON SOURCE LINES 460-461
 
 And actors themselves can define their own distributed tensors with the `rref` adverb:
 
-.. GENERATED FROM PYTHON SOURCE LINES 456-477
+.. GENERATED FROM PYTHON SOURCE LINES 461-482
 
 .. code-block:: Python
 
@@ -672,7 +677,7 @@ And actors themselves can define their own distributed tensors with the `rref` a
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 478-486
+.. GENERATED FROM PYTHON SOURCE LINES 483-491
 
 The ``rref`` adverb invokes the endpoint and then makes the output of the endpoint into a distributed tensor that can be used in
 further distributed computation.
@@ -683,7 +688,7 @@ We eventually want it to be possible for an entirely training framework to be wr
 However, currently the performance of messaging for distributed tensors is not optimized enough to make this practice. They are
 still useful for interactive debugging.
 
-.. GENERATED FROM PYTHON SOURCE LINES 489-503
+.. GENERATED FROM PYTHON SOURCE LINES 494-508
 
 Summary
 =======
@@ -700,7 +705,7 @@ clear semantics for distribution, fault tolerance, and communication patterns.
 The remaining sections fill in more details about how to accomplish common patterns
 with the above features.
 
-.. GENERATED FROM PYTHON SOURCE LINES 505-511
+.. GENERATED FROM PYTHON SOURCE LINES 510-516
 
 Actor Context
 =============
@@ -709,7 +714,7 @@ when initializing torch.distributed, it will need a RANK/WORLD_SIZE. In monarch,
 'what' is always what actor is currently running the code. The 'where' can be
 looked up using the `context()` API:
 
-.. GENERATED FROM PYTHON SOURCE LINES 511-528
+.. GENERATED FROM PYTHON SOURCE LINES 516-533
 
 .. code-block:: Python
 
@@ -731,12 +736,12 @@ looked up using the `context()` API:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 529-531
+.. GENERATED FROM PYTHON SOURCE LINES 534-536
 
 Ranks are always multidimensional and reported as Point objects (dict-like mappings)
 of the dimension names to the index within that dimension.
 
-.. GENERATED FROM PYTHON SOURCE LINES 534-539
+.. GENERATED FROM PYTHON SOURCE LINES 539-544
 
 Free Remote Functions
 ====================
@@ -744,7 +749,7 @@ It is possible to run functions on a process mesh that are not associated with a
 These can be useful to set up state on a process, or perform pre-post processing of
 data before sending it to an actor:
 
-.. GENERATED FROM PYTHON SOURCE LINES 539-553
+.. GENERATED FROM PYTHON SOURCE LINES 544-558
 
 .. code-block:: Python
 
@@ -763,7 +768,7 @@ data before sending it to an actor:
         print(check_memory.call().get())
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 554-559
+.. GENERATED FROM PYTHON SOURCE LINES 559-564
 
 Channels and Low-level messaging
 ================================
@@ -771,13 +776,13 @@ It is sometimes useful to establish direct channels between two points,
 or forward the handling of some messages from one actor to another.
 To enable this, all messaging in monarch is built out of port objects.
 
-.. GENERATED FROM PYTHON SOURCE LINES 561-564
+.. GENERATED FROM PYTHON SOURCE LINES 566-569
 
 An actor can create a new channel, which provides a Port for sending and
 a PortReceiver for receiving messages. The Port object can then be sent
 to any endpoint.
 
-.. GENERATED FROM PYTHON SOURCE LINES 564-573
+.. GENERATED FROM PYTHON SOURCE LINES 569-578
 
 .. code-block:: Python
 
@@ -791,13 +796,13 @@ to any endpoint.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 574-577
+.. GENERATED FROM PYTHON SOURCE LINES 579-582
 
 Ports can be passed as arguments to actors and sent a response
 remotely. We can also directly ask an endpoint to send its response to a port using
 the  ``send`` messaging primitive.
 
-.. GENERATED FROM PYTHON SOURCE LINES 577-584
+.. GENERATED FROM PYTHON SOURCE LINES 582-589
 
 .. code-block:: Python
 
@@ -809,11 +814,11 @@ the  ``send`` messaging primitive.
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 585-586
+.. GENERATED FROM PYTHON SOURCE LINES 590-591
 
 The port will receive a response from each actor send the message:
 
-.. GENERATED FROM PYTHON SOURCE LINES 586-591
+.. GENERATED FROM PYTHON SOURCE LINES 591-596
 
 .. code-block:: Python
 
@@ -823,12 +828,12 @@ The port will receive a response from each actor send the message:
 
 
 
-.. GENERATED FROM PYTHON SOURCE LINES 592-594
+.. GENERATED FROM PYTHON SOURCE LINES 597-599
 
 The other adverbs like ``call``, ``stream``, and ``broadcast`` are just
 implemented in terms of ports and send.
 
-.. GENERATED FROM PYTHON SOURCE LINES 597-610
+.. GENERATED FROM PYTHON SOURCE LINES 602-615
 
 Message Ordering
 ======================
@@ -844,7 +849,7 @@ before the next message on the actor is called.
 
 Different actors in the same process handle messages concurrently.
 
-.. GENERATED FROM PYTHON SOURCE LINES 612-624
+.. GENERATED FROM PYTHON SOURCE LINES 617-629
 
 Responding Out of Order
 =============================
@@ -859,7 +864,7 @@ where we use an explicit reponse port for the `infer` endpoint
 so that we can make sure that we always use the most recent version of the weights
 even if update_weights was called after infer:
 
-.. GENERATED FROM PYTHON SOURCE LINES 624-666
+.. GENERATED FROM PYTHON SOURCE LINES 629-671
 
 .. code-block:: Python
 
