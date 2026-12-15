@@ -426,6 +426,14 @@ html[data-theme="dark"] {
     line-height: 1.6;
 }
 
+/* Prevent theme dark-mode img white-background rules from bleeding around rounded SVG corners */
+img.monarch-diagram {
+    background: transparent !important;
+    border-radius: 16px;
+    display: block;
+    margin: 1.75rem 0 2.5rem;
+}
+
 @media (max-width: 900px) {
     .monarch-hero {
         padding: 2rem 1.4rem 1.75rem;
