@@ -369,6 +369,26 @@ logger.addHandler(logging.StreamHandler(sys.stderr))
 logger.propagate = False
 
 
+# Job lifecycle hook invariants:
+#
+# A job may require the attaching process to install a TLS peer policy. If
+# it can't install that policy, these hooks let a job type stop before
+# scheduling workers, tearing down a cached job, or opening a listener for
+# the attach.
+#
+# JL-1 (check-before-launch): `_connect()` calls `_before_launch()` on the
+#   requested spec only when `state()` needs to start a new job, just before
+#   `apply()`. If the check raises, Monarch schedules and caches no new job.
+# JL-2 (check-before-teardown): if a cached job can't satisfy the new spec,
+#   `_load_cached()` calls `_before_replacing_cached()` on the new spec
+#   before starting cleanup. If the check raises, the cached job, its
+#   sidecar, and the cache file are left alone.
+# JL-3 (check-before-attach): every attach through `state()` calls
+#   `_before_attach()` on the job that supplies the host meshes. This runs
+#   before preparing a gateway for the sidecar or calling any component's
+#   `before_connect()`. `BatchJob` passes the call to the job it wraps.
+
+
 class JobTrait(ABC):
     """
     A job object represents a specification and set of machines that can be
@@ -451,6 +471,34 @@ class JobTrait(ABC):
         """Resolve and attach through a scheduler-provided client gateway."""
         return None
 
+    def _before_launch(self) -> None:
+        """Check this spec before :meth:`state` schedules it.
+
+        Called on the spec just before :meth:`state` applies it, when no
+        running or cached job can serve it. A standalone :meth:`apply` doesn't
+        call it. Raising stops the launch before anything is scheduled.
+        """
+        return None
+
+    def _before_replacing_cached(self, cached: "JobTrait") -> None:
+        """Check this spec before :meth:`state` tears down ``cached``.
+
+        Called on the new spec when the running cached job can't run it.
+        Raising leaves the cached job, its sidecar and the cache file as they
+        are.
+        """
+        return None
+
+    def _before_attach(self, spec: "JobTrait") -> None:
+        """Check an attach before this job materializes ``spec``'s host meshes.
+
+        Called on the job whose state materializes the meshes: ``spec`` itself,
+        the cached job, or the job a ``BatchJob`` wraps. It runs before the
+        sidecar gateway and before any component's ``before_connect``.
+        Components key their sidecar on ``spec.apply_id``.
+        """
+        return None
+
     def _attach_client(self, attach_to: str | None) -> None:
         """Attach the process-global client context; detaching requires exit."""
         if attach_to is None:
@@ -477,6 +525,8 @@ class JobTrait(ABC):
         the raw host meshes (``self``, a cached job, or the wrapped
         CachedRunning job).
         """
+        # JL-3
+        running_job._before_attach(self)
         # Resolved once, from the job that materializes the host meshes, and used for both
         # decisions below -- starting the sidecar through the gateway, and telling the
         # mounts they cannot dial the workers. Asking twice risks the two disagreeing on a
@@ -673,6 +723,8 @@ class JobTrait(ABC):
             logger.info("Connecting to cached job")
             return JobState(self._connect_host_meshes(cached))
         logger.info("Applying current job")
+        # JL-1
+        self._before_launch()
         self.apply()
         logger.info("Job has started, connecting to current state")
         host_meshes = self._connect_host_meshes(self)
@@ -709,6 +761,8 @@ class JobTrait(ABC):
             return None
         running._rebind_connection_inputs(self)
         if not running.can_run(self):
+            # JL-2
+            self._before_replacing_cached(running)
             logger.info("Cached job cannot run this spec, removing cache")
             cleanup_context = {"job_type": type(running).__name__}
             try:
@@ -1335,6 +1389,10 @@ class BatchJob(JobTrait):
 
     def _rebind_connection_inputs(self, spec: JobTrait) -> None:
         self._job._rebind_connection_inputs(spec)
+
+    def _before_attach(self, spec: JobTrait) -> None:
+        # JL-3
+        self._job._before_attach(spec)
 
     def _cleanup_log_context(self) -> dict[str, Any]:
         return self._job._cleanup_log_context()

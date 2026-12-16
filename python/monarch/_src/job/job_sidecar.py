@@ -11,6 +11,22 @@
 The sidecar process is keyed by a job ``apply_id`` and kept alive by ``OnceDaemon``.
 """
 
+# Job sidecar invariants:
+#
+# A client attached to a job keeps a sidecar for it. When the job requires a
+# TLS peer policy, the sidecar needs its own. The sidecar can outlive the Python process that started it, so
+# a later attach may find one already running. The attach records the
+# environment settings and transport the sidecar needs for that job.
+#
+# JS-1 (refuse-mismatched-sidecar): for an `apply_id` with recorded settings,
+#   `check_job_sidecar()`, lookups, and `create_job_sidecar()` raise
+#   `DaemonMismatch` if the running sidecar's environment or transport
+#   doesn't match the recorded values, or if its settings can't be read.
+#   The sidecar stays running. `stop_job_sidecar()` can stop it explicitly.
+# JS-2 (create-expected-sidecar): when `create_job_sidecar()` starts a
+#   sidecar for an `apply_id` with recorded settings, it uses those
+#   environment settings and that transport.
+
 import logging
 import os
 import pickle
@@ -19,13 +35,19 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from monarch._rust_bindings.monarch_hyperactor.channel import BindSpec
 from monarch._rust_bindings.monarch_hyperactor.host_mesh import PyMeshAdminRef
 from monarch._src.actor.host_mesh import _add_admin_hosts, _spawn_admin
-from monarch._src.job.once_daemon import find_daemon, OnceDaemon
+from monarch._src.job.once_daemon import (
+    DaemonMismatch,
+    find_daemon,
+    lock_held,
+    OnceDaemon,
+)
 from monarch.actor import attach, context, enable_transport, HostMesh
 from monarch.config import get_runtime_config
 
@@ -48,6 +70,42 @@ def job_sidecar_lock_path(apply_id: str) -> str:
     return f"/tmp/monarch_job_sidecar_{apply_id}.lock"
 
 
+@dataclass(frozen=True, init=False)
+class SidecarExpectation:
+    """The settings an attach requires of the job's sidecar.
+
+    Monarch records these settings under the job's ``apply_id``. It uses
+    them to check a running sidecar and to start one when needed.
+    """
+
+    # Environment overrides to pass when launching the sidecar.
+    env: tuple[tuple[str, str], ...]
+    # The transport the sidecar binds for its listener.
+    transport: str
+
+    def __init__(self, env: Mapping[str, str], transport: str) -> None:
+        """Copy ``env`` in a fixed order for the sidecar reuse check.
+
+        Mappings with the same entries produce the same tuple.
+        """
+        object.__setattr__(self, "env", tuple(sorted(env.items())))
+        object.__setattr__(self, "transport", transport)
+
+
+# Each apply_id's expectation, set by `expect_sidecar`.
+_expectations: dict[str, SidecarExpectation] = {}
+
+
+def expect_sidecar(apply_id: str, expectation: SidecarExpectation) -> None:
+    """Save the sidecar settings this process will require for ``apply_id``.
+
+    The attach records these settings before it looks up or starts a
+    sidecar. Reuse and creation raise ``DaemonMismatch`` if they can't
+    verify that a running sidecar matches the settings.
+    """
+    _expectations[apply_id] = expectation
+
+
 def spawn_module(
     lock_path: str,
     config_key: object,
@@ -56,11 +114,18 @@ def spawn_module(
     attach_to: str | None = None,
     process_name: str | None = None,
     module_args: list[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    replace: bool = True,
 ) -> OnceDaemon:
-    """Launch a Python module as a ``OnceDaemon``-managed background process."""
-    env = (
+    """Launch a Python module as a ``OnceDaemon``-managed background process.
+
+    ``env`` is added to the daemon's environment. ``replace`` is passed to
+    :meth:`OnceDaemon.create`.
+    """
+    module_env = (
         {"HYPERACTOR_PROCESS_NAME": process_name} if process_name is not None else None
     )
+    env = {**(module_env or {}), **env} if env else module_env
     if _IN_PAR:
         command = [sys.argv[0]]
         env = {**(env or {}), "PAR_MAIN_OVERRIDE": module_name}
@@ -74,14 +139,31 @@ def spawn_module(
         command.extend(["--attach-to", attach_to])
     if module_args is not None:
         command.extend(module_args)
-    return OnceDaemon.create(lock_path, config_key, command, env=env)
+    return OnceDaemon.create(lock_path, config_key, command, env=env, replace=replace)
 
 
 def create_job_sidecar(
     apply_id: str,
     attach_to: str | None = None,
 ) -> OnceDaemon:
-    """Ensure the per-job sidecar process is running and return its handle."""
+    """Ensure the per-job sidecar process is running and return its handle.
+
+    With an expectation for ``apply_id``, the sidecar runs it, and a live
+    sidecar that doesn't raises ``DaemonMismatch``.
+    """
+    expectation = _expectations.get(apply_id)
+    if expectation is not None:
+        # JS-1, JS-2
+        return spawn_module(
+            job_sidecar_lock_path(apply_id),
+            (apply_id, expectation.transport, attach_to, expectation.env),
+            _JOB_SIDECAR_WORKER_MODULE,
+            runtime_transport=expectation.transport,
+            attach_to=attach_to,
+            process_name="job_sidecar",
+            env=dict(expectation.env),
+            replace=False,
+        )
     runtime_transport = sidecar_transport_from_runtime()
     # Keyed on the route too: a sidecar attached through a gateway that has
     # since moved is replaced rather than left talking to a dead address.
@@ -100,9 +182,69 @@ def get_job_sidecar(apply_id: str) -> OnceDaemon:
     return find_job_sidecar(apply_id) or create_job_sidecar(apply_id)
 
 
-def find_job_sidecar(apply_id: str) -> OnceDaemon | None:
-    """Return a handle to the per-job sidecar process if it exists."""
-    return find_daemon(job_sidecar_lock_path(apply_id))
+def find_job_sidecar(apply_id: str, *, any_config: bool = False) -> OnceDaemon | None:
+    """Find the running sidecar for ``apply_id``, or return ``None``.
+
+    If the attach recorded expected settings, raise ``DaemonMismatch``
+    when the running sidecar's environment or transport differs from
+    those settings, or when its settings can't be read.
+
+    ``stop_job_sidecar()`` passes ``any_config=True`` so it can find a
+    sidecar even when its settings differ.
+    """
+    lock_path = job_sidecar_lock_path(apply_id)
+    daemon = find_daemon(lock_path)
+    expectation = _expectations.get(apply_id)
+    if expectation is None or any_config:
+        return daemon
+    # JS-1
+    if daemon is not None:
+        _check_runs(apply_id, daemon, expectation)
+    elif lock_held(lock_path):
+        raise DaemonMismatch(
+            f"the job sidecar for apply_id {apply_id} holds its lock but its"
+            " config can't be read, so it may still be starting; retry, and if"
+            " it persists, stop it with kill() or by ending that process"
+        )
+    return daemon
+
+
+def check_job_sidecar(apply_id: str) -> None:
+    """Check whether the running sidecar for ``apply_id`` can be reused.
+
+    A missing sidecar or missing expectation passes. If a running sidecar
+    differs from the recorded settings or its configuration can't be read,
+    raise ``DaemonMismatch`` and leave the sidecar alone.
+    """
+    find_job_sidecar(apply_id)
+
+
+def _check_runs(
+    apply_id: str, daemon: OnceDaemon, expectation: SidecarExpectation
+) -> None:
+    """Compare the sidecar's startup settings with ``expectation``.
+
+    The daemon's lock record stores the environment overrides and transport
+    in its config key. Raise ``DaemonMismatch`` if either differs or the
+    record has no key.
+
+    The gateway route in the key isn't compared here. An attach through a
+    gateway creates its sidecar with ``create_job_sidecar`` and the route
+    before any lookup (``JobTrait._connect_host_meshes``). Creation compares
+    the whole key, so a sidecar on a moved route raises there.
+    """
+    key = daemon.config_key
+    if not (
+        isinstance(key, tuple)
+        and len(key) == 4
+        and key[1] == expectation.transport
+        and key[3] == expectation.env
+    ):
+        raise DaemonMismatch(
+            f"the job sidecar for apply_id {apply_id} (pid {daemon.pid}) doesn't"
+            " run the policy and transport this attach requires; stop it, with"
+            " kill() or by ending that process, and retry"
+        )
 
 
 def stop_job_sidecar(apply_id: str) -> None:
@@ -113,7 +255,7 @@ def stop_job_sidecar(apply_id: str) -> None:
     the mount handle and leaking a stale filesystem. A sidecar that has already
     died holds no mounts, so losing the connection to it counts as stopped.
     """
-    daemon = find_job_sidecar(apply_id)
+    daemon = find_job_sidecar(apply_id, any_config=True)
     if daemon is None:
         return
     try:

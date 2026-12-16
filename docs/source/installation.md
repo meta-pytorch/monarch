@@ -136,6 +136,7 @@ End users should use the pre-built wheels or Docker images above. If you are con
 ## Next Steps
 
 - Walk through actors, meshes, supervision, and RDMA in [Getting Started](./generated/examples/getting_started).
+- Provision and reuse allocations across local hosts, Slurm, PBS, and Kubernetes in [Jobs](jobs).
 - Set up fast remote iteration with [DevX](devx) (`remote_mount` and `gather_mount`).
 - Explore live SQL telemetry, the dashboard, and the TUI in [Observability](observability).
 - Browse runnable workloads in [Examples](./generated/examples/index) and recipes in the [Cookbook](cookbook).

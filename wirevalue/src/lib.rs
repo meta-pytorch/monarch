@@ -272,7 +272,7 @@ impl_static_encoding!(encoding::Json, Encoding::Json);
 impl_static_encoding!(encoding::Multipart, Encoding::Multipart);
 
 /// The encoding used for a serialized value.
-#[derive(Clone, Serialize, Deserialize, PartialEq, EnumAsInner)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, EnumAsInner)]
 enum Encoded {
     Bincode(bytes::Bytes),
     Json(bytes::Bytes),
@@ -414,7 +414,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// The default [`Any`] spelling is encoding-agnostic. Use [`Any`] with an
 /// [`encoding`] marker, such as `Any<encoding::Multipart>`, when an API
 /// requires a specific encoding.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Any<E: EncodingMarker = encoding::AnyEncoding> {
     /// The encoded data
     encoded: Encoded,
