@@ -5587,6 +5587,7 @@ version = "0.0.0"
 dependencies = [
  "monarch_self_play_rl_mcts",
  "rand 0.10.5",
+ "serde",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
