@@ -29,6 +29,17 @@ each game extension wraps it in a small PyO3 class. Other drivers call
 supplies game rules and predictions through `GameState` and
 `ModelPrediction`. This crate has no Python dependency.
 
+### `mcts_engine/`: the self-play engine
+
+Runs many self-play games per worker thread on top of `mcts`, each game a
+`SearchTree` driven through `select` and `apply_prediction`. It owns
+inference batching across workers by predictor generation, checkpoint-cohort
+admission, and snapshots: active games are stored as their action lists plus
+policy targets and replayed from the initial state, so recovery works for any
+deterministic game. A game supplies its rules, predictor calls, and training
+examples through `SelfPlayGame`. This crate has no Python
+dependency.
+
 ### `samples/`: shared training data
 
 The source of truth for sample and batch representations shared by self-play,
