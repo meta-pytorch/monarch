@@ -1,0 +1,85 @@
+{#
+  Overrides pytorch_sphinx_theme2's navbar-nav.html so every section dropdown
+  (e.g. DevX, Observability) lists its own landing page as the first item in
+  the menu, making it obvious that the dropdown header is also a page.
+#}
+
+{% set max_visible_items = theme_header_links_before_dropdown|default(4)|int %}
+{% set dropdowns_enabled = theme_enable_navbar_dropdowns|default('true')|lower == 'true' %}
+
+{% macro item_href(item) %}
+  {%- if item.external -%}
+    {{ item.url }}
+  {%- else -%}
+    {{ pathto(item.url) }}
+  {%- endif -%}
+{% endmacro %}
+
+{% macro external_attrs(item) %}
+  {%- if item.external %} target="_blank" rel="noopener noreferrer"{% endif -%}
+{% endmacro %}
+
+{% macro external_icon(item) %}
+  {%- if item.external -%}&nbsp;<i class="fa-solid fa-arrow-up-right-from-square external-icon"></i>{%- endif -%}
+{% endmacro %}
+
+{% if hierarchical_header_nav %}
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    {% for item in hierarchical_header_nav[:max_visible_items] %}
+      <li class="nav-item{% if dropdowns_enabled and item.children %} dropdown{% endif %}{% if item.current %} current active{% endif %}">
+        {% if dropdowns_enabled and item.children %}
+          <div class="nav-item-with-toggle">
+            <a class="nav-link{% if not item.external %} nav-internal{% endif %}{% if item.current %} active{% endif %}" href="{{ item_href(item) }}"{{ external_attrs(item) }}>
+              {{ item.title }}{{ external_icon(item) }}
+            </a>
+          </div>
+          <ul class="dropdown-menu" id="dropdown-{{ loop.index }}">
+            <li class="monarch-dropdown-overview">
+              <a class="nav-link dropdown-item{% if not item.external %} nav-internal{% endif %}" href="{{ item_href(item) }}"{{ external_attrs(item) }}>
+                {%- if item.url == 'devx' -%}DevX Loop{%- else -%}{{ item.title }} Overview{%- endif -%}
+              </a>
+            </li>
+            {% for child in item.children %}
+              <li class=" ">
+                <a class="nav-link dropdown-item nav-internal" href="{{ pathto(child.url) }}">
+                  {{ child.title }}
+                </a>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <a class="nav-link{% if not item.external %} nav-internal{% endif %}{% if item.current %} active{% endif %}" href="{{ item_href(item) }}"{{ external_attrs(item) }}>
+            {{ item.title }}{{ external_icon(item) }}
+          </a>
+        {% endif %}
+      </li>
+    {% endfor %}
+
+    {% if hierarchical_header_nav|length > max_visible_items %}
+      <li class="nav-item dropdown more-dropdown">
+        <div class="nav-item-with-toggle">
+          <span class="nav-link more-toggle" tabindex="0" role="button" aria-expanded="false" aria-controls="pst-nav-more-links">
+            More
+          </span>
+        </div>
+        <ul id="pst-nav-more-links" class="dropdown-menu">
+          {% for item in hierarchical_header_nav[max_visible_items:] %}
+            <li class="{{ 'current active' if item.current else '' }}">
+              <a class="nav-link dropdown-item{% if not item.external %} nav-internal{% endif %}" href="{{ item_href(item) }}"{{ external_attrs(item) }}>
+                {{ item.title }}{{ external_icon(item) }}
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      </li>
+    {% endif %}
+  </ul>
+</nav>
+{% else %}
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    {{ generate_header_nav_html()|safe }}
+  </ul>
+</nav>
+{% endif %}
