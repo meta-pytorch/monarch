@@ -9,12 +9,11 @@ import functools
 import inspect
 import weakref
 from dataclasses import dataclass, field
-from traceback import TracebackException
 from typing import Any, Awaitable, Callable, cast
 
 from monarch._rust_bindings.monarch_hyperactor.actor import DroppingPort
 from monarch._rust_bindings.monarch_hyperactor.logging import log_endpoint_exception
-from monarch._src.actor.actor_mesh import ActorError, context
+from monarch._src.actor.actor_mesh import _kill_with_error, ActorError, context
 from monarch._src.actor.endpoint import endpoint, EndpointProperty, Propagator
 from monarch._src.actor.telemetry import span
 
@@ -49,10 +48,9 @@ def _cancelled_for_cleanup(record: _TaskRecord | None) -> bool:
     return record is not None and record.cancel_for_cleanup
 
 
-def _fail_actor(actor_instance: Any, exception: BaseException) -> None:
-    reason = "".join(TracebackException.from_exception(exception).format())
+def _fail_actor(actor_instance: Any, actor_error: ActorError) -> None:
     try:
-        actor_instance.kill(reason)
+        _kill_with_error(actor_instance, actor_error)
     except Exception:
         # The actor's signal channel may already be closed if it has finished
         # stopping; there is then nothing left to fail.
@@ -63,8 +61,7 @@ def _send_exception(actor_instance: Any, port: Any, actor_error: ActorError) -> 
     if isinstance(port, DroppingPort):
         # No caller receives the exception (e.g., `broadcast()`), so fail the
         # actor, as `DroppingPort.exception` does for a plain endpoint.
-        cause = actor_error.__cause__
-        _fail_actor(actor_instance, actor_error if cause is None else cause)
+        _fail_actor(actor_instance, actor_error)
         return
     try:
         port.exception(actor_error)
@@ -103,21 +100,21 @@ async def _run_endpoint(
             raise
         except Exception as e:
             log_endpoint_exception(e, method_name, actor_id)
+            actor_error = ActorError.from_call(
+                e, f"{actor_name}.{method_name}", actor_id
+            )
             if forwards_exception:
-                actor_error = ActorError.from_call(
-                    e, f"{actor_name}.{method_name}", actor_id
-                )
                 _send_exception(actor_instance, port, actor_error)
             elif not _cancelled_for_cleanup(record):
-                _fail_actor(actor_instance, e)
+                _fail_actor(actor_instance, actor_error)
         except BaseException as e:  # noqa: B036
+            actor_error = ActorError.from_call(
+                e, f"{actor_name}.{method_name}", actor_id
+            )
             if forwards_exception:
-                actor_error = ActorError.from_call(
-                    e, f"{actor_name}.{method_name}", actor_id
-                )
                 _send_exception(actor_instance, port, actor_error)
             elif not _cancelled_for_cleanup(record):
-                _fail_actor(actor_instance, e)
+                _fail_actor(actor_instance, actor_error)
     finally:
         actor_instance._execution_finish(token)
 

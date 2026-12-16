@@ -97,3 +97,23 @@ def _delayed_handle_gate_stats() -> tuple[int, int]:
     an upper bound on the gate's CPU.
     """
     ...
+
+def _policy_runtime_built() -> bool:
+    """Report whether an attempt to start the policy runtime has returned.
+
+    The installer tests use this to check that registration leaves runtime
+    setup to the first admission check. An attempt refused during shutdown
+    also counts as finished.
+    """
+    ...
+
+def _start_peer_policy_call(
+    admit: Callable[[list[bytes], dict[str, str]], bool], record: str
+) -> None:
+    """Start an admission check in the background for the interpreter-exit test.
+
+    Return immediately so the test can begin shutdown with the check still
+    running. The background thread writes the verdict to ``record`` after
+    the adapter returns, so the test can verify that the whole check finished.
+    """
+    ...

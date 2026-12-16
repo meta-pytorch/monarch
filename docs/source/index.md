@@ -226,18 +226,28 @@ worker.sync.call_one(server).get()
 
 ## Explore the docs
 
-<p class="monarch-section-sub">
-Also see <a href="installation.html">Installation</a> and the <a href="rust-api.html">Rust API</a>.
-</p>
-
 ::::{grid} 1 2 3 3
 :gutter: 3
+
+:::{grid-item-card} <i class="fa-solid fa-download monarch-pillar-icon"></i> Installation
+:link: installation
+:link-type: doc
+
+PyPI wheels (<code>pip</code>/<code>uv</code>), PyTorch &amp; Kubernetes extras, and Docker images.
+:::
 
 :::{grid-item-card} <i class="fa-solid fa-rocket monarch-pillar-icon"></i> Getting Started
 :link: generated/examples/getting_started
 :link-type: doc
 
 Core concepts: actors, meshes, supervision trees, and RDMA.
+:::
+
+:::{grid-item-card} <i class="fa-solid fa-server monarch-pillar-icon"></i> Jobs
+:link: jobs
+:link-type: doc
+
+Run and reuse allocations on local hosts, Slurm, PBS, Kubernetes, or custom schedulers.
 :::
 
 :::{grid-item-card} <i class="fa-solid fa-terminal monarch-pillar-icon"></i> DevX
@@ -273,6 +283,13 @@ Lifecycles, mesh slicing, channels, and failure handling.
 :link-type: doc
 
 Full reference for actors, jobs, RDMA, and telemetry.
+:::
+
+:::{grid-item-card} <i class="fa-brands fa-rust monarch-pillar-icon"></i> Rust API
+:link: rust-api
+:link-type: doc
+
+Crate documentation for <code>hyperactor</code> and Monarch's Rust internals.
 :::
 
 ::::
@@ -361,7 +378,8 @@ BSD-3 licensed (<a href="https://github.com/meta-pytorch/monarch/blob/main/LICEN
 :hidden:
 installation
 ./generated/examples/getting_started
-devx
+jobs
+DevX <devx>
 observability
 ./generated/examples/index
 cookbook

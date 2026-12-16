@@ -19,7 +19,6 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::SyncSender;
 use std::sync::mpsc::TryRecvError;
 use std::sync::mpsc::TrySendError;
-use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -508,7 +507,10 @@ where
         Ok(applied)
     }
 
-    /// Send `request`, applying ready predictions while the request channel is full.
+    /// Send `request`, applying predictions while the request channel is full.
+    ///
+    /// With no prediction ready, wait up to `STREAM_WORKER_IDLE_WAIT` for one
+    /// instead of spinning, so a saturated predictor keeps its cores.
     ///
     /// At shutdown, drop the request: the run loop stops before it needs the answer.
     fn send_inference_request(
@@ -530,7 +532,7 @@ where
                     request = returned_request;
 
                     if self.drain_ready_predictions()? == 0 {
-                        thread::yield_now();
+                        self.wait_for_predictions(STREAM_WORKER_IDLE_WAIT)?;
                     }
                 }
                 Err(TrySendError::Disconnected(_)) => return Err(self.inference_stopped_error()),
