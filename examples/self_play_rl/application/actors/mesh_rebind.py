@@ -24,6 +24,7 @@ from ..monarch_private import (
 )
 
 if TYPE_CHECKING:
+    from .learner import LearnerActor
     from .replay_buffer import ReplayActor
     from .self_play import SelfPlayWorkerActor
 
@@ -78,7 +79,7 @@ class TrainingMeshes(Generic[StateT]):
     """
 
     replay_shards: MeshBinding["ReplayActor"]
-    learner: MeshBinding[Any]
+    learner: MeshBinding["LearnerActor[StateT]"]
     self_play: MeshBinding["SelfPlayWorkerActor[StateT]"]
 
     def __post_init__(self) -> None:
