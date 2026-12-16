@@ -15,7 +15,7 @@ path = "bin/admin_tui.rs"
 [dependencies]
 algebra = { version = "0.0.0", path = "../algebra" }
 chrono = { version = "0.4.45", features = ["clock", "serde", "std"], default-features = false }
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 crossterm = { version = "0.29", features = ["event-stream", "serde"] }
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 humantime = "2.4.0"
@@ -25,14 +25,14 @@ hyperactor_mesh = { version = "0.0.0", path = "../hyperactor_mesh" }
 indicatif = { version = "0.18.6", features = ["futures", "improved_unicode", "rayon", "tokio"] }
 ratatui = { version = "0.30.2", features = ["termion", "termwiz", "unstable-rendered-line-info"] }
 reqwest = { version = "0.13.5", features = ["blocking", "charset", "cookies", "gzip", "http2", "json", "multipart", "rustls", "socks", "stream", "system-proxy"], default-features = false }
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 urlencoding = "2.1.0"
 wezterm-dynamic = { git = "https://github.com/wezterm/wezterm.git", rev = "05343b387085842b434d267f91b6b0ec157e4331", features = ["std"] }
 
 [dev-dependencies]
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
-uuid = { version = "1.29.1", features = ["rng-getrandom", "serde", "v4", "v5", "v6", "v7", "v8"] }
+uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4", "v5", "v6", "v7", "v8"] }
 
 [lints]
 workspace = true

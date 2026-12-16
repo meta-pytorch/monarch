@@ -67,7 +67,7 @@ fn main() {
     write_openapi(&out_dir);
 }
 
-/// Insert a `$comment` field with the `@generated` marker into a
+/// Insert a `$comment` field with the generated-file marker into a
 /// JSON object value.
 fn insert_generated_comment(value: &mut serde_json::Value) {
     if let Some(obj) = value.as_object_mut() {
