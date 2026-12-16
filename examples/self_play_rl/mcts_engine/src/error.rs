@@ -11,12 +11,31 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use mcts::PolicyTargetError;
+
 /// Failure that keeps a self-play engine from starting. It returns before any thread starts.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     /// The engine settings are invalid.
     #[error("{0}")]
     InvalidSettings(String),
+}
+
+/// Why a restore drops a snapshotted game instead of resuming it.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ReplayError {
+    /// The game is pinned to a checkpoint version that has no predictor.
+    #[error("checkpoint version {0} is unavailable")]
+    MissingCheckpoint(i64),
+    /// The game rejects a replayed action; holds the game's error.
+    #[error("{0}")]
+    Game(Box<dyn Error + Send + Sync>),
+    /// A policy target does not fit the action space.
+    #[error(transparent)]
+    PolicyTarget(#[from] PolicyTargetError),
+    /// The replay ends in a terminal or adjudicated position.
+    #[error("the game has already ended")]
+    Finished,
 }
 
 /// Failure that stops a running self-play engine. The consumer receives it in place of the next output.
