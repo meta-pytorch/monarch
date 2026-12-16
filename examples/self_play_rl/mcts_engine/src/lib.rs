@@ -22,6 +22,7 @@ mod admission;
 mod error;
 mod inference;
 mod settings;
+mod snapshot;
 #[cfg(test)]
 mod test_support;
 mod worker;
