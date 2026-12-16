@@ -29,6 +29,23 @@ const STREAM_COMPLETED_EXAMPLE_CAP: usize = 2_048;
 pub type StreamOutputReceiver<Example> =
     tokio::sync::mpsc::Receiver<Result<StreamOutput<Example>, StreamError>>;
 
+/// Move searches and engine metrics accumulated since the last completed batch or progress read.
+#[derive(Default)]
+pub struct EngineProgress {
+    /// Move searches completed.
+    pub move_searches: usize,
+    /// Search and inference counters of those searches.
+    pub metrics: EngineMetrics,
+}
+
+/// Completed games, and the progress since the previous batch or progress read.
+pub struct CompletedBatch<Example> {
+    /// Games that finished since the previous batch, in output order.
+    pub games: Vec<CompletedEpisode<Example>>,
+    /// Progress since the previous batch or `SelfPlayEngine::take_progress`.
+    pub progress: EngineProgress,
+}
+
 /// Run `body` on the current engine thread and tell the producer why it stopped, unless shutdown stopped it.
 ///
 /// A panic stops the engine as `StreamError::Panicked`. Without this, the other
