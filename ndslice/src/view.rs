@@ -1219,29 +1219,24 @@ impl Region {
         Extent::new(self.labels.clone(), self.slice.sizes().to_vec()).unwrap()
     }
 
-    /// Returns `true` if this region is a subset of `other`, i.e., if `other`
-    /// contains at least all of the ranks in this region.
+    /// Returns `true` if `other` contains all the ranks in this region in the
+    /// same relative order.
     pub fn is_subset(&self, other: &Region) -> bool {
-        let mut left = self.slice.iter().peekable();
-        let mut right = other.slice.iter().peekable();
+        self.slice.relative_ordinal_slice(&other.slice).is_some() || self.is_ordered_subset(other)
+    }
 
-        loop {
-            match (left.peek(), right.peek()) {
-                (Some(l), Some(r)) => {
-                    if l < r {
-                        return false;
-                    } else if l == r {
-                        left.next();
-                        right.next();
-                    } else {
-                        // r < l
-                        right.next();
-                    }
-                }
-                (Some(_), None) => return false,
-                (None, _) => return true,
+    fn is_ordered_subset(&self, other: &Region) -> bool {
+        let mut previous = None;
+        for rank in self.slice.iter() {
+            let Ok(ordinal) = other.slice.index(rank) else {
+                return false;
+            };
+            if previous.is_some_and(|previous| previous >= ordinal) {
+                return false;
             }
+            previous = Some(ordinal);
         }
+        true
     }
 
     /// Remap the target to ranks in this region. The returned iterator iterates
@@ -1264,20 +1259,20 @@ impl Region {
     /// );
     /// ```
     pub fn remap(&self, target: &Region) -> Option<impl Iterator<Item = usize> + '_> {
-        if !target.is_subset(self) {
+        let relative = target.slice.relative_ordinal_slice(&self.slice);
+        if relative.is_none() && !target.is_ordered_subset(self) {
             return None;
         }
 
-        let mut ours = self.slice.iter().enumerate();
-        let mut theirs = target.slice.iter();
-
-        Some(std::iter::from_fn(move || {
-            let needle = theirs.next()?;
-            loop {
-                let (index, value) = ours.next().unwrap();
-                if value == needle {
-                    break Some(index);
-                }
+        let ordinals = relative.is_some();
+        let ranks = relative.as_ref().unwrap_or(&target.slice).iter();
+        Some(ranks.map(move |rank| {
+            if ordinals {
+                rank
+            } else {
+                self.slice
+                    .index(rank)
+                    .expect("the selected rank belongs to the source region")
             }
         }))
     }
@@ -2779,6 +2774,28 @@ mod test {
             replica1.remap(&replica1_gpu12).unwrap().collect::<Vec<_>>(),
             vec![1, 2],
         );
+    }
+
+    #[test]
+    fn remap_validates_order_when_dimensions_change() {
+        let parent = Region::new(
+            vec!["row".into(), "column".into()],
+            Slice::new(100, vec![2, 3], vec![8, 2]).unwrap(),
+        );
+        let singleton = Region::new(vec![], Slice::new(112, vec![], vec![]).unwrap());
+        assert!(singleton.is_subset(&parent));
+        assert_eq!(parent.remap(&singleton).unwrap().next(), Some(5));
+
+        let missing = Region::new(vec![], Slice::new(106, vec![], vec![]).unwrap());
+        assert!(!missing.is_subset(&parent));
+        assert!(parent.remap(&missing).is_none());
+
+        let reordered = Region::new(
+            vec!["column".into(), "row".into()],
+            Slice::new(100, vec![3, 2], vec![2, 8]).unwrap(),
+        );
+        assert!(!reordered.is_subset(&parent));
+        assert!(parent.remap(&reordered).is_none());
     }
 
     #[test]
