@@ -25,10 +25,9 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
 use anyhow::ensure;
-use async_tempfile::TempFile;
+use async_tempfile::TokioTempFile;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
-use filetime::FileTime;
 use futures::SinkExt;
 use futures::StreamExt;
 use futures::try_join;
@@ -405,7 +404,7 @@ pub async fn sender(
     Ok(())
 }
 
-async fn persist(tmp: TempFile, path: &Path) -> Result<(), std::io::Error> {
+async fn persist(tmp: TokioTempFile, path: &Path) -> Result<(), std::io::Error> {
     // Atomic rename the temp file into its final location.
     match fs::rename(tmp.file_path(), &path).await {
         Err(err) if err.kind() == ErrorKind::IsADirectory => {
@@ -423,8 +422,12 @@ async fn persist(tmp: TempFile, path: &Path) -> Result<(), std::io::Error> {
 
 /// Helper function to set the FileTime for every file, symlink, and directory in a directory tree
 async fn set_mtime(path: &Path, mtime: SystemTime) -> Result<(), std::io::Error> {
-    let mtime = FileTime::from_system_time(mtime);
-    filetime::set_symlink_file_times(path, mtime, mtime)?;
+    std::fs::set_times_nofollow(
+        path,
+        std::fs::FileTimes::new()
+            .set_accessed(mtime)
+            .set_modified(mtime),
+    )?;
     Ok(())
 }
 
@@ -595,7 +598,7 @@ pub async fn receiver(
                     // Read file contents and write to a tempfile.
                     (FileContents::File(len), (mtime, Receive::File { executable })) => {
                         let mut dst_tmp =
-                            TempFile::new_in(fpath.parent().context("parent")?).await?;
+                            TokioTempFile::new_in(fpath.parent().context("parent")?).await?;
                         let mut reader = (&mut from_sender).take(len);
 
                         // Copy the file contents.

@@ -149,7 +149,8 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
             outcomes=torch.tensor([1.0, -1.0, 0.0, 1.0, -1.0]),
         )
 
-        async with allocate_sample_batch({7: 2, 9: 3}, (3, 2)) as (batch, targets):
+        async with allocate_sample_batch({7: 2, 9: 3}, (3, 2)) as allocation:
+            batch, targets = allocation.batch, allocation.destinations
             self.assertEqual(
                 await targets[7].write(rows(replay, 0, 2)),
                 2,
@@ -162,6 +163,8 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
 
             with self.assertRaisesRegex(ValueError, "layout"):
                 await targets[7].write(replay)
+
+            allocation.delivered = True
 
         for name in ("boards", "to_plays", "policies", "outcomes"):
             torch.testing.assert_close(getattr(batch, name), getattr(replay, name))
