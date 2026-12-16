@@ -408,8 +408,10 @@ where
     T: serde::de::DeserializeOwned,
 {
     let (body, parts) = message.into_inner();
+    let body = body.into_bytes();
+    let limit = body.len() as u64;
     let mut deserializer = part::BincodeDeserializer::new(
-        bincode::Deserializer::with_reader(body.into_bytes().reader(), options()),
+        bincode::Deserializer::with_reader(body.reader(), options().with_limit(limit)),
         parts.into(),
     );
     let value = T::deserialize(&mut deserializer)?;
@@ -967,8 +969,8 @@ mod tests {
         };
         let err = deserialize_bincode::<String>(message).unwrap_err();
 
-        // Normal bincode errors work:
-        assert_matches!(*err, bincode::ErrorKind::Io(err) if err.kind() == std::io::ErrorKind::UnexpectedEof);
+        // Reads past the end of the body exceed the body-length limit:
+        assert_matches!(*err, bincode::ErrorKind::SizeLimit);
 
         let mut message =
             serialize_bincode(&vec![Part::from("hello"), Part::from("world")]).unwrap();
@@ -981,6 +983,33 @@ mod tests {
         let _dropped_message = message.parts.pop().unwrap();
         let err = deserialize_bincode::<Vec<Part>>(message).unwrap_err();
         assert_matches!(*err, bincode::ErrorKind::Custom(message) if message == "multipart underrun while decoding");
+    }
+
+    #[test]
+    fn test_length_overclaim_rejected_before_allocation() {
+        // Length prefixes far beyond the body must fail on the limit, not
+        // allocate the claimed size.
+        for len in [u64::MAX, u64::MAX >> 1, 1 << 40, 6] {
+            let mut body = len.to_le_bytes().to_vec();
+            body.extend_from_slice(b"hello");
+            let message = || Message {
+                body: Part::from(body.clone()),
+                parts: vec![],
+            };
+            let err = deserialize_bincode::<String>(message()).unwrap_err();
+            assert_matches!(*err, bincode::ErrorKind::SizeLimit, "String len {len}");
+            let err = deserialize_bincode::<Bytes>(message()).unwrap_err();
+            assert_matches!(*err, bincode::ErrorKind::SizeLimit, "Bytes len {len}");
+        }
+
+        // A length that fits within the body still decodes.
+        let mut body = 5u64.to_le_bytes().to_vec();
+        body.extend_from_slice(b"hello");
+        let message = Message {
+            body: Part::from(body),
+            parts: vec![],
+        };
+        assert_eq!(deserialize_bincode::<String>(message).unwrap(), "hello");
     }
 
     #[test]

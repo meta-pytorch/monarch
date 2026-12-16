@@ -244,10 +244,16 @@ impl<'de, D: serde::Deserializer<'de>> PartDeserializer<'de, D> for Part {
     }
 }
 
+/// The options type used by the multipart deserializer. The limit is the body length: bincode
+/// checks each length prefix against it before allocating, whereas the unbounded `IoReader`
+/// allocates whatever length the wire claims.
+pub(crate) type BincodeDeOptionsType =
+    bincode::config::WithOtherLimit<BincodeOptionsType, bincode::config::Bounded>;
+
 /// The deserializer type used by the underlying bincode codec. We capture this here to make sure
 /// we consistently use the type, which is required to correctly specialize the multipart codec.
 pub(crate) type BincodeDeserializer =
-    de::bincode::Deserializer<bincode::de::read::IoReader<BufReader<Bytes>>, BincodeOptionsType>;
+    de::bincode::Deserializer<bincode::de::read::IoReader<BufReader<Bytes>>, BincodeDeOptionsType>;
 
 /// Specialized implementation for our multipart deserializer.
 impl<'a> PartDeserializer<'_, &'a mut BincodeDeserializer> for Part {
