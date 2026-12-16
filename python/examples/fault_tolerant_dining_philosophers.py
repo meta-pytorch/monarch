@@ -26,10 +26,11 @@ The example repeatedly injects waiter and philosopher failures. Without a
 duration, it runs until it is interrupted.
 
 ``MeshFailure`` does not identify the failed mesh kind, so the supervisor
-recognizes its known actor meshes by name. It replaces a failed actor mesh by
-stopping it and spawning a new one on the same process mesh, because a process
-with a failed actor still accepts new spawns. Other failures propagate to the
-supervisor's owner.
+recognizes its known actor meshes by name. It handles injected failures from
+those meshes by stopping the failed actor mesh and spawning a new one on the
+same process mesh, because a process with a failed actor still accepts new
+spawns. Every other failure, including a failure that was not injected,
+propagates to the supervisor's owner and ends the run.
 
 Messages can race with failure notifications. The supervisor, the
 philosophers, and the waiter ignore a message whose destination actor failed or
@@ -469,7 +470,7 @@ def run_fault_tolerant_example(
         Waiter: ActorFailurePolicy(waiter_mean_seconds_to_failure),
         Philosopher: ActorFailurePolicy(philosopher_mean_seconds_to_failure),
     }
-    with inject_actor_failures(policies):
+    with inject_actor_failures(policies, supervisors=(DiningSupervisor,)):
         run_dining_philosophers(duration_s=duration_s)
 
 
