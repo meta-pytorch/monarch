@@ -35,7 +35,13 @@ pub use error::Error;
 ///
 /// Raise `ValueError`, naming the output `name`, unless the buffer is C-contiguous
 /// and holds exactly `expected_values` items.
-pub fn buffer_as_slice<'a, T: Element>(
+///
+/// # Safety
+///
+/// Python buffers are often writable, so nothing stops the exporter from changing
+/// the memory behind the slice. The caller must keep the buffer unchanged while the
+/// slice is alive: hold the GIL and run no Python code until the slice is dropped.
+pub unsafe fn buffer_as_slice<'a, T: Element>(
     buffer: &'a PyBuffer<T>,
     expected_values: usize,
     name: &str,
@@ -58,7 +64,8 @@ pub fn buffer_as_slice<'a, T: Element>(
     // element format, item size, and pointer alignment. The item count and
     // C-contiguity checks above ensure the memory covers exactly
     // `expected_values` adjacent `T` values. The returned slice lifetime is
-    // tied to `buffer`, which keeps the Python exporter alive.
+    // tied to `buffer`, which keeps the Python exporter alive, and the caller
+    // keeps the memory unchanged while the slice is alive.
     Ok(unsafe { std::slice::from_raw_parts(buffer.buf_ptr() as *const T, expected_values) })
 }
 

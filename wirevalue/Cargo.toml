@@ -10,16 +10,16 @@ repository = "https://github.com/meta-pytorch/monarch/"
 license = "BSD-3-Clause"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 bincode = { version = "2", features = ["serde"] }
-bytes = { version = "1.12.1", features = ["serde"] }
+bytes = { version = "1.12.2", features = ["serde"] }
 crc32fast = "1.5.4"
 enum-as-inner = "0.7.0"
-erased-serde = "0.4.11"
+erased-serde = "0.4.12"
 hyperactor_config = { version = "0.0.0", path = "../hyperactor_config" }
 inventory = "0.3.25"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

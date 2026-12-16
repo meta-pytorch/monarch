@@ -5,6 +5,7 @@
 | Document | Location |
 |----------|----------|
 | **Getting Started Tutorial** | `docs/source/examples/getting_started.py` |
+| **Jobs** | `docs/source/jobs.md` |
 | **Actors Complete Guide** | `docs/source/actors.md` |
 | **Cookbook** (task-oriented recipes) | `docs/source/cookbook.md` (snippets from `python/tests/test_cookbook.py`) |
 | **DevX** (features for faster iteration) | `docs/source/devx.md` |
