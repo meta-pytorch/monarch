@@ -42,6 +42,18 @@ swaps checkpoints, and encodes snapshots as bytes. It does no file I/O: the
 self-play actor stores each snapshot and the models it pins. This crate has no
 Python dependency.
 
+### `mcts_py/`: Python search interface
+
+The Python API for the Rust search library, and the `mcts_py` Rust crate that
+game extensions share. PyO3 connects Rust code to the Python interpreter. The
+crate owns predictor-callback plumbing, conversion between Python buffers and
+native search results, and the `SelfPlayEngine` Python class, a thin wrapper of
+`mcts_engine::SelfPlayEngine`. A game supplies only a `SelfPlayGame`, so every
+game gets self-play recovery.
+
+Python callers use `MCTSConfig`, the opaque `Predictor` type, `SearchResult`,
+`SelfPlayEngine`, `SelfPlaySnapshot`, `SearchTree`, and completed-game types.
+
 ### `samples/`: shared training data
 
 The source of truth for sample and batch representations shared by self-play,
