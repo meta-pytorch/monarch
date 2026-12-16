@@ -177,6 +177,20 @@ python -m self_play_rl.replay.benchmark \
 
 For a fixed input rate, add `--offered-games-per-second` (per buffer).
 
+### `trainer/`: training
+
+The actor-independent learner. `Trainer` owns the model, optimizer,
+distributed data-parallel training, and the training loop. It consumes an
+asynchronous batch iterator and uses callbacks for application-specific work.
+`train_replay_batch` applies one update, including optional microbatch
+accumulation. This module also owns learning-rate schedules and durable
+learner state. It does not choose actor placement, make remote replay RPCs,
+or pace replay.
+
+[`benchmark.py`](trainer/benchmark.py) measures training-step time and CUDA
+memory headroom with synthetic batches, without replay RPCs or actor
+allocation.
+
 ### `checkpoints/`: durable model state
 
 Checkpoint payloads, serialization, filesystem layout, and lookup.
