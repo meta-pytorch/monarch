@@ -1339,14 +1339,25 @@ pub(super) enum Frame<M> {
 pub(super) enum NetRxResponse {
     Ack(u64),
     /// This session is rejected with the given reason. ChannelTx should stop reconnecting.
-    Reject(String),
+    Reject(#[serde(deserialize_with = "deserialize_borrowed_string")] String),
     /// This channel is closed.
     Closed,
     /// This session is rejected because the receiver has no record of it:
     /// the first frame it received was out of sequence, and it delivered
     /// none of the frames written on the connection. ChannelTx should stop
     /// reconnecting.
-    UnknownSession(String),
+    UnknownSession(#[serde(deserialize_with = "deserialize_borrowed_string")] String),
+}
+
+/// Deserializes a `String` by borrowing a `&str` from the input first.
+/// bincode's slice decoder checks a borrowed length prefix against the
+/// remaining input, whereas `String`'s own decode allocates the
+/// wire-claimed length before reading it.
+fn deserialize_borrowed_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <&str>::deserialize(deserializer).map(str::to_owned)
 }
 
 pub(super) fn serialize_response(
@@ -4804,6 +4815,42 @@ mod tests {
 
         let channel: ChannelAddr = "metatls![::]:1234".parse().unwrap();
         assert_eq!(channel, ChannelAddr::MetaTls(TlsAddr::new("::", 1234)));
+    }
+
+    #[test]
+    fn test_response_reason_roundtrip() {
+        let bytes = serialize_response(NetRxResponse::Reject("bad".to_string())).unwrap();
+        assert_eq!(
+            deserialize_response(bytes).unwrap().into_reject().unwrap(),
+            "bad"
+        );
+        let bytes = serialize_response(NetRxResponse::UnknownSession("gone".to_string())).unwrap();
+        assert_eq!(
+            deserialize_response(bytes)
+                .unwrap()
+                .into_unknown_session()
+                .unwrap(),
+            "gone"
+        );
+    }
+
+    #[test]
+    fn test_response_reason_len_overclaim() {
+        // Reject (variant 1) and UnknownSession (variant 3) whose reason
+        // claims far more bytes than the frame holds: decode must fail
+        // without allocating the claimed length.
+        for variant in [1u32, 3] {
+            for len in [u64::MAX, u64::MAX >> 1, 1 << 40, 5] {
+                let mut payload = variant.to_le_bytes().to_vec();
+                payload.extend_from_slice(&len.to_le_bytes());
+                payload.extend_from_slice(b"AAAA");
+                assert_matches!(
+                    deserialize_response(payload.into()),
+                    Err(bincode::error::DecodeError::UnexpectedEnd { .. }),
+                    "variant {variant} len {len}"
+                );
+            }
+        }
     }
 
     #[async_timed_test(timeout_secs = 300)]
