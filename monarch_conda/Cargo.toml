@@ -26,7 +26,7 @@ itertools = "0.16.0"
 memmap2 = "0.9.12"
 rattler_conda_types = "=0.60.0"
 rattler_digest = "=2.1.1"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 sha2 = "0.11.0"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
