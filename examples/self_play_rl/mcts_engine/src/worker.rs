@@ -342,7 +342,8 @@ impl<Game> Worker<Game>
 where
     Game: SelfPlayGame,
 {
-    /// Create a worker with no games, or resume the games of `restored`, which reseeds the worker.
+    /// Create a worker with no games, or resume the games of `restored`, which reseeds the worker
+    /// and counts one more restart.
     pub(crate) fn new(config: WorkerConfig<Game>, restored: Option<RestoredWorker<Game>>) -> Self {
         let WorkerConfig {
             game,
@@ -366,7 +367,7 @@ where
                 StdRng::seed_from_u64(restored.restart_seed),
                 restored.episodes.into_iter().map(Some).collect(),
                 restored.next_episode_id,
-                restored.restart_count,
+                restored.restart_count.wrapping_add(1),
             ),
             None => (
                 StdRng::seed_from_u64(rng_seed),
@@ -535,7 +536,10 @@ where
         Ok(applied)
     }
 
-    /// Send `request`, applying ready predictions while the request channel is full.
+    /// Send `request`, applying predictions while the request channel is full.
+    ///
+    /// With no prediction ready, wait up to `STREAM_WORKER_IDLE_WAIT` for one
+    /// instead of spinning, so a saturated predictor keeps its cores.
     ///
     /// At shutdown, drop the request: the run loop stops before it needs the answer.
     fn send_inference_request(
@@ -557,7 +561,7 @@ where
                     request = returned_request;
 
                     if self.drain_ready_predictions()? == 0 {
-                        thread::yield_now();
+                        self.wait_for_predictions(STREAM_WORKER_IDLE_WAIT)?;
                     }
                 }
                 Err(TrySendError::Disconnected(_)) => return Err(self.inference_stopped_error()),
@@ -767,16 +771,31 @@ where
     }
 
     /// Send completed games and counters, then reset them. Return whether the batch was sent.
+    ///
+    /// While the producer's channel is full, keep answering snapshot requests every
+    /// `STREAM_WORKER_IDLE_WAIT`, so a snapshot never waits for the consumer to read
+    /// more output. Give up at shutdown or when the producer has stopped.
     fn report(&mut self) -> bool {
-        let batch = WorkerReport {
+        let mut output = Ok(WorkerReport {
             completed_games: std::mem::take(&mut self.completed_games),
             move_searches: std::mem::take(&mut self.move_searches),
             metrics: std::mem::take(&mut self.metrics),
-        };
+        });
 
         self.next_progress_output = Instant::now() + STREAM_WORKER_PROGRESS_INTERVAL;
 
-        self.output_tx.send(Ok(batch)).is_ok()
+        loop {
+            match self.output_tx.try_send(output) {
+                Ok(()) => return true,
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(_)) if self.is_shutdown() => return false,
+                Err(TrySendError::Full(returned)) => {
+                    output = returned;
+                    self.answer_snapshot_requests();
+                    thread::sleep(STREAM_WORKER_IDLE_WAIT);
+                }
+            }
+        }
     }
 }
 

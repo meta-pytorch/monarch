@@ -13,5 +13,5 @@ name = "mcts"
 [dependencies]
 rand = "0.10.3"
 rand_distr = "0.6"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 thiserror = "2.0.21"

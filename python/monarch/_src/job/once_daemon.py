@@ -22,11 +22,18 @@ class _Shutdown:
     """Sentinel pickled over the socket to request process shutdown."""
 
 
+class DaemonMismatch(RuntimeError):
+    """A running daemon has a config other than the one required."""
+
+
 @dataclass
 class _LockRecord:
     config_bytes: bytes
     pid: int
     socket_path: str
+    # The config key itself, so a lookup can read it without unpickling
+    # `config_bytes`. Records written before this field read it as None.
+    config_key: object = None
 
 
 class OnceDaemon:
@@ -45,11 +52,29 @@ class OnceDaemon:
     stderr are appended to :func:`daemon_log_path` of the lock path.
     """
 
-    def __init__(self, socket_path: str, pid: int) -> None:
+    def __init__(self, socket_path: str, pid: int, config_key: object = None) -> None:
+        """Create a handle for a daemon's Unix socket and process ID.
+
+        Requests go to ``socket_path``. ``pid`` is used to wait for the
+        process to exit. A lookup can also pass ``config_key``, the config
+        key from the lock record, so sidecar code can check the daemon's
+        settings before reusing it.
+        """
         self._socket_path = socket_path
         self._pid = pid
+        self._config_key = config_key
         self._conn: "socket.socket | None" = None
         self._file: "BinaryIO | None" = None
+
+    @property
+    def pid(self) -> int:
+        """The daemon's PID as recorded, ``0`` while its creator starts it."""
+        return self._pid
+
+    @property
+    def config_key(self) -> object:
+        """The config key from the daemon's lock record, if known."""
+        return self._config_key
 
     @classmethod
     def create(
@@ -58,13 +83,14 @@ class OnceDaemon:
         config_key: object,
         subprocess_args: "list[str]",
         env: "dict[str, str] | None" = None,
+        replace: bool = True,
     ) -> "OnceDaemon":
         """Ensure a background process is running with the given config.
 
         - If no process is running, launch one.
         - If a process is running with the same config_key, reuse it.
         - If a process is running with a different config_key, shut it down
-          and relaunch.
+          and relaunch, or raise ``DaemonMismatch`` when ``replace`` is false.
         """
         # @lint-ignore PYTHONPICKLEISBAD
         new_key_bytes = pickle.dumps(config_key)
@@ -75,7 +101,9 @@ class OnceDaemon:
 
             if acquired:
                 socket_path = tempfile.mktemp(suffix=".sock", prefix="monarch_")
-                _write_record(fd, _LockRecord(new_key_bytes, 0, socket_path))
+                _write_record(
+                    fd, _LockRecord(new_key_bytes, 0, socket_path, config_key)
+                )
                 proc_env = None if env is None else {**os.environ, **env}
                 log_path = daemon_log_path(lock_path)
 
@@ -91,7 +119,9 @@ class OnceDaemon:
                         stdout=log,
                         stderr=subprocess.STDOUT,
                     )
-                _write_record(fd, _LockRecord(new_key_bytes, proc.pid, socket_path))
+                _write_record(
+                    fd, _LockRecord(new_key_bytes, proc.pid, socket_path, config_key)
+                )
 
                 os.close(fd)
                 fd = -1
@@ -107,10 +137,23 @@ class OnceDaemon:
                 if rec is not None and rec.config_bytes == new_key_bytes:
                     return cls(rec.socket_path, rec.pid)
 
+                if rec is None and not replace:
+                    raise DaemonMismatch(
+                        f"daemon holding {lock_path} has no readable config, so"
+                        " it may still be starting; retry, and if it persists,"
+                        " stop it"
+                    )
                 # Config differs — shut down old process and retry.
                 if rec is not None:
+                    if not replace:
+                        raise DaemonMismatch(
+                            f"daemon (pid {rec.pid}) holding {lock_path} runs"
+                            " another config; stop it and retry"
+                        )
                     cls(rec.socket_path, rec.pid).shutdown()
-                return cls.create(lock_path, config_key, subprocess_args, env=env)
+                return cls.create(
+                    lock_path, config_key, subprocess_args, env=env, replace=replace
+                )
 
         finally:
             if fd != -1:
@@ -209,7 +252,19 @@ def find_daemon(lock_path: str) -> "OnceDaemon | None":
     try:
         if _try_acquire_lock(fd):
             return None
-        return OnceDaemon(rec.socket_path, rec.pid)
+        return OnceDaemon(rec.socket_path, rec.pid, rec.config_key)
+    finally:
+        os.close(fd)
+
+
+def lock_held(lock_path: str) -> bool:
+    """Whether a process holds *lock_path*'s lock, whatever its record says."""
+    try:
+        fd = os.open(lock_path, os.O_RDWR, 0o600)
+    except FileNotFoundError:
+        return False
+    try:
+        return not _try_acquire_lock(fd)
     finally:
         os.close(fd)
 
