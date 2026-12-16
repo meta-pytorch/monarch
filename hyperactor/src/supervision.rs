@@ -334,7 +334,11 @@ impl fmt::Display for ActorSupervisionEvent {
         let name = self.actor_name();
         match &self.actor_status {
             ActorStatus::Failed(
-                err @ (ActorErrorKind::Generic(_) | ActorErrorKind::Aborted(_)),
+                err @ (ActorErrorKind::Generic(_)
+                | ActorErrorKind::External(_)
+                | ActorErrorKind::Aborted(_)
+                | ActorErrorKind::SyntheticSupervision(_)
+                | ActorErrorKind::SignalChannelClosed),
             ) => {
                 writeln!(f, "Supervision event: actor {} failed:", name)?;
                 write!(indented(f).with_str("  "), "{}", err)
@@ -427,7 +431,7 @@ mod tests {
     fn aborted(name: &str, msg: &str) -> ActorSupervisionEvent {
         test_event(
             name,
-            ActorStatus::Failed(ActorErrorKind::Aborted(msg.to_string())),
+            ActorStatus::Failed(ActorErrorKind::Aborted(msg.into())),
         )
     }
 
