@@ -26,14 +26,14 @@ quote = "1.0.47"
 syn = { version = "3.0.10", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 
 [dev-dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-trait = "0.1.92"
 hyperactor = { version = "0.0.0", path = "../hyperactor" }
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 static_assertions = "1.1.0"
 timed_test = { version = "0.0.0", path = "../timed_test" }
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 
 [lints]
