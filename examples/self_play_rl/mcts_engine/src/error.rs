@@ -6,11 +6,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Errors of a self-play engine: starting it and running it.
+//! Errors of a self-play engine: starting it, running it, and capturing its games.
 
 use std::any::Any;
 use std::error::Error;
 use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use mcts::PolicyTargetError;
 
@@ -107,11 +109,38 @@ pub enum StreamError {
     ThreadsStopped,
 }
 
+/// Failure to capture a running engine's games. A capture never stops the engine.
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    /// The engine has shut down or stopped on an error.
+    #[error("mcts self-play engine shut down")]
+    Shutdown,
+    /// A worker stopped before it answered.
+    #[error("self-play snapshot worker {worker_index} has stopped")]
+    WorkerStopped { worker_index: usize },
+    /// A worker did not answer in time.
+    #[error("self-play snapshot worker {worker_index} did not answer within {timeout:?}")]
+    Timeout {
+        worker_index: usize,
+        timeout: Duration,
+    },
+}
+
 impl StreamError {
     /// Wrap a game or predictor error.
     pub(crate) fn game(error: impl Error + Send + Sync + 'static) -> Self {
         Self::Game(Arc::new(error))
     }
+}
+
+/// Join `handle`, turning a panic into `StreamError::Panicked` named after the thread.
+pub(crate) fn join_thread<T>(handle: JoinHandle<T>) -> Result<T, StreamError> {
+    let thread = handle.thread().name().unwrap_or("unnamed").to_owned();
+
+    handle.join().map_err(|payload| StreamError::Panicked {
+        thread,
+        message: panic_message(payload.as_ref()),
+    })
 }
 
 /// Return the message of a panic payload, which is a `&str` or `String` for `panic!` with a message.

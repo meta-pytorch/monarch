@@ -37,8 +37,10 @@ inference batching across workers by predictor generation, checkpoint-cohort
 admission, and snapshots: active games are stored as their action lists plus
 policy targets and replayed from the initial state, so recovery works for any
 deterministic game. A game supplies its rules, predictor calls, and training
-examples through `SelfPlayGame`. This crate has no Python
-dependency.
+examples through `SelfPlayGame`. `SelfPlayEngine` batches completed games,
+swaps checkpoints, and encodes snapshots as bytes. It does no file I/O: the
+self-play actor stores each snapshot and the models it pins. This crate has no
+Python dependency.
 
 ### `samples/`: shared training data
 
