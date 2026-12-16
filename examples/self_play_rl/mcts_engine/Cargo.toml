@@ -11,9 +11,11 @@ license = "BSD-3-Clause"
 name = "mcts_engine"
 
 [dependencies]
+bincode = { version = "2", features = ["serde"] }
 monarch_self_play_rl_mcts = { version = "0.0.0", path = "../mcts" }
 rand = "0.10.3"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
+sha2 = "0.11.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
