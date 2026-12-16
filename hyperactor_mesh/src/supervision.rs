@@ -48,6 +48,7 @@
 //!   controller attribution.
 
 use hyperactor::ActorId;
+use hyperactor::actor::AbortReason;
 use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
 use hyperactor::context;
@@ -64,6 +65,83 @@ const INJECTED_FAILURE_MARKER: &str = "[monarch-injected] ";
 /// actor, and [`MeshFailure::is_injected`] recognizes its failure.
 pub fn injected_failure_reason(reason: &str) -> String {
     format!("{INJECTED_FAILURE_MARKER}{reason}")
+}
+
+/// The failure of the process that hosted an actor, as its host observed it.
+/// It is the typed cause ([`hyperactor::actor::TypedError`]) of the actor's
+/// failure.
+#[derive(Clone, Debug, Serialize, Deserialize, Named, PartialEq, Eq)]
+pub enum ProcFailure {
+    /// The process exited with a nonzero code.
+    Exited {
+        /// The exit code.
+        code: i32,
+        /// The last lines the process wrote to stderr.
+        stderr_tail: Vec<String>,
+    },
+    /// A signal killed the process.
+    Killed {
+        /// The signal number.
+        signal: i32,
+        /// Whether the process dumped core.
+        core_dumped: bool,
+        /// The last lines the process wrote to stderr.
+        stderr_tail: Vec<String>,
+    },
+    /// The process's host did not report the process's status in time.
+    Unreachable {
+        /// How long the controller waited for a status.
+        timeout: std::time::Duration,
+    },
+}
+wirevalue::register_type!(ProcFailure);
+
+impl std::fmt::Display for ProcFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stderr_tail = match self {
+            Self::Exited { code, stderr_tail } => {
+                write!(
+                    f,
+                    "the process this actor was running on exited with non-zero code {code}"
+                )?;
+                stderr_tail
+            }
+            Self::Killed {
+                signal,
+                core_dumped,
+                stderr_tail,
+            } => {
+                let core = if *core_dumped { ", core" } else { "" };
+                write!(
+                    f,
+                    "the process this actor was running on failed: Killed(sig={signal}{core})"
+                )?;
+                stderr_tail
+            }
+            Self::Unreachable { timeout } => {
+                return write!(
+                    f,
+                    "host unreachable: no status received from process within {timeout:?}"
+                );
+            }
+        };
+        if !stderr_tail.is_empty() {
+            f.write_str("\nstderr tail:")?;
+            for line in stderr_tail {
+                write!(f, "\n{line}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The report and typed cause of a process failure status.
+#[cfg(test)]
+pub(crate) fn typed_proc_failure(status: &ActorStatus) -> (&str, ProcFailure) {
+    let ActorStatus::Failed(ActorErrorKind::External(error)) = status else {
+        panic!("expected an external failure, got {status:?}");
+    };
+    (&error.message, error.error.deserialized().unwrap())
 }
 
 /// Message about a supervision failure on a mesh of actors instead of a single
@@ -98,7 +176,7 @@ impl MeshFailure {
     pub fn is_injected(&self) -> bool {
         matches!(
             &self.event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(reason))
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(reason)))
                 if reason.starts_with(INJECTED_FAILURE_MARKER)
         )
     }
