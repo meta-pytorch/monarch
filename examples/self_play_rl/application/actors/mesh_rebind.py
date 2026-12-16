@@ -13,7 +13,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TYPE_CHECKING, TypeVar
 
 from monarch.actor import concurrent_endpoint
 
@@ -22,6 +22,9 @@ from ..monarch_private import (
     SupervisionError,
     UndeliverableMessageEnvelope,
 )
+
+if TYPE_CHECKING:
+    from .replay_buffer import ReplayActor
 
 StateT = TypeVar("StateT")
 ResultT = TypeVar("ResultT")
@@ -73,7 +76,7 @@ class TrainingMeshes(Generic[StateT]):
     apply the snapshot.
     """
 
-    replay_shards: MeshBinding[Any]
+    replay_shards: MeshBinding["ReplayActor"]
     learner: MeshBinding[Any]
     self_play: MeshBinding[Any]
 
