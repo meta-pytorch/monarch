@@ -14,11 +14,11 @@ name = "fuzz_reshape_selection"
 path = "tests/fuzz_reshape_selection.rs"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 cityhasher = "0.1.0"
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 hyperactor_config = { version = "0.0.0", path = "../hyperactor_config" }
-itertools = "0.15.0"
+itertools = "0.16.0"
 nom = "8"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 proptest = "1.12.0"
@@ -30,7 +30,7 @@ thiserror = "2.0.21"
 typeuri = { version = "0.0.0", path = "../typeuri" }
 
 [dev-dependencies]
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 
 [lints]
 workspace = true
