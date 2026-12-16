@@ -7163,9 +7163,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_types"
-version = "0.60.0"
+version = "0.60.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47f042f053d0be67ed66106c462a9f91ab487e057137c7d7911ef8633e15b886"
+checksum = "eba318f3f34a7af44dd44d036142c851a360ab458ba8c5b879eeb5c0086f1719"
 dependencies = [
  "ahash",
  "core-foundation 0.10.1",
@@ -7206,9 +7206,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_version"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e8f368418a91617817c34ec666410baef00d098ec98282a9fdaae9bbb410883"
+checksum = "b86a73b7b72715dcec101cf77aa20b37777626e36df3324971e2af5a41b66b3a"
 dependencies = [
  "itertools 0.15.0",
  "nom 8.0.0",
