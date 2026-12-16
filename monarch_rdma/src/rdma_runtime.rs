@@ -53,10 +53,10 @@ fn rdma_runtime() -> &'static tokio::runtime::Handle {
 /// and return its `JoinHandle`. The handle can be awaited from any runtime,
 /// including the caller's.
 ///
-/// Must not be called after `shutdown_data_plane_runtimes` has torn the rdma
-/// runtime down: the cached handle would then point at a dropped runtime and
-/// `spawn` would panic. Safe in practice because the RDMA actors are drained
-/// before that atexit teardown runs.
+/// A call after `shutdown_data_plane_runtimes` has torn the rdma runtime down
+/// doesn't panic, and the task is cancelled without running once the runtime
+/// has shut down (`hyperactor::runtime_identity`, RI-5). The RDMA actors are
+/// drained before that atexit teardown runs, so none spawns after it.
 pub(crate) fn spawn_on_rdma_runtime<F>(future: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: std::future::Future + Send + 'static,
