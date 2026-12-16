@@ -25,7 +25,7 @@ proptest = "1.12.0"
 quote = "1.0.47"
 rand = "0.10.3"
 rankspace = { version = "0.0.0", path = "../rankspace" }
-serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 thiserror = "2.0.21"
 typeuri = { version = "0.0.0", path = "../typeuri" }
 
