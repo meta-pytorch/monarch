@@ -18,6 +18,17 @@ application. Game packages (`go/`, `chess/`) sit on top: they implement the
 `Game` interface and own their native engines, presets, and entry points.
 Nothing outside a game package imports it, so a new game is a new package.
 
+### `mcts/`: the search algorithm
+
+Monte Carlo tree search (MCTS) in Rust: node selection, visit backup, leaf
+parallelism, and subtree reuse. `SearchTree` holds one game's tree and the
+leaves it is waiting on. Its blocking `search` calls a predictor closure and
+`play` keeps the chosen subtree across moves, for the GTP and UCI engines;
+each game extension wraps it in a small PyO3 class. Other drivers call
+`select` and `apply_prediction` and run predictions themselves. A caller
+supplies game rules and predictions through `GameState` and
+`ModelPrediction`. This crate has no Python dependency.
+
 ### `samples/`: shared training data
 
 The source of truth for sample and batch representations shared by self-play,
