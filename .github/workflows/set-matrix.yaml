@@ -4,10 +4,10 @@ on:
   workflow_call:
     inputs:
       runner-rocm:
-        description: 'Override default ROCm runner label'
+        description: 'Override default ROCm runner label (1-GPU MI350)'
         required: false
         type: string
-        default: linux.rocm.gpu.gfx942.1.meta-pytorch
+        default: linux.rocm.gpu.meta-pytorch.mi350.1
       runner-cuda:
         description: 'Override default CUDA runner label'
         required: false
