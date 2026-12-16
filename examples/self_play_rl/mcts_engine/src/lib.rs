@@ -33,6 +33,7 @@ pub use error::StartError;
 pub use error::StreamError;
 pub use settings::EngineSettings;
 pub use settings::RootNoise;
+pub use snapshot::EncodedSnapshot;
 
 /// Game rules, prediction, and example conversion for pinned streaming self-play.
 ///
