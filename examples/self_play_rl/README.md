@@ -34,6 +34,33 @@ Each game package contains everything specific to one game:
   and small entry points that call the shared launchers in `launchers/`
   with a default preset or a constructed game.
 
+### `application/`: distributed training
+
+The composition root: the part that creates and connects the other
+components. It owns actor meshes, training startup, status collection,
+supervision, and recovery policy.
+
+- [`actors/`](application/actors/) wraps the learner, self-play engine,
+  and replay shard in Monarch endpoints. It also owns mesh rebinding, the
+  client messenger, and the status poller.
+- [`training.py`](application/training.py) spawns the role meshes, starts
+  training, and replaces a failed role from durable progress.
+- [`replay_data_loader.py`](application/replay_data_loader.py) adapts remote
+  replay shards to training batches. It handles credit admission, prefetch,
+  leader-selected sampling state, and retries after mesh replacement.
+  [`replay_pacing.py`](application/replay_pacing.py) is the credit policy that
+  limits sample reuse; the learner saves its state in each checkpoint.
+- [`recovery.py`](application/recovery.py) selects the checkpoint to resume
+  from and owns the retry budget.
+- The learner persists frozen CPU checkpoints through `CheckpointStore` in a
+  background thread while training continues.
+- [`config.py`](application/config.py) defines `RunConfig` and
+  `TrainingConfig`. Each Python preset exports a `RunConfig` with concrete job
+  and training configuration objects and the `Game` to train. Load only
+  trusted presets, because they execute Python code.
+- [`benchmarks/`](application/benchmarks/) connects component benchmarks to
+  actor meshes and supplies the network/predictor command-line entry point.
+
 ### `inference/`: model predictors for search
 
 [`PackedModelPredictor`](inference/predictor.py) turns a trained model into
