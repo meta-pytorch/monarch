@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 use mcts::GameState;
 use mcts::PolicyTarget;
@@ -25,6 +26,7 @@ use crate::SelfPlayGame;
 use crate::error::ReplayError;
 use crate::worker::Episode;
 use crate::worker::MoveRecord;
+use crate::worker::Worker;
 
 /// One active game: its identity, pinned checkpoint, and played moves.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +37,65 @@ pub(crate) struct EpisodeSnapshot {
     pub checkpoint: Checkpoint,
     /// The action played and the policy target recorded at each move, in move order.
     pub moves: Vec<(usize, PolicyTarget)>,
+}
+
+/// Active games and deterministic restart state for one self-play worker.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct WorkerSnapshot {
+    /// Index of the self-play worker that owns these games.
+    pub worker_index: usize,
+    /// Identifier to assign when this worker starts its next game.
+    pub next_episode_id: u64,
+    /// Random seed to use when restarting the worker.
+    pub restart_seed: u64,
+    /// Number of worker restarts used to derive deterministic seeds.
+    pub restart_count: u64,
+    /// Active games owned by this worker.
+    pub episodes: Vec<EpisodeSnapshot>,
+}
+
+/// A request to one worker for its snapshot, answered between search passes.
+pub(crate) struct WorkerSnapshotRequest {
+    pub(crate) response_tx: Sender<WorkerSnapshot>,
+}
+
+/// A worker's replayed games and restart state, ready to run.
+pub(crate) struct RestoredWorker<Game>
+where
+    Game: SelfPlayGame,
+{
+    pub(crate) episodes: Vec<Episode<Game>>,
+    pub(crate) next_episode_id: u64,
+    pub(crate) restart_seed: u64,
+    pub(crate) restart_count: u64,
+}
+
+impl<Game> Worker<Game>
+where
+    Game: SelfPlayGame,
+{
+    /// Snapshot every active game and derive the seed a restarted worker will use.
+    pub(crate) fn snapshot(&self) -> WorkerSnapshot {
+        let restart_seed = self.next_episode_id
+            ^ (self.worker_index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ self
+                .restart_count
+                .wrapping_add(1)
+                .wrapping_mul(0xBF58_476D_1CE4_E5B9);
+
+        WorkerSnapshot {
+            worker_index: self.worker_index,
+            next_episode_id: self.next_episode_id,
+            restart_seed,
+            restart_count: self.restart_count,
+            episodes: self
+                .episodes
+                .iter()
+                .flatten()
+                .map(Episode::snapshot)
+                .collect(),
+        }
+    }
 }
 
 impl<Game> Episode<Game>
