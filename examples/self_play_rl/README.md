@@ -135,6 +135,20 @@ Producers and consumers depend on these types rather than defining separate
 sample schemas. Import RDMA support explicitly from `samples.transport`;
 the sample schema library does not depend on Monarch.
 
+### `self_play/`: self-play models and engine initialization
+
+Actor-independent functions load local models and create or restore native
+engines. The application actor consumes the engine's game iterator, adopts
+checkpoints, sends samples, and closes the engine. Search settings are
+`TrainingConfig.mcts` (an `MCTSConfig`); game rules such as Go's
+`min_pass_moves` are arguments of the game, for example
+`GoGame(board_size=9, min_pass_moves=8)`. Remote replay calls and mesh
+recovery belong to the application, not this library.
+
+[`benchmark.py`](self_play/benchmark.py) measures standalone engine
+throughput, checkpoint admission overhead, predictor latency, and inference
+utilization without actor allocation. Its defaults come from `MCTSConfig`.
+
 ### `replay/`: replay storage and persistence
 
 Stores completed games and samples training positions from them. It owns one
