@@ -5585,6 +5585,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "monarch_self_play_rl_mcts_engine"
+version = "0.0.0"
+dependencies = [
+ "monarch_self_play_rl_mcts",
+ "rand 0.10.3",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "monarch_telemetry_schema"
 version = "0.0.0"
 dependencies = [
