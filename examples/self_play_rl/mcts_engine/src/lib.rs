@@ -28,6 +28,7 @@ mod test_support;
 pub use admission::Checkpoint;
 pub use admission::CohortAdmission;
 pub use error::StartError;
+pub use error::StreamError;
 pub use settings::EngineSettings;
 pub use settings::RootNoise;
 
@@ -92,4 +93,33 @@ pub trait SelfPlayGame: Clone + Send + 'static {
 
     /// Return whether a nonterminal position must end because of the game-specific move limit.
     fn should_adjudicate(&self, state: &Self::State, move_index: usize) -> bool;
+}
+
+#[derive(Clone, Default)]
+/// Search and inference counters accumulated across one `StreamOutput`.
+pub struct EngineMetrics {
+    /// Search visits completed, including terminal leaves.
+    pub visits_completed: usize,
+    /// Predictor calls completed.
+    pub inference_batches: usize,
+    /// Positions processed by predictor calls.
+    pub inference_items: usize,
+    /// Time waiting for the first request of an inference batch.
+    pub first_request_wait_time_us: usize,
+    /// Time waiting for more requests after the first request arrived.
+    pub batch_fill_time_us: usize,
+    /// Elapsed time spent running predictor callbacks.
+    pub predictor_time_us: usize,
+}
+
+impl EngineMetrics {
+    /// Add counters and elapsed timings from another `EngineMetrics`.
+    pub fn combine(&mut self, other: Self) {
+        self.visits_completed += other.visits_completed;
+        self.inference_batches += other.inference_batches;
+        self.inference_items += other.inference_items;
+        self.first_request_wait_time_us += other.first_request_wait_time_us;
+        self.batch_fill_time_us += other.batch_fill_time_us;
+        self.predictor_time_us += other.predictor_time_us;
+    }
 }
