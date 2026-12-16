@@ -22,6 +22,7 @@
 <p>
   <a href="https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html">Getting Started</a> &middot;
   <a href="https://meta-pytorch.org/monarch/stable/installation.html">Installation</a> &middot;
+  <a href="https://meta-pytorch.org/monarch/stable/jobs.html">Jobs</a> &middot;
   <a href="https://meta-pytorch.org/monarch/stable/devx.html">DevX</a> &middot;
   <a href="https://meta-pytorch.org/monarch/stable/observability.html">Observability</a> &middot;
   <a href="https://meta-pytorch.org/monarch/stable/generated/examples/index.html">Examples</a> &middot;
@@ -193,6 +194,7 @@ View Monarch's hosted documentation at **[meta-pytorch.org/monarch](https://meta
 | :--- | :--- |
 | [Installation](https://meta-pytorch.org/monarch/stable/installation.html) | PyPI wheels (`pip`/`uv`), PyTorch & Kubernetes extras, GHCR Docker images |
 | [Getting Started](https://meta-pytorch.org/monarch/stable/generated/examples/getting_started.html) | Core concepts: actors, meshes, supervision trees, and RDMA |
+| [Jobs](https://meta-pytorch.org/monarch/stable/jobs.html) | Local, Slurm, PBS, Kubernetes, and custom schedulers; allocation caching and `monarch` CLI |
 | [DevX](https://meta-pytorch.org/monarch/stable/devx.html) | Fast iteration with `remote_mount` and `gather_mount` |
 | [Observability](https://meta-pytorch.org/monarch/stable/observability.html) | Dashboard, DataFusion SQL telemetry, Admin TUI, and Perfetto profiling |
 | [Examples](https://meta-pytorch.org/monarch/stable/generated/examples/index.html) & [Cookbook](https://meta-pytorch.org/monarch/stable/cookbook.html) | End-to-end DDP, GRPO, Kubernetes setups, and short CI-tested recipes |

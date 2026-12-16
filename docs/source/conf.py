@@ -73,7 +73,7 @@ sys.path.insert(0, os.path.abspath("_ext"))  # Add our custom extensions
 html_theme = "pytorch_sphinx_theme2"
 html_theme_path = [pytorch_sphinx_theme2.get_html_theme_path()]
 
-ogp_site_url = "http://pytorch.org/monarch"
+ogp_site_url = "https://meta-pytorch.org/monarch"
 ogp_image = "https://pytorch.org/assets/images/social-share.jpg"
 
 html_theme_options = {

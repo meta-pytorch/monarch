@@ -223,7 +223,8 @@ impl SelfPlayEngine {
         py.detach(|| self.0.close());
     }
 
-    /// Return an awaitable for the next completed batch, or None once the engine has closed.
+    /// Return an awaitable for the next completed batch, or None once the engine has stopped
+    /// and every batch it produced was returned.
     ///
     /// A batch is `(games, move_searches, stats)`: one tuple per game in the
     /// `PackedTrainingBatch` layout with its worker index and episode id, then the

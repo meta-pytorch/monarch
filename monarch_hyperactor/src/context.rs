@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyperactor::Instance;
+use hyperactor::actor::AbortReason;
 use hyperactor::actor::ActorStatus;
+use hyperactor::actor::TypedError;
 use hyperactor::context;
 use hyperactor::proc::DEFAULT_STOP_CHILDREN_TIMEOUT;
 use hyperactor_mesh::casting::CastInfo;
@@ -25,9 +27,11 @@ use crate::actor::ExecutionTracker;
 use crate::actor::PythonActor;
 use crate::actor::root_client_actor;
 use crate::mailbox::PyMailbox;
+use crate::pickle::pickle_to_part;
 use crate::proc::PyActorAddr;
 use crate::runtime;
 use crate::shape::PyPoint;
+use crate::supervision::PickledException;
 
 #[pyclass(name = "Instance", module = "monarch._src.actor.actor_mesh")]
 pub struct PyInstance {
@@ -117,6 +121,32 @@ impl PyInstance {
     fn kill(&self, reason: Option<&str>) -> PyResult<()> {
         let reason = reason.unwrap_or("(no reason provided)");
         Ok(self.inner.kill(reason).map_err(anyhow::Error::from)?)
+    }
+
+    /// Kill this actor because `error`, an `ActorError`, escaped its code.
+    /// Supervisors receive `report` as the failure's text and `error` as its
+    /// exception. If `error` cannot be pickled, they receive only `report`.
+    fn _kill_with_exception(
+        &self,
+        py: Python<'_>,
+        report: String,
+        error: Py<PyAny>,
+    ) -> PyResult<()> {
+        let reason = match pickle_to_part(py, &error) {
+            Ok(payload) => AbortReason::Error(TypedError::new(report, &PickledException(payload))),
+            Err(err) => {
+                tracing::warn!(
+                    actor_id = %self.inner.self_addr(),
+                    error = %err,
+                    "kill with exception: cannot pickle exception; sending its report only",
+                );
+                AbortReason::Message(report)
+            }
+        };
+        Ok(self
+            .inner
+            .kill_with_reason(reason)
+            .map_err(anyhow::Error::from)?)
     }
 
     #[pyo3(signature = (reason = None))]
