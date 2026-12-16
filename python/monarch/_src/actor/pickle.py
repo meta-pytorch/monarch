@@ -163,6 +163,7 @@ def _restore_exception(
     frames: tuple[_TracebackFrame, ...],
     notes: list[str] | None,
     attributes: dict[str, _ExceptionAttribute],
+    constructed: bool = False,
 ) -> BaseException:
     exception = None
     if data is not None:
@@ -182,6 +183,8 @@ def _restore_exception(
         exception.__dict__.update(restored_attributes)
         exception.type_name = type_name
         exception.message = message
+    elif constructed:
+        exception.__dict__.update(restored_attributes)
     exception.__traceback__ = _restore_traceback(frames)
     exception.__dict__["remote_traceback"] = bool(frames)
     if notes is not None:
@@ -196,19 +199,49 @@ def _restore_exception_links(
     exception.__cause__, exception.__context__, exception.__suppress_context__ = state
 
 
+class _Constructed:
+    """Pickles as a call of ``cls`` with ``args``."""
+
+    def __init__(self, cls: type, args: tuple[Any, ...]) -> None:
+        self.cls = cls
+        self.args = args
+
+    def __reduce__(self) -> Tuple[Any, Tuple[Any, ...]]:
+        return (self.cls, self.args)
+
+
 class _ExceptionPickler(cloudpickle.Pickler):
+    def _dumps(self, obj: Any, exception: BaseException | None) -> bytes:
+        """Pickle ``obj`` like this pickler, but ``exception`` ordinarily."""
+        f = io.BytesIO()
+        _NestedPickler(f, exception).dump(obj)
+        return f.getvalue()
+
+    def _dump_exception(self, exception: BaseException) -> tuple[bytes | None, bool]:
+        """Pickle ``exception`` without its links, which the caller pickles.
+
+        Exceptions that it holds, such as an exception group's members, keep
+        their own links and tracebacks. If the whole exception does not
+        pickle, pickle a call of its class with its ``args`` instead; ``True``
+        marks that case, whose attributes the receiver restores separately.
+        """
+        try:
+            return self._dumps(exception, exception), False
+        except Exception:
+            pass
+        try:
+            return self._dumps(
+                _Constructed(type(exception), exception.args), None
+            ), True
+        except Exception:
+            return None, False
+
     def reducer_override(self, obj: Any) -> Any:
         if not isinstance(obj, BaseException):
             return super().reducer_override(obj)
         frames = _capture_traceback(obj.__traceback__)
         notes = obj.__dict__.get("__notes__")
-        try:
-            # Use the ordinary pickler for the exception itself. The outer
-            # pickler memoizes the links separately, including cyclic chains.
-            # @lint-ignore PYTHONPICKLEISBAD
-            data = cloudpickle.dumps(obj)
-        except Exception:
-            data = None
+        data, constructed = self._dump_exception(obj)
         attributes = _capture_attributes(obj)
         try:
             message = str(obj)
@@ -223,12 +256,32 @@ class _ExceptionPickler(cloudpickle.Pickler):
                 frames,
                 notes,
                 attributes,
+                constructed,
             ),
             (obj.__cause__, obj.__context__, obj.__suppress_context__),
             None,
             None,
             _restore_exception_links,
         )
+
+
+class _NestedPickler(_ExceptionPickler):
+    """Pickles ``exception`` ordinarily, and every other exception with its
+    links. The outer pickler memoizes ``exception``'s links separately,
+    including cyclic chains."""
+
+    def __init__(
+        self,
+        f: io.BytesIO,
+        exception: BaseException | None,
+    ) -> None:
+        super().__init__(f)
+        self._exception = exception
+
+    def reducer_override(self, obj: Any) -> Any:
+        if obj is self._exception:
+            return cloudpickle.Pickler.reducer_override(self, obj)
+        return super().reducer_override(obj)
 
 
 def dump(obj: Any, f: Buffer | io.BytesIO) -> None:

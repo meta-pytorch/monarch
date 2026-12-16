@@ -68,10 +68,6 @@ fn check_cuda_available() -> bool {
         let mut device: rdmaxcel_sys::CUdevice = std::mem::zeroed();
         let device_result = rdmaxcel_sys::rdmaxcel_cuDeviceGet(&mut device, 0);
 
-        if device_result != rdmaxcel_sys::CUDA_SUCCESS {
-            return false;
-        }
-
-        true
+        device_result == rdmaxcel_sys::CUDA_SUCCESS
     }
 }
