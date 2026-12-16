@@ -18,6 +18,23 @@ application. Game packages (`go/`, `chess/`) sit on top: they implement the
 `Game` interface and own their native engines, presets, and entry points.
 Nothing outside a game package imports it, so a new game is a new package.
 
+### `samples/`: shared training data
+
+The source of truth for sample and batch representations shared by self-play,
+replay, and training: dense `TrainingBatch` tensors and compact
+`PackedTrainingBatch` storage of one game's positions.
+
+[`records.py`](samples/records.py) owns `SampleGameId`, `SampleGame`, and
+`SampleInsertBatch`: shared game identities and packed sample collections.
+[`transport.py`](samples/transport.py) moves samples over RDMA with one rule:
+the RPC caller registers memory, the replay actor does the one-sided read or
+write, and the RPC reply is the acknowledgement. Insertion reuses registered
+regions, because registration costs about as much as the transfer.
+
+Producers and consumers depend on these types rather than defining separate
+sample schemas. Import RDMA support explicitly from `samples.transport`;
+the sample schema library does not depend on Monarch.
+
 ### `validation/`: field constraints
 
 Validation helpers used by multiple components.
