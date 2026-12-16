@@ -18,6 +18,22 @@ application. Game packages (`go/`, `chess/`) sit on top: they implement the
 `Game` interface and own their native engines, presets, and entry points.
 Nothing outside a game package imports it, so a new game is a new package.
 
+### `go/` and `chess/`: game packages
+
+Each game package contains everything specific to one game:
+
+- `game.py` implements `games.base.Game`: rules, action and model-input
+  encoding, training augmentation, and predictor and search construction.
+  The rules run in the native extension, so search and Python share one
+  implementation.
+- `src/` is the game's PyO3 extension, built as `<game>._native`, with
+  type stubs in `_native.pyi`. It uses the shared `mcts_py` Rust crate.
+- `uci_engine.py` (chess) or `gtp_engine.py` (Go) runs a checkpoint as a
+  standard engine for external match runners (see [Engines](#engines)).
+- `runners/{local,kubernetes}/` hold the game's presets under `configs/`
+  and small entry points that call the shared launchers in `launchers/`
+  with a default preset or a constructed game.
+
 ### `inference/`: model predictors for search
 
 [`PackedModelPredictor`](inference/predictor.py) turns a trained model into
@@ -93,6 +109,13 @@ Supply the network dimensions explicitly. For a 19x19 Go-shaped network:
 ```bash
 python -m self_play_rl.networks.benchmark \
     --input-channels 17 --board-size 19 --action-count 362
+```
+
+[`chess/benchmark.py`](chess/benchmark.py) measures the chess predictor,
+including game-specific input handling and output transfer:
+
+```bash
+python -m self_play_rl.chess.benchmark --batch-sizes 128 --concurrency 3
 ```
 
 ### `samples/`: shared training data
@@ -196,4 +219,19 @@ In-memory configuration objects use this base; persisted records use strict
 
 This module defines reusable field constraints, not a central collection of
 training settings. Each component owns its own configuration.
+
+## Engines
+
+Evaluation runs each checkpoint as a standard engine under an external match
+runner: `python -m self_play_rl.chess.uci_engine --checkpoint PATH` speaks UCI
+(for fastchess or cutechess-cli), and `python -m self_play_rl.go.gtp_engine
+--checkpoint PATH --board-size N` speaks GTP (for gogui-twogtp or gomill).
+Both use CUDA when it is available; pass `--device` to choose. The runner owns
+openings, clocks, adjudication, scoring, and statistics; for Go, use a
+referee engine such as KataGo to score finished games. Each engine process
+plays one game, so it batches only the leaves of that game
+(`--leaf-parallelism`).
+
+Match runners (fastchess, gogui-twogtp) and opponents (Stockfish, KataGo) are
+separate executables; they are not Python package dependencies.
 
