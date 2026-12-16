@@ -9,16 +9,25 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Generic, TypeVar
 
-from ..monarch_private import SupervisionError
+from monarch.actor import concurrent_endpoint
+
+from ..monarch_private import (
+    actor_mesh_names,
+    SupervisionError,
+    UndeliverableMessageEnvelope,
+)
 
 StateT = TypeVar("StateT")
 ResultT = TypeVar("ResultT")
 MeshT = TypeVar("MeshT")
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def generation_mesh_name(prefix: str, generation: int) -> str:
@@ -209,3 +218,224 @@ class GenerationGate:
                     task.cancel()
 
             await asyncio.gather(call_task, newer_task, return_exceptions=True)
+
+
+def is_dead_destination(message: UndeliverableMessageEnvelope) -> bool:
+    """Return True if the message failed because its destination actor failed or stopped.
+
+    Supervision reports such a failure to the owner of the destination, so a
+    sender that only races with a replacement can drop the message. Other
+    reasons, such as a malformed address or a broken link, return False.
+    """
+
+    error = message.error_msg()
+
+    return "actor failed" in error or "actor stopped" in error
+
+
+class KnownDestinations:
+    """Actor mesh names whose failed deliveries are expected during replacement.
+
+    Names come from ``actor_mesh_names``. A delivery failure can name either
+    the mesh or one rank of it, so ``matches`` accepts both forms.
+    """
+
+    def __init__(self) -> None:
+        """Start with no names; the owner adds them to ``names``."""
+
+        self.names: set[str] = set()
+
+    def matches(self, message: UndeliverableMessageEnvelope) -> bool:
+        """Return True if the message was addressed to a known mesh or one of its ranks."""
+
+        actor_name = str(message.dest().actor_id.actor_name)
+        destination = str(message.dest())
+
+        return any(
+            actor_name == known_name
+            or actor_name.startswith(f"{known_name}<")
+            or known_name.startswith(f"{actor_name}-")
+            or destination.startswith(f"{known_name}<")
+            or f".{known_name}<" in destination
+            for known_name in self.names
+        )
+
+
+class MeshRebindMixin(Generic[StateT]):
+    """Installs one immutable snapshot of the current training actor meshes."""
+
+    def _initialize_mesh_rebind(
+        self,
+        recoverable_dependencies: frozenset[MeshRole],
+    ) -> None:
+        """Initialize unbound generations and declare dependencies this actor can retry.
+
+        Call once during actor construction. Recoverable dependencies let the
+        actor recognize undeliverable messages from old meshes; they do not
+        trigger replacement or automatically retry an RPC.
+        """
+
+        self._training_meshes: TrainingMeshes[StateT] | None = None
+        self._mesh_rebind_condition = asyncio.Condition()
+        self._mesh_gates = {
+            role: GenerationGate(
+                self._mesh_rebind_condition,
+                lambda role=role: self.mesh_generation(role),
+            )
+            for role in MeshRole
+        }
+        self._recoverable_dependencies = recoverable_dependencies
+        self._recoverable_destinations = KnownDestinations()
+
+    @concurrent_endpoint
+    async def rebind_meshes(
+        self,
+        meshes: TrainingMeshes[StateT],
+    ) -> None:
+        """Apply newer dependency bindings; return only after they are installed.
+
+        Ignore identical or wholly stale snapshots. Reject a snapshot that is
+        newer for one role but older for another. Apply the subclass hook before
+        waking retry waiters, so they see the replacement references. Remember
+        old recoverable names to recognize delayed delivery failures.
+        """
+
+        async with self._mesh_rebind_condition:
+            newer_roles = frozenset(
+                role
+                for role in MeshRole
+                if meshes.generation(role) > self.mesh_generation(role)
+            )
+            stale_roles = frozenset(
+                role
+                for role in MeshRole
+                if meshes.generation(role) < self.mesh_generation(role)
+            )
+
+            if stale_roles:
+                if not newer_roles:
+                    return
+
+                newer_names = ",".join(
+                    role.value for role in MeshRole if role in newer_roles
+                )
+                stale_names = ",".join(
+                    role.value for role in MeshRole if role in stale_roles
+                )
+
+                raise ValueError(
+                    "conflicting training mesh generations: "
+                    f"newer roles {newer_names}; stale roles {stale_names}"
+                )
+
+            if not newer_roles:
+                return
+
+            for role in newer_roles & self._recoverable_dependencies:
+                self._recoverable_destinations.names.update(
+                    await actor_mesh_names(meshes.binding(role).mesh)
+                )
+
+            await self._apply_mesh_rebind(meshes, newer_roles)
+            self._training_meshes = meshes
+            self._mesh_rebind_condition.notify_all()
+
+    def mesh_generation(self, role: MeshRole) -> int:
+        """Return the installed role generation, or -1 before initial binding."""
+
+        return (
+            self._training_meshes.generation(role)
+            if self._training_meshes is not None
+            else -1
+        )
+
+    def _handle_undeliverable_message(
+        self,
+        message: UndeliverableMessageEnvelope,
+    ) -> bool:
+        """Recognize a delivery failure from a recoverable current or old dependency.
+
+        Return True when the destination matches a remembered actor name and
+        log that recovery is pending. Return False for unrelated destinations.
+        This method neither retries the message nor replaces the failed mesh.
+        """
+
+        if not self._recoverable_destinations.matches(message):
+            return False
+
+        logger.warning(
+            "waiting for dependency rebind after undeliverable message "
+            f"destination={message.dest().actor_id.actor_name} "
+            f"error={message.error_msg()}"
+        )
+
+        return True
+
+    def _handle_invalid_reference(
+        self,
+        message: UndeliverableMessageEnvelope,
+    ) -> bool:
+        """Drop a message to an actor that failed or stopped; fail on other reasons.
+
+        A training actor sends only to peer role processes (their actors and
+        RDMA managers) and to client-process actors that outlive the request.
+        So a dead destination is a peer process that the client is replacing,
+        and supervision reports that failure to the client.
+        """
+
+        if not is_dead_destination(message):
+            return False
+
+        logger.warning(
+            "dropped message to a replaced peer "
+            f"destination={message.dest().actor_id.actor_name} "
+            f"error={message.error_msg()}"
+        )
+
+        return True
+
+    async def wait_for_mesh_rebind_or_stop(
+        self,
+        role: MeshRole,
+        *,
+        after: int,
+        stop_event: asyncio.Event,
+    ) -> bool:
+        """Wait for a role generation newer than 'after'; return False on stop_event.
+
+        See ``GenerationGate.wait_newer_or_stop``.
+        """
+
+        return await self._mesh_gates[role].wait_newer_or_stop(
+            after=after, stop_event=stop_event
+        )
+
+    async def wait_for_call_or_mesh_rebind(
+        self,
+        role: MeshRole,
+        call: Awaitable[ResultT],
+        *,
+        after: int,
+        stop_event: asyncio.Event | None = None,
+    ) -> tuple[bool, ResultT | None]:
+        """Await an RPC only while the role still belongs to generation 'after'.
+
+        See ``GenerationGate.call_unless_replaced``.
+        """
+
+        return await self._mesh_gates[role].call_unless_replaced(
+            call, after=after, stop_event=stop_event
+        )
+
+    async def _apply_mesh_rebind(
+        self,
+        meshes: TrainingMeshes[StateT],
+        changed_roles: frozenset[MeshRole],
+    ) -> None:
+        """Install changed-role references before generation counters become visible.
+
+        Subclasses must implement this hook. It runs under the rebind condition
+        lock, so it must not wait for another rebind on this same actor.
+        """
+
+        raise NotImplementedError
