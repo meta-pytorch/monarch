@@ -53,7 +53,8 @@ pub struct EngineSettings {
 }
 
 impl EngineSettings {
-    /// Reject a non-finite noise alpha, and a cohort that is not smaller than the game slots.
+    /// Reject a non-finite noise alpha, a noise epsilon outside `[0, 1]`, and a cohort that is
+    /// not smaller than the game slots.
     pub(crate) fn validate(&self) -> Result<(), StartError> {
         if let Some(noise) = self.root_noise
             && !noise.alpha.is_finite()
@@ -61,6 +62,15 @@ impl EngineSettings {
             return Err(StartError::InvalidSettings(
                 "dirichlet_alpha must be finite".to_owned(),
             ));
+        }
+
+        if let Some(noise) = self.root_noise
+            && !(0.0..=1.0).contains(&noise.epsilon)
+        {
+            return Err(StartError::InvalidSettings(format!(
+                "root noise epsilon {} must be in [0, 1]",
+                noise.epsilon,
+            )));
         }
 
         let game_slots = self

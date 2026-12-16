@@ -20,7 +20,7 @@ name = "actor_mesh_benchmarks"
 path = "benches/main.rs"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = { version = "0.23.1", features = ["alloc"] }
@@ -29,7 +29,7 @@ bitmaps = "3.2.1"
 chrono = { version = "0.4.45", features = ["clock", "serde", "std"], default-features = false }
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 enum-as-inner = "0.7.0"
-erased-serde = "0.4.11"
+erased-serde = "0.4.12"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 hostname = "0.4.2"
 humantime = "2.4.0"
@@ -40,18 +40,18 @@ hyperactor_mesh_macros = { version = "0.0.0", path = "../hyperactor_mesh_macros"
 hyperactor_remote = { version = "0.0.0", path = "../hyperactor_remote" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
 inventory = "0.3.25"
-libc = "0.2.186"
+libc = "0.2.191"
 ndslice = { version = "0.0.0", path = "../ndslice" }
 opentelemetry = "0.31"
-pin-project = "1.1.13"
+pin-project = "1.2.0"
 preempt_rwlock = { version = "0.0.0", path = "../preempt_rwlock" }
 rand = "0.10.3"
 reqwest = { version = "0.13.5", features = ["blocking", "charset", "cookies", "gzip", "http2", "json", "multipart", "rustls", "socks", "stream", "system-proxy"], default-features = false }
 rustls-pemfile = "2.2.0"
 schemars = { version = "1.2.3", features = ["indexmap2"] }
-serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_bytes = "0.11"
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
 strum = { version = "0.28.0", features = ["derive"] }
 tempfile = "3.27.0"
@@ -59,20 +59,20 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 tokio-rustls = { version = "0.26.6", features = ["logging", "ring", "tls12"], default-features = false }
 tokio-util = { version = "0.7.20", features = ["full"] }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 url = "2.5.8"
 urlencoding = "2.1.0"
-uuid = { version = "1.29.1", features = ["rng-getrandom", "serde", "v4", "v5", "v6", "v7", "v8"] }
+uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4", "v5", "v6", "v7", "v8"] }
 wirevalue = { version = "0.0.0", path = "../wirevalue" }
 x509-parser = "0.18.1"
 zbus = { version = "5.19.0", features = ["async-executor", "async-fs", "async-io", "async-lock", "async-process", "async-task", "p2p", "tokio"], default-features = false }
 
 [dev-dependencies]
 buck-resources = "1"
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 criterion = { version = "0.8.2", features = ["async_tokio", "csv_output"] }
-jsonschema = "0.65.0"
+jsonschema = "0.66.0"
 timed_test = { version = "0.0.0", path = "../timed_test" }
 tracing-test = { version = "0.2.6", features = ["no-env-filter"] }
 

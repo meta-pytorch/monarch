@@ -244,6 +244,17 @@ Supervision
 ===========
 Types used for error handling and supervision in actor meshes.
 
+.. autoclass:: SupervisionError
+   :show-inheritance:
+
+   Raised when a supervision failure prevents an endpoint call from completing,
+   for example when the actor's process exits, becomes unresponsive, or is stopped.
+   A Python exception returned to the caller by an endpoint is wrapped in
+   :class:`ActorError`.
+   If a Python exception caused the actor at the root of the supervision failure
+   to die, the ``SupervisionError`` carries that actor's ``ActorError`` as its
+   ``__cause__``.
+
 .. autoclass:: MeshFailure
    :members:
    :undoc-members:

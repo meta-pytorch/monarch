@@ -223,6 +223,10 @@ pub fn mod_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module,
         "monarch_hyperactor.runtime",
     )?)?;
+    monarch_hyperactor::peer_policy::register_python_bindings(&get_or_add_new_module(
+        module,
+        "monarch_hyperactor.peer_policy",
+    )?)?;
     monarch_hyperactor::telemetry::register_python_bindings(&get_or_add_new_module(
         module,
         "monarch_hyperactor.telemetry",
