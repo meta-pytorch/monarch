@@ -18,6 +18,18 @@ application. Game packages (`go/`, `chess/`) sit on top: they implement the
 `Game` interface and own their native engines, presets, and entry points.
 Nothing outside a game package imports it, so a new game is a new package.
 
+### `inference/`: model predictors for search
+
+[`PackedModelPredictor`](inference/predictor.py) turns a trained model into
+the callable that native MCTS calls with packed position batches. A game
+supplies its packed input layout and GPU pipeline as small hooks. On CUDA, the
+predictor captures CUDA graphs for power-of-two batch sizes and for the
+maximum batch size when it is built, so search never waits for a capture.
+[`executor.py`](inference/executor.py) runs all predictor GPU work, including
+graph capture, on one process-wide thread, so a capture never overlaps other
+predictor GPU work. Other threads of the process may still use CUDA during a
+capture.
+
 ### `games/`: the game interface
 
 The shared `Game` interface in [`base.py`](games/base.py): the methods that
