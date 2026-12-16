@@ -6,14 +6,27 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Liveness monitoring for ranked actors.
+//! Multicast liveness monitoring.
 //!
-//! [`MeshMonitor`] mirrors [`hyperactor::ActorMonitor`] but observes a set of
-//! ranked actors rather than a single one, reporting each rank's failure as a
-//! [`MeshFailure`] that names the rank. One monitor actor subscribes to every
-//! member's terminal status and polls active ranks through their status ports.
-//! Tagged terminal notifications update their ranks directly. Slices share
-//! the monitor actor and translate failures into their own ranks.
+//! [`MeshMonitor`] shares one monitor actor across a mesh and its views.
+//! Tagged terminal notifications update their ranks directly. Periodic polls
+//! cast [`StatusMessage::GetStatusOverlay`]; the tree merges the replies by
+//! rank. The monitor checks unresolved ranks with bounded direct requests.
+//!
+//! The design, its invariants (MM-*), and its costs are specified in the
+//! hyperactor-mesh book, "Mesh Monitoring"
+//! (`docs/source/books/hyperactor-mesh-book/src/meshes/mesh-monitoring.md`).
+//!
+//! - **MM-1 (final failures):** the first failure recorded for a rank is final.
+//! - **MM-2 (notifications):** terminal notifications apply while dormant.
+//! - **MM-3 (polling while active):** only active views' ranks are polled.
+//! - **MM-4 (one round):** one poll round at a time, off the actor's handlers.
+//! - **MM-5 (prompt application):** poll results apply as their replies arrive.
+//! - **MM-6 (coverage):** every polled member gets a status each round.
+//! - **MM-7 (rank order):** each view reports failures in its own rank order.
+//! - **MM-8 (sharing):** one monitor actor per mesh per calling actor.
+//! - **MM-9 (detection bound):** an unreachable member fails within one poll
+//!   delay, the cast latency, the cast idle timeout, and the request timeout.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -51,12 +64,19 @@ use hyperactor::config::ACTOR_MONITOR_POLL_INTERVAL;
 use hyperactor::config::ACTOR_MONITOR_REQUEST_TIMEOUT;
 use hyperactor::context;
 use hyperactor::mailbox::Message;
+use hyperactor::mailbox::MessageEnvelope;
 use hyperactor::mailbox::PortReceiver;
+use hyperactor::mailbox::Undeliverable;
+use hyperactor::mailbox::UndeliverableReason;
 use hyperactor::monitor::DEFAULT_INITIAL_DELAY;
 use hyperactor::monitor::MonitorFailure;
 use hyperactor::monitor::MonitorStatus;
 use hyperactor::monitor::SyntheticSupervision;
+use hyperactor::port::ControlPort;
+use hyperactor::proc::ActorStatusOverlay;
 use hyperactor::supervision::ActorSupervisionEvent;
+use hyperactor_cast::cast_actor::CastDestination;
+use hyperactor_config::Flattrs;
 use ndslice::ViewExt as _;
 use ndslice::view::Ranked as _;
 use ndslice::view::Region;
@@ -69,12 +89,18 @@ use uuid::Uuid;
 
 use crate::ActorMeshRef;
 use crate::ValueMesh;
+use crate::actor_mesh::ActorMeshCastDomain;
 use crate::actor_mesh::DataMeshDisplayName;
 use crate::mesh_id::ActorMeshId;
 use crate::resource::RankRepr;
 use crate::supervision::MeshFailure;
 
 const MAX_IN_FLIGHT_STATUS_REQUESTS: usize = 64;
+/// Idle interval before a cast relay flushes a partial status batch.
+const CAST_REDUCER_IDLE_TIMEOUT: Duration = Duration::from_millis(50);
+/// Time without a new status reply after which a cast poll's remaining
+/// members are asked directly.
+const CAST_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Lazily owns one monitor per calling actor for a mesh and its slices.
 pub(crate) struct SharedMeshMonitor {
@@ -97,10 +123,10 @@ impl SharedMeshMonitor {
     }
 
     /// Observe these actors through the caller's shared monitor.
-    pub(crate) fn view<A: Referable>(
+    pub(crate) fn view(
         &self,
         cx: &impl context::Actor,
-        actors: &ValueMesh<ActorRef<A>>,
+        domain: &ActorMeshCastDomain,
     ) -> Arc<MeshMonitor> {
         let mut entry = self.monitor.entry(cx).or_insert_with(|| SharedMonitor {
             root: MonitorRoot::spawn(cx, self.region.clone()),
@@ -108,16 +134,16 @@ impl SharedMeshMonitor {
         });
         let monitor = entry.get_mut();
         let root = Arc::clone(&monitor.root);
-        if actors.region() == &self.region {
+        if domain.region() == &self.region {
             return monitor
                 .whole_mesh
                 .get_or_insert_with(|| {
-                    Arc::new(MeshMonitor::view(cx, root, monitored_actors(actors), false))
+                    Arc::new(MeshMonitor::view(cx, root, domain.unmaterialized(), false))
                 })
                 .clone();
         }
         drop(entry);
-        Arc::new(MeshMonitor::view(cx, root, monitored_actors(actors), false))
+        Arc::new(MeshMonitor::view(cx, root, domain.unmaterialized(), false))
     }
 }
 
@@ -190,7 +216,7 @@ impl Drop for MonitorRoot {
 /// One view's part in its monitor actor's polls.
 #[derive(Debug)]
 struct MonitorView {
-    actors: ValueMesh<ActorAddr>,
+    domain: ActorMeshCastDomain,
     /// Each of the view's ranks in its mesh's region.
     root_ranks: Vec<usize>,
     /// The view polls while this is nonzero; persistent views hold one
@@ -237,7 +263,7 @@ impl MeshMonitor {
     /// `actors` holds the actor addresses in the mesh's region, so each rank
     /// reports failures under the same rank it holds in the mesh.
     pub fn spawn_persistent(cx: &impl context::Actor, actors: ValueMesh<ActorAddr>) -> Self {
-        Self::spawn(cx, actors, true)
+        Self::spawn(cx, domain_for(actors), true)
     }
 
     /// Monitor each of `actors`, starting dormant, in one monitor actor
@@ -247,28 +273,33 @@ impl MeshMonitor {
     /// polls status only while active: while a [`MeshMonitorActivation`] from
     /// [`Self::activate`] is live.
     pub fn spawn_dormant(cx: &impl context::Actor, actors: ValueMesh<ActorAddr>) -> Self {
-        Self::spawn(cx, actors, false)
+        Self::spawn(cx, domain_for(actors), false)
     }
 
-    fn spawn(cx: &impl context::Actor, actors: ValueMesh<ActorAddr>, persistent: bool) -> Self {
-        let root = MonitorRoot::spawn(cx, actors.region().clone());
-        Self::view(cx, root, actors, persistent)
+    /// Monitor the members of `domain` in a new monitor actor.
+    pub(crate) fn spawn(
+        cx: &impl context::Actor,
+        domain: ActorMeshCastDomain,
+        persistent: bool,
+    ) -> Self {
+        let root = MonitorRoot::spawn(cx, domain.region().clone());
+        Self::view(cx, root, domain, persistent)
     }
 
     /// A view of `root`'s mesh over a region within that mesh.
     fn view(
         cx: &impl context::Actor,
         root: Arc<MonitorRoot>,
-        actors: ValueMesh<ActorAddr>,
+        domain: ActorMeshCastDomain,
         persistent: bool,
     ) -> Self {
         let root_ranks = root
             .region
-            .remap(actors.region())
+            .remap(domain.region())
             .expect("a view's members lie in its mesh's region")
             .collect();
         let view = Arc::new(MonitorView {
-            actors,
+            domain,
             root_ranks,
             activations: AtomicUsize::new(usize::from(persistent)),
         });
@@ -324,7 +355,7 @@ impl MeshMonitor {
 
     /// Return the monitored region.
     pub fn region(&self) -> &Region {
-        self.view.actors.region()
+        self.view.domain.region()
     }
 
     /// Return the latest observed status for `rank`.
@@ -356,9 +387,11 @@ impl MeshMonitor {
             .unwrap_or_else(|| MonitorFailure::MonitorStopped {
                 actor_id: self
                     .view
-                    .actors
+                    .domain
+                    .destinations()
                     .get(rank)
                     .expect("the rank lies in the view")
+                    .actor()
                     .clone(),
             })
     }
@@ -555,12 +588,21 @@ fn monitor_failure_to_actor_status(failure: &MonitorFailure) -> ActorStatus {
     }
 }
 
+/// The cast domain for a standalone monitor constructed from actor addresses.
+fn domain_for(actors: ValueMesh<ActorAddr>) -> ActorMeshCastDomain {
+    let region = actors.region().clone();
+    ActorMeshCastDomain::new(Arc::new(
+        CastDestination::mesh(region, actors.values().collect())
+            .expect("actor addresses from a dense mesh preserve cardinality"),
+    ))
+}
+
 /// Watches the members of a mesh for one or more [`MeshMonitor`] views.
 #[derive(Debug)]
 struct MeshMonitorActor {
     num_ranks: usize,
     subscribed: HashMap<usize, ActorAddr>,
-    views: Vec<Weak<MonitorView>>,
+    views: Vec<RegisteredView>,
     /// Each member's status. A failure is final.
     statuses: watch::Sender<MeshStatuses>,
     subscription_nonce: Uuid,
@@ -570,6 +612,14 @@ struct MeshMonitorActor {
     poll_interval: Duration,
     /// How long a member is asked directly for its status before it fails.
     request_timeout: Duration,
+}
+
+/// A view, and this actor's copy of its cast domain, which keeps the routing
+/// handle that this actor's polls of the view materialize.
+#[derive(Debug)]
+struct RegisteredView {
+    view: Weak<MonitorView>,
+    domain: ActorMeshCastDomain,
 }
 
 /// Registers a new view; the actor forgets it once it drops.
@@ -592,6 +642,19 @@ enum MeshMonitorPollProgress {
         applied: oneshot::Sender<()>,
     },
     Finished,
+}
+
+/// One poll target: a cast domain, and its ranks in the mesh's region.
+struct PollTarget {
+    domain: ActorMeshCastDomain,
+    root_ranks: Vec<usize>,
+}
+
+/// One target member's slot in a cast poll.
+struct CastPollRank {
+    root_rank: usize,
+    actor: ActorAddr,
+    answered: bool,
 }
 
 /// A member's answer to one poll.
@@ -626,6 +689,21 @@ impl Actor for MeshMonitorActor {
         }
         Ok(())
     }
+    async fn handle_undeliverable_message(
+        &mut self,
+        _cx: &Instance<Self>,
+        reason: UndeliverableReason,
+        undeliverable: Undeliverable<MessageEnvelope>,
+    ) -> Result<(), anyhow::Error> {
+        // A status cast that cannot reach a member leaves it to the direct
+        // requests that follow each poll.
+        tracing::debug!(
+            dest = ?undeliverable.as_message().map(MessageEnvelope::dest),
+            %reason,
+            "mesh monitor: status cast undeliverable",
+        );
+        Ok(())
+    }
 }
 
 impl Drop for MeshMonitorActor {
@@ -645,7 +723,12 @@ impl Handler<MeshMonitorRegister> for MeshMonitorActor {
     ) -> anyhow::Result<()> {
         if let Some(scope) = view.upgrade() {
             let subscriber = cx.port::<TerminalStatus>().bind();
-            for (&rank, actor) in scope.root_ranks.iter().zip(scope.actors.values()) {
+            for (&rank, destination) in scope
+                .root_ranks
+                .iter()
+                .zip(scope.domain.destinations().values())
+            {
+                let actor = destination.actor();
                 let subscription_id = self.subscription_id(rank);
                 if let Entry::Vacant(entry) = self.subscribed.entry(rank) {
                     entry.insert(actor.clone());
@@ -664,7 +747,10 @@ impl Handler<MeshMonitorRegister> for MeshMonitorActor {
                     );
                 }
             }
-            self.views.push(view);
+            self.views.push(RegisteredView {
+                view,
+                domain: scope.domain.unmaterialized(),
+            });
         }
         self.reconcile(cx);
         Ok(())
@@ -736,20 +822,47 @@ impl MeshMonitorActor {
         Uuid::from_u128(self.subscription_nonce.as_u128() ^ rank as u128)
     }
 
-    /// The union of the ranks covered by active views.
-    fn poll_ranks(&mut self) -> Vec<usize> {
-        self.views.retain(|view| view.strong_count() > 0);
-        let num_ranks = self.num_ranks;
-        let mut ranks = HashSet::new();
-        for view in self.views.iter().filter_map(Weak::upgrade) {
-            if view.is_active() {
-                if view.root_ranks.len() == num_ranks {
-                    return (0..num_ranks).collect();
-                }
-                ranks.extend(view.root_ranks.iter().copied());
+    /// The live views with this actor's copies of their domains, forgetting
+    /// dropped views.
+    fn live_views(&mut self) -> Vec<(Arc<MonitorView>, ActorMeshCastDomain)> {
+        self.views
+            .retain(|registered| registered.view.strong_count() > 0);
+        self.views
+            .iter()
+            .filter_map(|registered| Some((registered.view.upgrade()?, registered.domain.clone())))
+            .collect()
+    }
+
+    /// The targets of a poll of the active views: the whole mesh if an active
+    /// view covers it, otherwise each active view's own domain.
+    fn poll_targets(&mut self) -> Vec<PollTarget> {
+        let active: Vec<_> = self
+            .live_views()
+            .into_iter()
+            .filter(|(view, _)| view.is_active())
+            .collect();
+        if let Some((view, domain)) = active
+            .iter()
+            .find(|(view, _)| view.root_ranks.len() == self.num_ranks)
+        {
+            return vec![PollTarget {
+                domain: domain.clone(),
+                root_ranks: view.root_ranks.clone(),
+            }];
+        }
+        let mut targets: Vec<PollTarget> = Vec::new();
+        for (view, domain) in active {
+            if targets
+                .iter()
+                .all(|target| target.domain.id() != domain.id())
+            {
+                targets.push(PollTarget {
+                    domain,
+                    root_ranks: view.root_ranks.clone(),
+                });
             }
         }
-        ranks.into_iter().collect()
+        targets
     }
 
     /// Poll the active views if a poll is due, and schedule the next one.
@@ -758,14 +871,19 @@ impl MeshMonitorActor {
         if self.poll_task.is_some() || self.poll_after.is_some_and(|deadline| now < deadline) {
             return;
         }
-        let mut ranks = self.poll_ranks();
+        let mut targets = self.poll_targets();
         let statuses = self.statuses.borrow();
-        ranks.retain(|&rank| statuses.failure(rank).is_none());
+        targets.retain(|target| {
+            target
+                .root_ranks
+                .iter()
+                .any(|&rank| statuses.failure(rank).is_none())
+        });
         drop(statuses);
-        match (self.poll_after, ranks.is_empty()) {
+        match (self.poll_after, targets.is_empty()) {
             (_, true) => self.poll_after = None,
             (None, false) => self.schedule(cx, now + DEFAULT_INITIAL_DELAY),
-            (Some(_), false) => self.start_poll(cx, ranks),
+            (Some(_), false) => self.start_poll(cx, targets),
         }
     }
 
@@ -778,15 +896,12 @@ impl MeshMonitorActor {
         );
     }
 
-    fn start_poll(&mut self, cx: &Context<'_, Self>, ranks: Vec<usize>) {
+    fn start_poll(&mut self, cx: &Context<'_, Self>, targets: Vec<PollTarget>) {
         let this = cx.clone_for_py();
-        let requests: Vec<_> = ranks
-            .into_iter()
-            .map(|rank| (rank, self.subscribed[&rank].clone()))
-            .collect();
+        let statuses = self.statuses.subscribe();
         let timeout = self.request_timeout;
         self.poll_task = Some(tokio::spawn(async move {
-            if poll_direct(&this, requests.into_iter(), timeout).await {
+            if poll_by_cast(&this, statuses, targets, timeout).await {
                 this.port::<MeshMonitorPollProgress>()
                     .post(&this, MeshMonitorPollProgress::Finished);
             }
@@ -810,6 +925,142 @@ impl MeshMonitorActor {
             // need to wake when a new rank fails.
             notify
         });
+    }
+}
+
+/// Poll each target by cast, then ask the members that no cast reply
+/// covered directly. Returns false once the monitor actor has stopped.
+async fn poll_by_cast(
+    cx: &Instance<MeshMonitorActor>,
+    statuses: watch::Receiver<MeshStatuses>,
+    targets: Vec<PollTarget>,
+    timeout: Duration,
+) -> bool {
+    let mut casts: stream::FuturesUnordered<_> = targets
+        .iter()
+        .map(|target| cast_poll(cx, &statuses, target, timeout))
+        .collect();
+    let mut answered = HashSet::new();
+    let mut unanswered = HashMap::new();
+    while let Some(outcome) = casts.next().await {
+        let Some(outcome) = outcome else {
+            return false;
+        };
+        answered.extend(outcome.answered);
+        unanswered.extend(outcome.unanswered);
+    }
+    let missing: Vec<_> = {
+        let statuses = statuses.borrow();
+        unanswered
+            .into_iter()
+            .filter(|(rank, _)| !answered.contains(rank) && statuses.failure(*rank).is_none())
+            .collect()
+    };
+    poll_direct(cx, missing.into_iter(), timeout).await
+}
+
+/// The ranks one cast poll resolved, and those it left for direct requests.
+struct CastPollOutcome {
+    answered: Vec<usize>,
+    unanswered: Vec<(usize, ActorAddr)>,
+}
+
+fn cast_actor(domain: &ActorMeshCastDomain, rank: usize) -> &ActorAddr {
+    domain
+        .destinations()
+        .get(rank)
+        .expect("the rank lies in the mesh")
+        .actor()
+}
+
+/// Cast a status request to `target` and publish each reduced reply as it
+/// arrives. Already-failed ranks get no slot, so their replies are dropped.
+/// Returns `None` once the monitor actor has stopped.
+async fn cast_poll(
+    cx: &Instance<MeshMonitorActor>,
+    statuses: &watch::Receiver<MeshStatuses>,
+    target: &PollTarget,
+    timeout: Duration,
+) -> Option<CastPollOutcome> {
+    let mut ranks: Vec<_> = {
+        let statuses = statuses.borrow();
+        target
+            .root_ranks
+            .iter()
+            .enumerate()
+            .map(|(rank, &root_rank)| {
+                statuses.failure(root_rank).is_none().then(|| CastPollRank {
+                    root_rank,
+                    actor: cast_actor(&target.domain, rank).clone(),
+                    answered: false,
+                })
+            })
+            .collect()
+    };
+    let mut missing = ranks.iter().flatten().count();
+    if missing > 0 {
+        let (reply, mut replies) = context::Mailbox::mailbox(cx).open_port::<ActorStatusOverlay>();
+        cast_status(
+            cx,
+            &target.domain,
+            StatusMessage::get_status_overlay(
+                reply.bind(),
+                CAST_REDUCER_IDLE_TIMEOUT,
+                CAST_IDLE_TIMEOUT * 2,
+            ),
+        );
+        let mut idle_deadline = Instant::now() + CAST_IDLE_TIMEOUT;
+        while missing > 0
+            && let Ok(Ok(overlay)) = tokio::time::timeout_at(idle_deadline, replies.recv()).await
+        {
+            let mut batch = Vec::new();
+            for (range, status) in overlay.runs() {
+                let Some(slots) = ranks.get_mut(range.clone()) else {
+                    tracing::warn!(?range, "dropping status replies outside the cast domain");
+                    continue;
+                };
+                for rank in slots.iter_mut().flatten().filter(|rank| !rank.answered) {
+                    rank.answered = true;
+                    batch.push((
+                        rank.root_rank,
+                        poll_status(
+                            rank.actor.clone(),
+                            PollOutcome::Status(status.clone()),
+                            timeout,
+                        ),
+                    ));
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            missing -= batch.len();
+            idle_deadline = Instant::now() + CAST_IDLE_TIMEOUT;
+            if !publish_poll_results(cx, batch).await {
+                return None;
+            }
+        }
+    }
+    let (answered, unanswered) = ranks
+        .into_iter()
+        .flatten()
+        .partition::<Vec<_>, _>(|rank| rank.answered);
+    Some(CastPollOutcome {
+        answered: answered.into_iter().map(|rank| rank.root_rank).collect(),
+        unanswered: unanswered
+            .into_iter()
+            .map(|rank| (rank.root_rank, rank.actor))
+            .collect(),
+    })
+}
+
+/// Cast `message` to the status port of each member of `domain`.
+fn cast_status(cx: &impl context::Actor, domain: &ActorMeshCastDomain, message: StatusMessage) {
+    let cast = domain
+        .ensure_materialized(cx, &Flattrs::new())
+        .and_then(|domain| domain.cast_control(cx, Flattrs::new(), ControlPort::Status, message));
+    if let Err(error) = cast {
+        tracing::warn!(%error, "mesh monitor: status cast failed");
     }
 }
 
@@ -1021,6 +1272,11 @@ mod tests {
     #[tokio::test]
     async fn test_mesh_monitor_is_one_actor() {
         let proc = Proc::isolated();
+        proc.spawn_bound_with_uid(
+            Uid::singleton(Label::strip(CAST_ACTOR_NAME)),
+            CastActor::default(),
+        )
+        .expect("isolated test proc should spawn its CastActor");
         let client = proc.client("client");
         let targets: Vec<_> = (0..8)
             .map(|rank| client.spawn_with_label(&format!("rank{rank}"), testactor::TestActor))
@@ -1058,6 +1314,69 @@ mod tests {
         assert_eq!(failure.crashed_ranks, vec![5]);
     }
 
+    #[tokio::test]
+    async fn test_mesh_monitor_falls_back_for_missing_cast_subtree() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(
+            crate::config::MAX_CAST_FANOUT,
+            hyperactor_config::NonZeroUsize::MIN,
+        );
+        let client_proc = Proc::direct(
+            hyperactor::channel::ChannelTransport::Unix.any(),
+            "client".into(),
+        )
+        .unwrap();
+        let client = client_proc.client("client");
+        let procs: Vec<_> = (0..4)
+            .map(|rank| {
+                Proc::direct(
+                    hyperactor::channel::ChannelTransport::Unix.any(),
+                    format!("worker_{rank}"),
+                )
+                .unwrap()
+            })
+            .collect();
+        let targets: Vec<_> = procs
+            .iter()
+            .map(|proc| proc.spawn(testactor::TestActor))
+            .collect();
+        let actors = ValueMesh::new(
+            extent!(replicas = 4).into(),
+            targets
+                .iter()
+                .map(|actor| actor.actor_addr().clone())
+                .collect(),
+        )
+        .unwrap();
+        // The worker procs have no CastActor, so a routed subtree cannot reply.
+        let monitor = MeshMonitor::spawn_persistent(&client, actors);
+        let mut saw_cast_reply_before_fallback = false;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while (0..4).any(|rank| monitor.status(rank) == Some(ActorStatus::Unknown)) {
+                saw_cast_reply_before_fallback |= monitor.status(0) != Some(ActorStatus::Unknown)
+                    && (1..4).all(|rank| monitor.status(rank) == Some(ActorStatus::Unknown));
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("direct queries should recover the missing cast replies");
+        // The sender delivers rank 0 itself, so its reply arrives at once,
+        // while the other ranks wait out the cast idle timeout.
+        assert!(
+            saw_cast_reply_before_fallback,
+            "the delivered rank's status should be applied before the fallback"
+        );
+        targets[2].drain_and_stop("rank complete").unwrap();
+        let failure = tokio::time::timeout(Duration::from_secs(10), &monitor)
+            .await
+            .expect("direct fallback should observe the stopped rank");
+        assert_eq!(failure.crashed_ranks, vec![2]);
+        assert!(matches!(
+            monitor.status(2),
+            Some(ActorStatus::Stopped(ref reason)) if reason == "rank complete"
+        ));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn test_first_shared_view_observes_only_selected_ranks() {
         let proc = Proc::isolated();
@@ -1071,7 +1390,7 @@ mod tests {
             vec![selected.bind::<testactor::TestActor>()],
         )
         .unwrap();
-        let view = monitor.view(&client, &slice);
+        let view = monitor.view(&client, &domain_for(monitored_actors(&slice)));
         let _activation = view.activate(&client);
         tokio::time::timeout(DEFAULT_INITIAL_DELAY + Duration::from_secs(2), async {
             while view.status(0) == Some(ActorStatus::Unknown) {
@@ -1165,6 +1484,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn test_mesh_monitor_skips_unreachable_rank_after_failure() {
         let proc = Proc::isolated();
+        proc.spawn_bound_with_uid(
+            Uid::singleton(Label::strip(CAST_ACTOR_NAME)),
+            CastActor::default(),
+        )
+        .expect("isolated test proc should spawn its CastActor");
         let client = proc.client("client");
         let reachable = client.spawn_with_label("reachable", testactor::TestActor);
         let other_proc = Proc::isolated();

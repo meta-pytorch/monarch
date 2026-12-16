@@ -82,6 +82,7 @@ use hyperactor::ordering::SeqInfo;
 use hyperactor::ordering::SeqKey;
 use hyperactor::port::ControlPort;
 use hyperactor::port::Port;
+use hyperactor::proc::StatusOverlayRank;
 use hyperactor::value_mesh::ValueMesh;
 use hyperactor_config::Flattrs;
 use hyperactor_config::NonZeroUsize as ConfigNonZeroUsize;
@@ -356,9 +357,9 @@ impl CastDomainRef {
     /// and outside the destination's work queue, so a busy destination's
     /// runtime still handles it.
     ///
-    /// Reply ports in `message` are not split: each destination replies
-    /// directly to the port's owner. A [`hyperactor::PortRef`] therefore
-    /// receives one reply per destination. A [`hyperactor::OncePortRef`] made
+    /// An idle-flush reply port with a reducer can aggregate replies up the
+    /// tree. For plain reply ports, each destination replies directly to the
+    /// port's owner. A [`hyperactor::OncePortRef`] made
     /// by opening a one-shot port receives only the first reply; to receive
     /// one from every destination, attest it over a port that accepts many,
     /// with [`hyperactor::OncePortRef::attest_reducible`] and no reducer.
@@ -759,14 +760,8 @@ impl CastDestination {
         return_undeliverable: bool,
     ) -> Result<()> {
         let mut data = wirevalue::Any::<wirevalue::encoding::Multipart>::serialize(&message)?;
-        split_ports(
-            cx,
-            &mut data,
-            SplitFanout {
-                peer_count: 1,
-                num_destinations: 1,
-            },
-        )?;
+        split_idle_flush_ports(cx, &mut data, 1)?;
+        split_handler_ports(cx, &mut data, 1)?;
         deliver_to_destination(
             cx,
             CastDelivery {
@@ -1075,24 +1070,15 @@ impl Handler<CreateCastDomain> for CastActor {
     }
 }
 
-/// Fanout counts used to configure reducers for one cast subtree.
-#[derive(Debug, Clone, Copy)]
-struct SplitFanout {
-    /// Number of immediate reply sources: children and root deliveries.
-    peer_count: usize,
-    /// Total number of destinations covered by this subtree.
-    num_destinations: usize,
-}
-
 /// Rewrite reply port parts in the serialized message so that downstream
 /// actors reply through local proxy ports on the current sender or CastActor
 /// instead of directly to the original sender. Each proxy port reduces replies
 /// from child subtrees plus root deliveries, forming a reduction tree
 /// that mirrors the cast tree.
-fn split_ports(
+fn split_handler_ports(
     cx: &impl context::Actor,
     data: &mut wirevalue::Any<wirevalue::encoding::Multipart>,
-    fanout: SplitFanout,
+    peer_count: usize,
 ) -> Result<()> {
     data.visit_multipart_parts_mut::<PortRefRepr, anyhow::Error>(|port| {
         if port.unsplit() {
@@ -1115,15 +1101,40 @@ fn split_ports(
         Ok(())
     })?;
 
+    data.visit_multipart_parts_mut::<OncePortRefRepr, anyhow::Error>(|port| {
+        if port.unsplit() || port.reducer_spec().is_none() {
+            // OncePorts without reducers cannot be split. Pass through as-is.
+            // Using the port more than once will cause a delivery error downstream.
+            return Ok(());
+        }
+
+        let split = port.split(cx, peer_count)?;
+
+        #[cfg(test)]
+        {
+            tests::collect_split_port(port.port_addr(), &split);
+        }
+
+        port.update_port_addr(split);
+        Ok(())
+    })?;
+
+    Ok(())
+}
+
+/// Split ports that explicitly request idle-flush reduction.
+fn split_idle_flush_ports(
+    cx: &impl context::Actor,
+    data: &mut wirevalue::Any<wirevalue::encoding::Multipart>,
+    num_destinations: usize,
+) -> Result<()> {
     data.visit_multipart_parts_mut::<IdleFlushPortRefRepr, anyhow::Error>(|port| {
         if port.unsplit() || port.reducer_spec().is_none() {
             return Ok(());
         }
 
         let opts = port.reducer_opts();
-
-        let expected = fanout
-            .num_destinations
+        let expected = num_destinations
             .checked_mul(opts.expected_updates_per_destination.get())
             .and_then(ConfigNonZeroUsize::new)
             .ok_or_else(|| {
@@ -1142,33 +1153,11 @@ fn split_ports(
         )?;
 
         #[cfg(test)]
-        {
-            tests::collect_split_port(port.port_addr(), &split);
-        }
+        tests::collect_split_port(port.port_addr(), &split);
 
         port.update_port_addr(split);
         Ok(())
-    })?;
-
-    data.visit_multipart_parts_mut::<OncePortRefRepr, anyhow::Error>(|port| {
-        if port.unsplit() || port.reducer_spec().is_none() {
-            // OncePorts without reducers cannot be split. Pass through as-is.
-            // Using the port more than once will cause a delivery error downstream.
-            return Ok(());
-        }
-
-        let split = port.split(cx, fanout.peer_count)?;
-
-        #[cfg(test)]
-        {
-            tests::collect_split_port(port.port_addr(), &split);
-        }
-
-        port.update_port_addr(split);
-        Ok(())
-    })?;
-
-    Ok(())
+    })
 }
 
 /// Test-only forwarding path metadata.
@@ -1373,6 +1362,12 @@ fn deliver_to_destination(
             Ok(())
         },
     )?;
+    if matches!(delivery.port, DeliveryPort::Control(ControlPort::Status)) {
+        data.visit_multipart_parts_mut::<StatusOverlayRank, anyhow::Error>(|status_rank| {
+            status_rank.0 = Some(rank);
+            Ok(())
+        })?;
+    }
 
     let mut headers = delivery.headers;
     headers.set(CAST_POINT, destination.point_in_domain.clone());
@@ -1444,18 +1439,14 @@ impl CastTree {
             "cast subtree must cover every local destination"
         );
 
-        // Split reply ports so that child subtrees reply through this subtree's
-        // local proxy ports instead of directly to the original sender. A
-        // control message's replies go directly to the original sender.
+        // Idle-flush ports opt into reduction for both message targets.
         let mut data = message.data.clone();
+        split_idle_flush_ports(cx, &mut data, message.target.region().num_ranks())?;
         if let CastTarget::Handler { .. } = message.target {
-            split_ports(
+            split_handler_ports(
                 cx,
                 &mut data,
-                SplitFanout {
-                    peer_count: self.root_node.destinations.len() + self.children.len(),
-                    num_destinations: message.target.region().num_ranks(),
-                },
+                self.root_node.destinations.len() + self.children.len(),
             )?;
         }
 
@@ -3576,6 +3567,44 @@ mod tests {
     }
 
     #[async_timed_test(timeout_secs = 30)]
+    async fn test_control_cast_reduces_status_replies() {
+        let fixture = ControlCastFixture::new();
+        fixture.stop_receiver(1).await;
+        let (reply, mut replies) = context::Mailbox::mailbox(&fixture.client).open_port();
+        fixture.cast_control(
+            ControlPort::Status,
+            hyperactor::StatusMessage::get_status_overlay(
+                reply.bind(),
+                Duration::from_secs(3),
+                Duration::from_secs(8),
+            ),
+        );
+        let overlay = recv_each(&mut replies, 1)
+            .await
+            .pop()
+            .expect("one reduced status reply");
+        let statuses = overlay
+            .runs()
+            .flat_map(|(range, status)| range.clone().map(move |rank| (rank, status)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3],
+            "one batch should contain the statuses from both worker procs"
+        );
+        for (rank, status) in statuses {
+            assert_eq!(
+                status
+                    .as_ref()
+                    .expect("every receiver is known")
+                    .is_terminal(),
+                rank == 1,
+                "the stopped actor should be reported at rank 1"
+            );
+        }
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
     async fn test_control_cast_introspects_every_actor() {
         let fixture = ControlCastFixture::new();
         let (reply, mut results) =
@@ -4162,7 +4191,7 @@ mod tests {
 
     // -- Port splitting test infrastructure --
     //
-    // The `split_ports` function records (original, split, deliver_here) edges into a
+    // Port splitting records (original, split, deliver_here) edges into a
     // global vec under `#[cfg(test)]`. After a cast we reconstruct
     // the split-port tree and verify it mirrors the cast tree.
 

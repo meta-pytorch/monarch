@@ -878,7 +878,7 @@ impl<A: Referable> DataActorMeshRef<A> {
 
     /// Observe this ref's region using the caller's shared monitor.
     fn shared_monitor(&self, cx: &impl context::Actor) -> Arc<MeshMonitor> {
-        self.monitor.view(cx, &self.members)
+        self.monitor.view(cx, &self.cast_domain)
     }
 
     /// Record a sent message in telemetry.
@@ -1269,11 +1269,18 @@ impl<A: Referable> ActorMeshRef<A> {
 
     /// Create a new, independent monitor over every rank.
     pub fn monitor(&self, cx: &impl context::Actor) -> MeshMonitor {
-        match self {
-            Self::Managed(_) => MeshMonitor::spawn_persistent(cx, monitored_actors(self))
-                .with_mesh_id(self.id().clone()),
-            Self::Data(data) => data.monitor(cx),
-        }
+        let display_names = match self {
+            Self::Managed(_) => None,
+            Self::Data(data) => data.member_display_names(),
+        };
+        let domain = match self {
+            Self::Managed(managed) => managed.cast_domain.unmaterialized(),
+            Self::Data(data) => data.cast_domain.unmaterialized(),
+        };
+        MeshMonitor::spawn(cx, domain, true)
+            .with_mesh_id(self.id().clone())
+            .with_display_names(display_names)
+            .expect("display names must share the monitored region")
     }
 }
 
@@ -1493,7 +1500,7 @@ fn default_cast_tiling_policy() -> TilingPolicy {
 }
 
 #[derive(Clone)]
-struct ActorMeshCastDomain {
+pub(crate) struct ActorMeshCastDomain {
     id: CastDomainId,
     destinations: Arc<ValueMesh<CastDestination>>,
     tiling_policy: TilingPolicy,
@@ -1511,7 +1518,7 @@ impl std::fmt::Debug for ActorMeshCastDomain {
 }
 
 impl ActorMeshCastDomain {
-    fn new(destinations: Arc<ValueMesh<CastDestination>>) -> Self {
+    pub(crate) fn new(destinations: Arc<ValueMesh<CastDestination>>) -> Self {
         Self::derived(destinations, default_cast_tiling_policy())
     }
 
@@ -1602,7 +1609,7 @@ impl ActorMeshCastDomain {
         ValueMesh::new(self.destinations.region().clone(), nodes).map_err(Into::into)
     }
 
-    fn ensure_materialized(
+    pub(crate) fn ensure_materialized(
         &self,
         cx: &impl context::Actor,
         headers: &Flattrs,
@@ -1622,7 +1629,7 @@ impl ActorMeshCastDomain {
         Ok(cast_domain)
     }
 
-    fn cast<M: RemoteMessage>(
+    pub(crate) fn cast<M: RemoteMessage>(
         &self,
         cx: &impl context::Actor,
         headers: Flattrs,
@@ -1640,8 +1647,33 @@ impl ActorMeshCastDomain {
             .cast_with_return_undeliverable(cx, headers, message, return_undeliverable)
     }
 
-    fn region(&self) -> &Region {
+    pub(crate) fn region(&self) -> &Region {
         self.destinations.region()
+    }
+
+    /// A copy of this domain without its senders' routing handles, which the
+    /// copy materializes anew.
+    ///
+    /// A monitor holds such a copy: a copy shares the original's actor-local
+    /// handle slot, and dropping the last reference to that slot locks the
+    /// actor-local storage, which a monitor stored in actor-local storage may
+    /// already hold.
+    pub(crate) fn unmaterialized(&self) -> Self {
+        Self::with_config(
+            self.id.clone(),
+            self.destinations.clone(),
+            self.tiling_policy,
+        )
+    }
+
+    /// Each member's routing destination, by rank.
+    pub(crate) fn destinations(&self) -> &ValueMesh<CastDestination> {
+        &self.destinations
+    }
+
+    /// The domain's identifier.
+    pub(crate) fn id(&self) -> &CastDomainId {
+        &self.id
     }
 }
 
@@ -2892,6 +2924,11 @@ mod tests {
     #[tokio::test]
     async fn test_data_overlapping_slices_share_mesh_monitor() {
         let proc = Proc::isolated();
+        proc.spawn_bound_with_uid(
+            hyperactor::Uid::singleton(Label::strip(hyperactor_cast::cast_actor::CAST_ACTOR_NAME)),
+            hyperactor_cast::cast_actor::CastActor::default(),
+        )
+        .expect("isolated test proc should spawn its CastActor");
         let sender = proc.actor_instance::<()>("sender").unwrap();
         sender.instance.bind::<()>();
         let targets: Vec<_> = (0..3)
