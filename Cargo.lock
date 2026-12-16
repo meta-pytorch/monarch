@@ -5596,6 +5596,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "monarch_self_play_rl_mcts_py"
+version = "0.0.0"
+dependencies = [
+ "monarch_self_play_rl_mcts",
+ "monarch_self_play_rl_mcts_engine",
+ "pyo3",
+ "pyo3-async-runtimes",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "monarch_telemetry_schema"
 version = "0.0.0"
 dependencies = [
