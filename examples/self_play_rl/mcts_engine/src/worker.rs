@@ -19,6 +19,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::SyncSender;
 use std::sync::mpsc::TryRecvError;
 use std::sync::mpsc::TrySendError;
+use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -42,11 +43,13 @@ use crate::StreamError;
 use crate::admission::CohortAdmission;
 use crate::inference::InferenceRequest;
 use crate::inference::InferenceResponse;
+use crate::snapshot::RestoredWorker;
+use crate::snapshot::WorkerSnapshotRequest;
 
 const STREAM_WORKER_PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Longest time an idle worker blocks for predictions before rechecking shutdown
-/// and cohort admission, which arrive on no shared channel.
+/// Longest time an idle worker blocks for predictions before rechecking shutdown,
+/// snapshot requests, and cohort admission, which arrive on no shared channel.
 const STREAM_WORKER_IDLE_WAIT: Duration = Duration::from_millis(1);
 
 /// A searched position, the action played from it, and its policy target, awaiting the game outcome.
@@ -290,6 +293,7 @@ where
     pub(crate) admission: Arc<Mutex<CohortAdmission<Game::Predictor>>>,
     pub(crate) request_tx: SyncSender<InferenceRequest<Game>>,
     pub(crate) response_rx: Receiver<Result<Vec<InferenceResponse<Game>>, StreamError>>,
+    pub(crate) snapshot_request_rx: Receiver<WorkerSnapshotRequest>,
     /// Batches and errors for the producer. A send blocks while the channel is full;
     /// the producer drops its receiver when it stops, which ends the send.
     pub(crate) output_tx: SyncSender<Result<WorkerReport<Game::Example>, StreamError>>,
@@ -312,6 +316,7 @@ where
     admission: Arc<Mutex<CohortAdmission<Game::Predictor>>>,
     request_tx: SyncSender<InferenceRequest<Game>>,
     response_rx: Receiver<Result<Vec<InferenceResponse<Game>>, StreamError>>,
+    snapshot_request_rx: Receiver<WorkerSnapshotRequest>,
     output_tx: SyncSender<Result<WorkerReport<Game::Example>, StreamError>>,
     shutdown: Arc<AtomicBool>,
     game_capacity: usize,
@@ -337,14 +342,16 @@ impl<Game> Worker<Game>
 where
     Game: SelfPlayGame,
 {
-    /// Create a worker with no games.
-    pub(crate) fn new(config: WorkerConfig<Game>) -> Self {
+    /// Create a worker with no games, or resume the games of `restored`, which reseeds the worker
+    /// and counts one more restart.
+    pub(crate) fn new(config: WorkerConfig<Game>, restored: Option<RestoredWorker<Game>>) -> Self {
         let WorkerConfig {
             game,
             worker_index,
             admission,
             request_tx,
             response_rx,
+            snapshot_request_rx,
             output_tx,
             shutdown,
             game_capacity,
@@ -355,12 +362,20 @@ where
             rng_seed,
         } = config;
 
-        let (rng, episodes, next_episode_id, restart_count) = (
-            StdRng::seed_from_u64(rng_seed),
-            Vec::new(),
-            u64::from(rand::random::<u32>()) << 32,
-            0,
-        );
+        let (rng, episodes, next_episode_id, restart_count) = match restored {
+            Some(restored) => (
+                StdRng::seed_from_u64(restored.restart_seed),
+                restored.episodes.into_iter().map(Some).collect(),
+                restored.next_episode_id,
+                restored.restart_count.wrapping_add(1),
+            ),
+            None => (
+                StdRng::seed_from_u64(rng_seed),
+                Vec::new(),
+                u64::from(rand::random::<u32>()) << 32,
+                0,
+            ),
+        };
 
         Self {
             game,
@@ -368,6 +383,7 @@ where
             admission,
             request_tx,
             response_rx,
+            snapshot_request_rx,
             output_tx,
             shutdown,
             game_capacity,
@@ -391,12 +407,13 @@ where
 
     /// Search, play, and finish games until shutdown, reporting through the output channel.
     ///
-    /// Each pass applies ready predictions, plays finished searches, sends requests
-    /// for ready games in priority order, reports output, and starts one game in an
-    /// open slot when below capacity. Return an error if search fails.
+    /// Each pass answers snapshot requests, applies ready predictions, plays finished
+    /// searches, sends requests for ready games in priority order, reports output, and
+    /// starts one game in an open slot when below capacity. Return an error if search fails.
     pub(crate) fn run(&mut self) -> Result<(), StreamError> {
         while !self.is_shutdown() {
-            let mut made_progress = self.drain_ready_predictions()? > 0;
+            let mut made_progress = self.answer_snapshot_requests();
+            made_progress |= self.drain_ready_predictions()? > 0;
             made_progress |= self.finish_ready_searches()? > 0;
             made_progress |= self.send_ready_requests()?;
             made_progress |= self.finish_ready_searches()? > 0;
@@ -430,6 +447,17 @@ where
         self.shutdown.load(Ordering::Relaxed)
     }
 
+    fn answer_snapshot_requests(&self) -> bool {
+        let mut answered = false;
+
+        while let Ok(request) = self.snapshot_request_rx.try_recv() {
+            let _ignored = request.response_tx.send(self.snapshot());
+            answered = true;
+        }
+
+        answered
+    }
+
     /// Apply every prediction already received, without blocking. Return how many applied.
     ///
     /// A closed response channel before shutdown is an error: the predictor threads
@@ -451,8 +479,9 @@ where
     /// Block up to `timeout` for one prediction batch and apply it. Return how many applied.
     ///
     /// An idle worker waits here instead of rescanning its games in a spin loop; a
-    /// timeout returns 0 so the run loop can check shutdown and admission. A closed
-    /// channel returns 0 after shutdown and an error before it.
+    /// timeout returns 0 so the run loop can check shutdown, admission, and
+    /// snapshot requests. A closed channel returns 0 after shutdown and an error
+    /// before it.
     fn wait_for_predictions(&mut self, timeout: Duration) -> Result<usize, StreamError> {
         match self.response_rx.recv_timeout(timeout) {
             Ok(responses) => self.apply_responses(responses),
@@ -742,16 +771,31 @@ where
     }
 
     /// Send completed games and counters, then reset them. Return whether the batch was sent.
+    ///
+    /// While the producer's channel is full, keep answering snapshot requests every
+    /// `STREAM_WORKER_IDLE_WAIT`, so a snapshot never waits for the consumer to read
+    /// more output. Give up at shutdown or when the producer has stopped.
     fn report(&mut self) -> bool {
-        let batch = WorkerReport {
+        let mut output = Ok(WorkerReport {
             completed_games: std::mem::take(&mut self.completed_games),
             move_searches: std::mem::take(&mut self.move_searches),
             metrics: std::mem::take(&mut self.metrics),
-        };
+        });
 
         self.next_progress_output = Instant::now() + STREAM_WORKER_PROGRESS_INTERVAL;
 
-        self.output_tx.send(Ok(batch)).is_ok()
+        loop {
+            match self.output_tx.try_send(output) {
+                Ok(()) => return true,
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(_)) if self.is_shutdown() => return false,
+                Err(TrySendError::Full(returned)) => {
+                    output = returned;
+                    self.answer_snapshot_requests();
+                    thread::sleep(STREAM_WORKER_IDLE_WAIT);
+                }
+            }
+        }
     }
 }
 
@@ -772,6 +816,7 @@ pub(crate) mod tests {
     use crate::admission::CohortAdmission;
     use crate::inference::InferenceRequest;
     use crate::inference::InferenceResponse;
+    use crate::snapshot::WorkerSnapshotRequest;
     use crate::test_support::TestError;
     use crate::test_support::TestGame;
     use crate::test_support::TestPredictor;
@@ -783,6 +828,7 @@ pub(crate) mod tests {
         pub(crate) worker: Worker<TestGame>,
         pub(crate) request_rx: mpsc::Receiver<InferenceRequest<TestGame>>,
         _response_tx: mpsc::Sender<Result<Vec<InferenceResponse<TestGame>>, StreamError>>,
+        _snapshot_request_tx: mpsc::Sender<WorkerSnapshotRequest>,
         _output_rx: mpsc::Receiver<Result<WorkerReport<(usize, f32)>, StreamError>>,
     }
 
@@ -799,6 +845,7 @@ pub(crate) mod tests {
         pub(crate) fn new(admission: &TestAdmission, game_capacity: usize) -> Self {
             let (request_tx, request_rx) = std::sync::mpsc::sync_channel(16);
             let (response_tx, response_rx) = std::sync::mpsc::channel();
+            let (snapshot_request_tx, snapshot_request_rx) = std::sync::mpsc::channel();
             let (output_tx, output_rx) = std::sync::mpsc::sync_channel(1);
 
             let config = WorkerConfig {
@@ -809,6 +856,7 @@ pub(crate) mod tests {
                 admission: Arc::clone(admission),
                 request_tx,
                 response_rx,
+                snapshot_request_rx,
                 output_tx,
                 shutdown: Arc::new(AtomicBool::new(false)),
                 game_capacity,
@@ -820,9 +868,10 @@ pub(crate) mod tests {
             };
 
             Self {
-                worker: Worker::new(config),
+                worker: Worker::new(config, None),
                 request_rx,
                 _response_tx: response_tx,
+                _snapshot_request_tx: snapshot_request_tx,
                 _output_rx: output_rx,
             }
         }
