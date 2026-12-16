@@ -24,6 +24,7 @@ mod inference;
 mod settings;
 #[cfg(test)]
 mod test_support;
+mod worker;
 
 pub use admission::Checkpoint;
 pub use admission::CohortAdmission;
@@ -122,4 +123,14 @@ impl EngineMetrics {
         self.batch_fill_time_us += other.batch_fill_time_us;
         self.predictor_time_us += other.predictor_time_us;
     }
+}
+
+/// Training examples from one finished game and the episode identity that deduplicates it.
+pub struct CompletedEpisode<Example> {
+    /// One training example per played move, in move order.
+    pub examples: Vec<Example>,
+    /// Index of the self-play worker that owns this episode.
+    pub worker_index: usize,
+    /// Worker-local episode identifier, preserved across snapshots.
+    pub episode_id: u64,
 }
