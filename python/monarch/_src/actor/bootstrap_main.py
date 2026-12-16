@@ -27,8 +27,24 @@ except ImportError:
         pass
     import monarch._rust_bindings  # @manual  # noqa: F401
 
+from monarch._src.actor.peer_policy import ensure_peer_policy_installed
+
+# Proc bootstrap invariants:
+#
+# PI-6 (bootstrap-marker): `PEER_POLICY_BOOTSTRAP` is true for a module whose
+#   `main()` installs the peer policy before native proc bootstrap (PI-5 in
+#   `peer_policy.py`). Importing the module to read it runs neither `main()`
+#   nor an installer.
+# PI-7 (setup-then-exit): once `main()`'s policy setup returns, a proc whose
+#   spawning host has exited ends. Native bootstrap's readiness callback fails
+#   within the message delivery timeout, and the error escapes `main()`.
+#   Nothing ends the proc while setup runs, and setup has no time bound.
+PEER_POLICY_BOOTSTRAP: bool = True
+
 
 async def main() -> None:
+    # PI-5 in peer_policy.py.
+    ensure_peer_policy_installed()
     from monarch._rust_bindings.monarch_hyperactor.bootstrap import bootstrap_main
 
     # Forks from this proc's actor code follow WF-1 to WF-5 in bootstrap.py.

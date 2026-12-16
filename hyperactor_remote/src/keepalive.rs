@@ -595,6 +595,7 @@ mod tests {
     use hyperactor::PortReceiver;
     use hyperactor::PortRef;
     use hyperactor::Proc;
+    use hyperactor::actor::AbortReason;
     use hyperactor::actor::ActorErrorKind;
     use hyperactor::actor::ActorStatus;
     use hyperactor::supervision::ActorSupervisionEvent;
@@ -711,7 +712,7 @@ mod tests {
 
         assert!(matches!(
             event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(ref reason))
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(ref reason)))
                 if reason == "keepalive missed for generation 0"
         ));
         assert!(!event.actor_id.is_root());
@@ -835,7 +836,7 @@ mod tests {
         assert_eq!(event.actor_id.uid(), &uid);
         assert!(matches!(
             event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(ref reason))
+            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(ref reason)))
                 if reason == "keepalive acknowledgment missed"
         ));
 
