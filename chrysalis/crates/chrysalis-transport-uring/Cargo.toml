@@ -11,5 +11,5 @@ license = "BSD-3-Clause"
 
 [dependencies]
 chrysalis-transport-core = { version = "0.0.0", path = "../chrysalis-transport-core" }
-io-uring = "0.7.15"
+io-uring = "0.7.17"
 libc = "0.2.191"
