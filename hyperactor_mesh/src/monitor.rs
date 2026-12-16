@@ -24,6 +24,7 @@ use hyperactor::ActorAddr;
 use hyperactor::ActorMonitor;
 use hyperactor::RemoteHandles;
 use hyperactor::RemoteMessage;
+use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
 use hyperactor::actor::Referable;
 use hyperactor::context;
@@ -32,6 +33,7 @@ use hyperactor::mailbox::PortReceiver;
 use hyperactor::monitor::MonitorActivation;
 use hyperactor::monitor::MonitorFailure;
 use hyperactor::monitor::MonitorStatus;
+use hyperactor::monitor::SyntheticSupervision;
 use hyperactor::supervision::ActorSupervisionEvent;
 use ndslice::view::MapIntoExt as _;
 use ndslice::view::Ranked as _;
@@ -283,7 +285,9 @@ fn monitor_failure_to_actor_status(failure: &MonitorFailure) -> ActorStatus {
     match failure {
         MonitorFailure::ActorStopped { status, .. } => status.clone(),
         MonitorFailure::ActorFailed { status, .. } if status.is_failed() => status.clone(),
-        failure => ActorStatus::generic_failure(failure.to_string()),
+        failure => ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(Box::new(
+            SyntheticSupervision::new(failure.actor_id().clone(), failure.clone()),
+        ))),
     }
 }
 
@@ -303,6 +307,24 @@ mod tests {
 
     use super::*;
     use crate::testactor;
+
+    #[test]
+    fn test_monitor_verdict_is_typed() {
+        let failure = MonitorFailure::StatusRequestTimedOut {
+            actor_id: hyperactor::ProcAddr::singleton(
+                hyperactor::channel::ChannelAddr::Local(0),
+                "proc",
+            )
+            .actor_addr("actor"),
+            timeout_millis: 20000,
+        };
+        let status = monitor_failure_to_actor_status(&failure);
+        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) = &status else {
+            panic!("expected a synthetic supervision failure, got {status:?}");
+        };
+        assert_eq!(*synthetic.failure, failure);
+        assert_eq!(synthetic.to_string(), failure.to_string());
+    }
 
     #[tokio::test]
     async fn test_mesh_monitor_names_failed_rank() {
