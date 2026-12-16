@@ -25,6 +25,7 @@ from ..monarch_private import (
 
 if TYPE_CHECKING:
     from .replay_buffer import ReplayActor
+    from .self_play import SelfPlayWorkerActor
 
 StateT = TypeVar("StateT")
 ResultT = TypeVar("ResultT")
@@ -78,7 +79,7 @@ class TrainingMeshes(Generic[StateT]):
 
     replay_shards: MeshBinding["ReplayActor"]
     learner: MeshBinding[Any]
-    self_play: MeshBinding[Any]
+    self_play: MeshBinding["SelfPlayWorkerActor[StateT]"]
 
     def __post_init__(self) -> None:
         """Reject snapshots with a negative generation for any replaceable role."""
