@@ -10,24 +10,24 @@ repository = "https://github.com/meta-pytorch/monarch/"
 license = "BSD-3-Clause"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 arc-swap = { version = "1.9.4", features = ["weak"] }
 bincode = { version = "2", features = ["serde"] }
-bytes = { version = "1.12.1", features = ["serde"] }
+bytes = { version = "1.12.2", features = ["serde"] }
 chrono = { version = "0.4.45", features = ["clock", "serde", "std"], default-features = false }
 derive_more = { version = "2.1.1", features = ["full"] }
-erased-serde = "0.4.11"
+erased-serde = "0.4.12"
 humantime = "2.4.0"
 hyperactor_config_macros = { version = "0.0.0", path = "../hyperactor_config_macros" }
 inventory = "0.3.25"
 paste = "1.0.14"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
 serde_yaml = "0.9.25"
 shell-quote = "0.8.0"
 thiserror = "2.0.21"
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 
 [dev-dependencies]

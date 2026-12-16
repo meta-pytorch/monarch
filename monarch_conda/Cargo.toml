@@ -13,26 +13,25 @@ path = "src/main.rs"
 
 [dependencies]
 aho-corasick = "1.1.5"
-anyhow = "1.0.104"
-async-tempfile = "0.8.0"
+anyhow = "1.0.105"
+async-tempfile = "0.9.0"
 bincode = { version = "2", features = ["serde"] }
-clap = { version = "4.6.2", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 digest = "0.11.3"
-filetime = "0.2.29"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 globset = { version = "0.4.22", features = ["serde1"] }
 ignore = "0.4.34"
-itertools = "0.15.0"
+itertools = "0.16.0"
 memmap2 = "0.9.12"
-rattler_conda_types = "=0.59.1"
+rattler_conda_types = "=0.60.0"
 rattler_digest = "=2.1.1"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 sha2 = "0.11.0"
 tokio = { version = "1.54.1", features = ["full", "test-util", "tracing"] }
 tokio-util = { version = "0.7.20", features = ["full"] }
-walkdir = "2.3"
+walkdir = "3.1.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
