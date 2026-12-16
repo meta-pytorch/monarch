@@ -112,6 +112,48 @@ Producers and consumers depend on these types rather than defining separate
 sample schemas. Import RDMA support explicitly from `samples.transport`;
 the sample schema library does not depend on Monarch.
 
+### `replay/`: replay storage and persistence
+
+Stores completed games and samples training positions from them. It owns one
+in-memory buffer per actor, immutable full pages (128 games by default),
+page-level retention, replay statistics, and one durable manifest per buffer.
+Each completed page starts a background write. Only one write runs per actor;
+collecting the next page can overlap it. On resize, full pages change owners
+without rewriting their data. Sampling is uniform over resident training
+positions.
+
+Page writes require atomic replacement and fsync. Startup restore uses a
+shared filesystem lock only while it prepares page assignments. Capacity is
+rounded up to whole pages; each actor can also hold up to one page minus one
+incomplete games in memory. Incomplete games are never persisted and are
+discarded on shutdown or recovery. Only the current persistence format is
+supported.
+
+Use `ReplayBuffer` and `PageStore` from [`__init__.py`](replay/__init__.py).
+[`buffer.py`](replay/buffer.py) owns eviction, deduplication, and the
+manifest. [`storage.py`](replay/storage.py) is the in-memory ring of tensors.
+[`persistence.py`](replay/persistence.py) stores pages and manifests, and
+[`restore.py`](replay/restore.py) assigns saved pages to buffers at startup.
+The page size is a `ReplayBuffer` and `ReplayConfig` option, saved in each
+manifest; restore rejects a different page size before it replaces the saved
+assignment.
+
+[`benchmark.py`](replay/benchmark.py) compares memory-only insertion with
+durable page writes. It reports throughput, insertion time
+(`insertion_time_percent`), manifest write latency
+(`manifest_write_p95_ms`), final drain time, and incomplete games that remain
+unpersisted. Each buffer uses its own process. Temporary trial files are
+removed after writes finish. Local disk measurements do not predict shared
+storage speed.
+
+```bash
+python -m self_play_rl.replay.benchmark \
+    --root /path/to/storage --page-games 32 128 512 --buffers 1 4 \
+    --duration 30 --board-size 19 --positions-per-game 200 --output results.json
+```
+
+For a fixed input rate, add `--offered-games-per-second` (per buffer).
+
 ### `checkpoints/`: durable model state
 
 Checkpoint payloads, serialization, filesystem layout, and lookup.
