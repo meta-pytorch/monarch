@@ -76,6 +76,11 @@ jobs:
     if: needs.set-matrix.outputs.rocm-test-matrix != ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.set-matrix.outputs.rocm-test-matrix) }}
