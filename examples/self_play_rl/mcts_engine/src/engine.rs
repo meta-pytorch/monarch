@@ -23,6 +23,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use std::time::Instant;
 
+use tokio::sync::Notify;
+
 use crate::CaptureError;
 use crate::CohortAdmission;
 use crate::CompletedBatch;
@@ -54,13 +56,17 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Clone)]
 pub(crate) struct EngineControl {
     shutdown: Arc<AtomicBool>,
+    /// Wakes the producer when it waits for room in the consumer's channel.
+    shutdown_requested: Arc<Notify>,
     snapshot_request_txs: Vec<Sender<WorkerSnapshotRequest>>,
 }
 
 impl EngineControl {
-    /// Ask every thread to stop. The producer then closes the output channel.
+    /// Ask every thread to stop. The producer stops even while the consumer's
+    /// channel is full, and then closes the output channel.
     pub(crate) fn shut_down(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        self.shutdown_requested.notify_one();
     }
 
     /// Return whether `shut_down` was called or the engine stopped on its own.
@@ -121,16 +127,16 @@ impl EngineControl {
 /// A running self-play engine that yields completed games in batches and snapshots its games.
 ///
 /// Every method takes `&self`, so `close` may run in a thread while a
-/// `next_batch` future is pending. Dropping the engine stops every thread
-/// without joining them.
+/// `next_batch` future is pending: `close` never waits for a consumer. Dropping
+/// the engine stops every thread without joining them.
 pub struct SelfPlayEngine<Predictor, Example> {
     /// Game slots and checkpoints.
     admission: Arc<Mutex<CohortAdmission<Predictor>>>,
     /// Shutdown and worker snapshots.
     control: EngineControl,
     /// Completed games and progress, chunked to at most 2,048 examples per output.
-    /// Shared with running `next_batch` futures; dropped by `close` so the producer can stop.
-    output_rx: Mutex<Option<Arc<tokio::sync::Mutex<StreamOutputReceiver<Example>>>>>,
+    /// Shared with `next_batch` futures, which take turns receiving.
+    output_rx: Arc<tokio::sync::Mutex<StreamOutputReceiver<Example>>>,
     progress: Arc<Mutex<EngineProgress>>,
     /// Thread that forwards output, then joins the worker and predictor threads.
     producer: Mutex<Option<JoinHandle<()>>>,
@@ -244,6 +250,7 @@ where
 
         let admission = Arc::new(Mutex::new(admission));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_requested = Arc::new(Notify::new());
 
         let (worker_output_tx, worker_output_rx) =
             std::sync::mpsc::sync_channel(settings.worker_threads.get());
@@ -363,6 +370,7 @@ where
 
             let producer = {
                 let shutdown = Arc::clone(&shutdown);
+                let shutdown_requested = Arc::clone(&shutdown_requested);
 
                 thread::Builder::new()
                     .name("mcts-producer".to_owned())
@@ -372,6 +380,7 @@ where
                             &inference_metrics_rx,
                             &output_tx,
                             &shutdown,
+                            &shutdown_requested,
                         );
 
                         shutdown.store(true, Ordering::Relaxed);
@@ -394,9 +403,10 @@ where
             admission,
             control: EngineControl {
                 shutdown,
+                shutdown_requested,
                 snapshot_request_txs,
             },
-            output_rx: Mutex::new(Some(Arc::new(tokio::sync::Mutex::new(output_rx)))),
+            output_rx: Arc::new(tokio::sync::Mutex::new(output_rx)),
             progress: Arc::default(),
             producer: Mutex::new(Some(producer)),
         })
@@ -439,22 +449,20 @@ where
         std::mem::take(&mut *lock(&self.progress))
     }
 
-    /// Return a future of the next completed batch, or None once the engine has closed.
+    /// Return a future of the next completed batch, or None once the engine has stopped.
     ///
     /// Outputs without completed games only add to the progress. Concurrent
     /// futures receive batches in order. An engine failure returns its error.
+    /// After the engine stops, futures return any batch it already produced,
+    /// then None.
     pub fn next_batch(
         &self,
     ) -> impl Future<Output = Result<Option<CompletedBatch<Example>>, StreamError>> + Send + 'static
     {
-        let output_rx = lock(&self.output_rx).clone();
+        let output_rx = Arc::clone(&self.output_rx);
         let progress = Arc::clone(&self.progress);
 
         async move {
-            let Some(output_rx) = output_rx else {
-                return Ok(None);
-            };
-
             let mut output_rx = output_rx.lock().await;
 
             loop {
@@ -486,29 +494,19 @@ where
 
     /// Stop every thread and wait for them; resume the producer's panic, if any.
     pub fn close(&self) {
-        if let Some(payload) = self.stop().and_then(|producer| producer.join().err()) {
+        self.control.shut_down();
+        let producer = lock(&self.producer).take();
+
+        if let Some(payload) = producer.and_then(|producer| producer.join().err()) {
             panic::resume_unwind(payload);
         }
-    }
-}
-
-impl<Predictor, Example> SelfPlayEngine<Predictor, Example> {
-    /// Stop every thread and return the producer to join.
-    ///
-    /// The producer blocks while the output channel is full, so the receiver is
-    /// dropped before anyone joins it.
-    fn stop(&self) -> Option<JoinHandle<()>> {
-        self.control.shut_down();
-        lock(&self.output_rx).take();
-
-        lock(&self.producer).take()
     }
 }
 
 impl<Predictor, Example> Drop for SelfPlayEngine<Predictor, Example> {
     /// Stop every thread without joining them.
     fn drop(&mut self) {
-        let _detached = self.stop();
+        self.control.shut_down();
     }
 }
 
@@ -517,7 +515,6 @@ mod tests {
     use super::SelfPlayEngine;
     use crate::StreamError;
     use crate::StreamOutput;
-    use crate::lock;
     use crate::settings::EngineSettings;
     use crate::settings::test_settings;
     use crate::test_support::TestGame;
@@ -540,11 +537,7 @@ mod tests {
 
         /// Return the first error, or the first output with a completed game.
         fn next_event(&mut self) -> Result<StreamOutput<(usize, f32)>, StreamError> {
-            let output_rx = lock(&self.0.output_rx)
-                .clone()
-                .expect("the engine should be open");
-
-            let mut output_rx = output_rx.blocking_lock();
+            let mut output_rx = self.0.output_rx.blocking_lock();
 
             loop {
                 let output = output_rx
