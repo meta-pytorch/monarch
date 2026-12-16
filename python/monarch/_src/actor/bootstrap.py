@@ -148,11 +148,22 @@ def start_worker_loop_forever(
     authenticate the client. If the client disconnects or cannot be contacted, this server
     kills all the current work and waits for a new connection.
 
-    private_key is a tls private key file loaded as bytes used to establish secure connections.
-    Things connecting to this machine must trust this private_key in the certificate authority file.
+    To choose which peers may connect, set ``MONARCH_TLS_PEER_POLICY`` to a
+    ``module:installer`` and serve a ``tls://`` address.
+    Set the variable before the process first starts Monarch, through this
+    call or a root client such as ``context()``, because that first startup
+    reads it for the whole process. This call sets up the policy, or reuses
+    the one set up earlier, before its server listens (PI-1 and PI-5 in
+    ``peer_policy.py``). A ``tcp://`` listener doesn't authenticate peers, so
+    no policy applies to it.
 
-    ca is a certificate authority key file. This worker will only trust incoming connections with
-    keys that are trusted by the ca.
+    Pass ``private_key=None`` and ``ca="trust_all_connections"``; other values
+    raise ``NotImplementedError``. The address chooses the transport. A
+    ``tls://`` listener reads its certificate, key and CA from the
+    ``HYPERACTOR_TLS_CERT``, ``HYPERACTOR_TLS_KEY`` and ``HYPERACTOR_TLS_CA``
+    environment variables, each a file path or PEM text, with defaults in
+    ``/etc/hyperactor/tls/``. Set them before the process imports
+    ``monarch``. Each peer must present a certificate that chains to that CA.
 
     We can defer implementing authentication for a bit, but for any open source release, anyone
     is going to worry about worker machines opening unencrypted ports and waiting for connections
@@ -177,10 +188,11 @@ def run_worker_loop_forever(
     """Run a worker server until host shutdown terminates this process.
 
     Address and security arguments have the same meaning as in
-    :func:`start_worker_loop_forever`. A child forked from this process after
-    this call must not return or await into the copied event loop; it must end
-    in ``os._exit()`` or ``os.exec*()``, and under asyncio's default event-loop
-    policy may run a fresh loop with ``asyncio.run()`` first (WF-3).
+    :func:`start_worker_loop_forever`, and peer admission works the same way.
+    A child forked from this process after this call must not return or await
+    into the copied event loop; it must end in ``os._exit()`` or
+    ``os.exec*()``, and under asyncio's default event-loop policy may run a
+    fresh loop with ``asyncio.run()`` first (WF-3).
     """
     _validate_worker_loop_args(private_key=private_key, ca=ca, address=address)
     _reject_blocking_worker_loop_in_tokio("run_worker_loop_forever")
@@ -197,11 +209,11 @@ def run_worker_loop_until_shutdown(
 
     This variant returns after the host drain protocol completes instead of
     terminating the process. Address and security arguments have the same
-    meaning as in :func:`run_worker_loop_forever`. A child forked from this
-    process after this call must not return or await into the copied event
-    loop; it must end in ``os._exit()`` or ``os.exec*()``, and under asyncio's
-    default event-loop policy may run a fresh loop with ``asyncio.run()`` first
-    (WF-3).
+    meaning as in :func:`run_worker_loop_forever`, and peer admission works
+    the same way. A child forked from this process after this call must not
+    return or await into the copied event loop; it must end in ``os._exit()``
+    or ``os.exec*()``, and under asyncio's default event-loop policy may run a
+    fresh loop with ``asyncio.run()`` first (WF-3).
     """
     _validate_worker_loop_args(private_key=private_key, ca=ca, address=address)
     _reject_blocking_worker_loop_in_tokio("run_worker_loop_until_shutdown")
