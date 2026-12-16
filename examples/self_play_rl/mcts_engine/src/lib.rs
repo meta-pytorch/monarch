@@ -11,16 +11,19 @@
 //!
 //! Each game is a `mcts::SearchTree` driven through `select` and
 //! `apply_prediction`. Inference is batched across workers by predictor
-//! generation; a published checkpoint opens a cohort of games pinned to it; and
+//! generation; new games start in cohorts on the latest checkpoint; and
 //! snapshots store each game as its moves, replayed for recovery. This crate has
 //! no Python dependency; `mcts_py` hosts it for Python.
 
 use mcts::GameState;
 use mcts::ModelPrediction;
 
+mod admission;
 mod error;
 mod settings;
 
+pub use admission::Checkpoint;
+pub use admission::CohortAdmission;
 pub use error::StartError;
 pub use settings::EngineSettings;
 pub use settings::RootNoise;
