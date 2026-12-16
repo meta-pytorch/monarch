@@ -18,6 +18,14 @@ application. Game packages (`go/`, `chess/`) sit on top: they implement the
 `Game` interface and own their native engines, presets, and entry points.
 Nothing outside a game package imports it, so a new game is a new package.
 
+### `games/`: the game interface
+
+The shared `Game` interface in [`base.py`](games/base.py): the methods that
+generic training and search code calls. A game defines its model, training
+input encoding and augmentation, replay tensor layout, predictor, and
+self-play engine. Rules methods are part of each concrete game, not of this
+interface.
+
 ### `mcts/`: the search algorithm
 
 Monte Carlo tree search (MCTS) in Rust: node selection, visit backup, leaf
