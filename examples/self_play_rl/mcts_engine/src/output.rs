@@ -16,6 +16,10 @@ use std::sync::mpsc::Receiver;
 use std::sync::mpsc::SyncSender;
 use std::thread;
 
+use tokio::runtime::Runtime;
+use tokio::sync::Notify;
+use tokio::sync::mpsc::Sender;
+
 use crate::CompletedEpisode;
 use crate::EngineMetrics;
 use crate::StreamError;
@@ -63,28 +67,36 @@ pub(crate) fn run_engine_thread<Example>(
     let _sent = output_tx.send(Err(error));
 }
 
-/// Forward worker batches, with the inference metrics gathered since, until a thread fails or the consumer leaves.
+/// Forward worker batches, with the inference metrics gathered since, until a thread fails, the consumer leaves, or shutdown is requested.
 ///
 /// Every engine thread drops its output sender when it stops, so `recv` ends
-/// after shutdown without a timeout. A send blocks while the consumer's channel
-/// is full and fails once the consumer drops its receiver.
+/// after shutdown without a timeout. A send waits while the consumer's channel
+/// is full, and gives up once the consumer drops its receiver or
+/// `shutdown_requested` is notified, so shutdown never waits for a consumer.
 pub(crate) fn forward_worker_output<Example>(
     worker_output_rx: &Receiver<Result<WorkerReport<Example>, StreamError>>,
     inference_metrics_rx: &Receiver<EngineMetrics>,
-    output_tx: &tokio::sync::mpsc::Sender<Result<StreamOutput<Example>, StreamError>>,
+    output_tx: &Sender<Result<StreamOutput<Example>, StreamError>>,
     shutdown: &AtomicBool,
+    shutdown_requested: &Notify,
 ) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("should build a runtime without IO or timer drivers");
+
+    let send = |output| send_unless_shut_down(&runtime, output_tx, output, shutdown_requested);
+
     loop {
         let batch = match worker_output_rx.recv() {
             Ok(Ok(batch)) => batch,
             Ok(Err(error)) => {
-                let _sent = output_tx.blocking_send(Err(error));
+                let _sent = send(Err(error));
 
                 return;
             }
             Err(_) => {
                 if !shutdown.load(Ordering::Relaxed) {
-                    let _sent = output_tx.blocking_send(Err(StreamError::ThreadsStopped));
+                    let _sent = send(Err(StreamError::ThreadsStopped));
                 }
 
                 return;
@@ -99,12 +111,27 @@ pub(crate) fn forward_worker_output<Example>(
 
         let forwarded = StreamOutput::split(batch.completed_games, batch.move_searches, metrics)
             .into_iter()
-            .all(|output| output_tx.blocking_send(Ok(output)).is_ok());
+            .all(|output| send(Ok(output)));
 
         if !forwarded {
             return;
         }
     }
+}
+
+/// Send `output`, waiting while the channel is full; return false if the consumer left or shutdown came first.
+fn send_unless_shut_down<T>(
+    runtime: &Runtime,
+    output_tx: &Sender<T>,
+    output: T,
+    shutdown_requested: &Notify,
+) -> bool {
+    runtime.block_on(async {
+        tokio::select! {
+            sent = output_tx.send(output) => sent.is_ok(),
+            () = shutdown_requested.notified() => false,
+        }
+    })
 }
 
 impl<Example> StreamOutput<Example> {

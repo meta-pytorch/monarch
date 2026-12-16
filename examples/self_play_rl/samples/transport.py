@@ -19,7 +19,8 @@ only handles and dimensions, never sample data.
 - Sampling: a learner calls ``allocate_sample_batch`` and sends one
   ``SampleBatchDestination`` to each replay actor in a sample RPC. The replay
   actor calls ``SampleBatchDestination.write``. The learner uses the batch only
-  after every sample RPC replies.
+  after every sample RPC replies, and marks it delivered; an undelivered batch
+  keeps its memory forever.
 """
 
 from __future__ import annotations
@@ -283,18 +284,41 @@ class SampleBatchDestination:
         return len(batch)
 
 
+@dataclass
+class SampleBatchAllocation:
+    """A training batch and the destinations that replay actors write its rows to.
+
+    Set ``delivered`` once every sample RPC replied without an error. A batch
+    that is not delivered on exit keeps its memory forever, because a replay
+    actor may still write into it.
+    """
+
+    batch: TrainingBatch
+    destinations: dict[int, SampleBatchDestination]
+    delivered: bool = False
+
+
+# Batches whose sample RPCs did not all reply. A late one-sided write may still
+# target their memory, so they are never freed or reused, as in
+# ``SampleInsertExporter``.
+_undelivered_batches: list[TrainingBatch] = []
+
+
 @asynccontextmanager
 async def allocate_sample_batch(
     positions_by_recipient: dict[int, int],
     layout: tuple[int, int],
-) -> AsyncGenerator[tuple[TrainingBatch, dict[int, SampleBatchDestination]], None]:
+) -> AsyncGenerator[SampleBatchAllocation, None]:
     """Caller side of sampling: register fresh batch rows for each recipient.
 
     ``positions_by_recipient`` maps each replay actor to its row count, and
     ``layout`` is ``(board_len, policy_len)``. Yield the batch and one
     destination per recipient, with disjoint rows in mapping order. Send every
-    sample RPC inside this context. Discard the batch if a request fails or
-    returns zero. Registrations are dropped on exit; the batch stays usable.
+    sample RPC inside this context, and set ``delivered`` once every RPC
+    replied. Discard the batch if a request fails or returns zero.
+    Registrations are dropped on exit. A delivered batch stays usable; an
+    undelivered one (a failed, cancelled or replaced request, or an exception)
+    is kept and never freed, because a late write may still reach it.
     """
 
     positions = sum(positions_by_recipient.values())
@@ -306,6 +330,7 @@ async def allocate_sample_batch(
         outcomes=torch.empty(positions, dtype=torch.float32),
     )
     destinations: dict[int, SampleBatchDestination] = {}
+    allocation = SampleBatchAllocation(batch, destinations)
     registered: list[RDMABuffer] = []
     offset = 0
 
@@ -329,6 +354,9 @@ async def allocate_sample_batch(
             )
             offset = end
 
-        yield batch, destinations
+        yield allocation
     finally:
+        if not allocation.delivered:
+            _undelivered_batches.append(batch)
+
         await asyncio.gather(*(buffer.drop() for buffer in registered))
