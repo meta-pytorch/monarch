@@ -6,21 +6,41 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Inference request queues, batched by predictor generation.
+//! Inference request batching, predictor threads, and response routing.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::Sender;
 use std::time::Duration;
 use std::time::Instant;
 
 use mcts::LeafId;
 
+use crate::EngineMetrics;
 use crate::SelfPlayGame;
+use crate::StreamError;
+
+/// How predictor threads form batches.
+pub(crate) struct InferenceBatching {
+    /// Positions per predictor call when enough requests are queued.
+    pub(crate) batch_size: usize,
+    /// Longest wait for another request while filling a batch.
+    pub(crate) batch_timeout: Duration,
+}
+
+/// The worker, game slot, and leaf that a prediction goes back to.
+struct ResponseRoute {
+    worker_index: usize,
+    episode_index: usize,
+    leaf: LeafId,
+}
 
 pub(crate) struct InferenceRequest<Game>
 where
@@ -33,6 +53,49 @@ where
     pub(crate) predictor_generation: usize,
     pub(crate) predictor: Arc<Game::Predictor>,
     pub(crate) state: Game::State,
+}
+
+struct InferenceBatch<Game>
+where
+    Game: SelfPlayGame,
+{
+    predictor: Arc<Game::Predictor>,
+    states: Vec<Game::State>,
+    routes: Vec<ResponseRoute>,
+}
+
+impl<Game> InferenceBatch<Game>
+where
+    Game: SelfPlayGame,
+{
+    /// Split same-generation requests into one predictor handle, states, and response routes.
+    ///
+    /// Panics if `requests` is empty.
+    fn new(requests: Vec<InferenceRequest<Game>>) -> Self {
+        let predictor = requests
+            .first()
+            .map(|request| Arc::clone(&request.predictor))
+            .expect("inference batch must contain at least one request");
+
+        let (states, routes) = requests
+            .into_iter()
+            .map(|request| {
+                let route = ResponseRoute {
+                    worker_index: request.worker_index,
+                    episode_index: request.episode_index,
+                    leaf: request.leaf,
+                };
+
+                (request.state, route)
+            })
+            .unzip();
+
+        Self {
+            predictor,
+            states,
+            routes,
+        }
+    }
 }
 
 struct GenerationRequestQueues<Game>
@@ -150,6 +213,16 @@ where
     }
 }
 
+pub(crate) struct InferenceResponse<Game>
+where
+    Game: SelfPlayGame,
+{
+    pub(crate) episode_index: usize,
+    pub(crate) leaf: LeafId,
+    pub(crate) state: Game::State,
+    pub(crate) prediction: Game::Prediction,
+}
+
 fn duration_us(duration: Duration) -> usize {
     duration.as_micros().try_into().unwrap_or(usize::MAX)
 }
@@ -161,6 +234,135 @@ where
     requests: Vec<InferenceRequest<Game>>,
     first_request_wait_time_us: usize,
     batch_fill_time_us: usize,
+}
+
+fn send_inference_responses<Game>(
+    routes: Vec<ResponseRoute>,
+    states: Vec<Game::State>,
+    predictions: Result<Vec<Game::Prediction>, StreamError>,
+    response_txs: &[Sender<Result<Vec<InferenceResponse<Game>>, StreamError>>],
+) where
+    Game: SelfPlayGame,
+{
+    let predictions = match predictions {
+        Ok(predictions) => predictions,
+        Err(error) => {
+            let failed_workers: BTreeSet<usize> =
+                routes.iter().map(|route| route.worker_index).collect();
+
+            for response_tx in failed_workers
+                .into_iter()
+                .filter_map(|worker_index| response_txs.get(worker_index))
+            {
+                let _ignored = response_tx.send(Err(error.clone()));
+            }
+
+            return;
+        }
+    };
+
+    assert_eq!(
+        predictions.len(),
+        routes.len(),
+        "SelfPlayGame::predict_batch returns one prediction per state"
+    );
+
+    let mut responses_by_worker: Vec<Vec<InferenceResponse<Game>>> =
+        (0..response_txs.len()).map(|_| Vec::new()).collect();
+
+    for ((route, state), prediction) in routes.into_iter().zip(states).zip(predictions) {
+        if let Some(worker_responses) = responses_by_worker.get_mut(route.worker_index) {
+            worker_responses.push(InferenceResponse {
+                episode_index: route.episode_index,
+                leaf: route.leaf,
+                state,
+                prediction,
+            });
+        }
+    }
+
+    for (response_tx, responses) in response_txs.iter().zip(responses_by_worker) {
+        if !responses.is_empty() {
+            let _ignored = response_tx.send(Ok(responses));
+        }
+    }
+}
+
+/// What every predictor thread shares: the request queues, where predictions go, and how batches form.
+pub(crate) struct SharedInference<Game>
+where
+    Game: SelfPlayGame,
+{
+    queues: Mutex<GenerationRequestQueues<Game>>,
+    response_txs: Vec<Sender<Result<Vec<InferenceResponse<Game>>, StreamError>>>,
+    metrics_tx: Sender<EngineMetrics>,
+    batching: InferenceBatching,
+}
+
+impl<Game> SharedInference<Game>
+where
+    Game: SelfPlayGame,
+{
+    /// Share `request_rx` among predictor threads; worker `i` gets its predictions on `response_txs[i]`.
+    pub(crate) fn new(
+        request_rx: Receiver<InferenceRequest<Game>>,
+        response_txs: Vec<Sender<Result<Vec<InferenceResponse<Game>>, StreamError>>>,
+        metrics_tx: Sender<EngineMetrics>,
+        batching: InferenceBatching,
+    ) -> Self {
+        Self {
+            queues: Mutex::new(GenerationRequestQueues::new(request_rx)),
+            response_txs,
+            metrics_tx,
+            batching,
+        }
+    }
+
+    /// Run one predictor thread: fill a batch, predict it with `game`, and route each prediction back.
+    ///
+    /// One predictor thread at a time holds the queues and fills a batch, while
+    /// the others run their batches. A predictor error fails every request in its
+    /// batch. Return at shutdown, once every request sender is gone and nothing
+    /// is queued, or after another predictor thread panicked while filling.
+    pub(crate) fn run_predictor(&self, game: &Game, shutdown: &AtomicBool) {
+        loop {
+            let collected = {
+                let Ok(mut queues) = self.queues.lock() else {
+                    return;
+                };
+
+                queues.fill_batch(
+                    self.batching.batch_size,
+                    self.batching.batch_timeout,
+                    shutdown,
+                )
+            };
+
+            let Some(collected) = collected else {
+                return;
+            };
+
+            let mut metrics = EngineMetrics {
+                inference_batches: 1,
+                inference_items: collected.requests.len(),
+                first_request_wait_time_us: collected.first_request_wait_time_us,
+                batch_fill_time_us: collected.batch_fill_time_us,
+                ..EngineMetrics::default()
+            };
+
+            let batch = InferenceBatch::new(collected.requests);
+            let predictor_start = Instant::now();
+
+            let predictions = game
+                .predict_batch(batch.predictor.as_ref(), &batch.states)
+                .map_err(StreamError::game);
+
+            metrics.predictor_time_us = duration_us(predictor_start.elapsed());
+
+            send_inference_responses(batch.routes, batch.states, predictions, &self.response_txs);
+            let _ignored = self.metrics_tx.send(metrics);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -175,8 +377,13 @@ mod tests {
     use mcts::Selected;
 
     use super::GenerationRequestQueues;
+    use super::InferenceBatching;
     use super::InferenceRequest;
+    use super::InferenceResponse;
+    use super::SharedInference;
+    use crate::StreamError;
     use crate::test_support::TestGame;
+    use crate::test_support::TestPredictor;
     use crate::test_support::TestState;
 
     /// A request for game `episode_index` of `worker_index`, pinned to predictor `generation`.
@@ -238,5 +445,76 @@ mod tests {
         );
 
         assert_eq!(fill(), Some(vec![(1, 0), (1, 2)]));
+    }
+
+    /// Run one predictor thread over three queued requests from two workers and return the messages each worker gets.
+    fn run_predictor(
+        predictor: TestPredictor,
+    ) -> [Vec<Result<Vec<InferenceResponse<TestGame>>, StreamError>>; 2] {
+        let (request_tx, request_rx) = mpsc::sync_channel(4);
+
+        for (worker_index, episode_index) in [(0, 0), (1, 0), (0, 1)] {
+            request_tx
+                .send(request(worker_index, episode_index, 0))
+                .expect("the queue has room");
+        }
+
+        drop(request_tx);
+
+        let (response_txs, response_rxs): (Vec<_>, Vec<_>) =
+            (0..2).map(|_| mpsc::channel()).unzip();
+
+        let (metrics_tx, metrics_rx) = mpsc::channel();
+
+        let inference = SharedInference::new(
+            request_rx,
+            response_txs,
+            metrics_tx,
+            InferenceBatching {
+                batch_size: 4,
+                batch_timeout: Duration::from_millis(1),
+            },
+        );
+
+        inference.run_predictor(&TestGame { predictor }, &AtomicBool::new(false));
+
+        let metrics = metrics_rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(metrics.len(), 1, "the three requests form one batch");
+        assert_eq!(metrics[0].inference_items, 3);
+
+        let [first, second]: [_; 2] = response_rxs
+            .try_into()
+            .unwrap_or_else(|_| panic!("the test has two workers"));
+
+        [first, second].map(|response_rx| response_rx.try_iter().collect())
+    }
+
+    #[test]
+    fn predictions_return_to_the_requesting_worker() {
+        let [first, second] = run_predictor(TestPredictor::Uniform);
+
+        let routed = |messages: Vec<Result<Vec<InferenceResponse<TestGame>>, StreamError>>| {
+            messages
+                .into_iter()
+                .flat_map(|message| message.expect("the uniform predictor should succeed"))
+                .map(|response| response.episode_index)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(routed(first), vec![0, 1]);
+        assert_eq!(routed(second), vec![0]);
+    }
+
+    #[test]
+    fn predictor_errors_reach_every_worker_in_the_batch() {
+        for messages in run_predictor(TestPredictor::Fail) {
+            assert!(
+                matches!(
+                    messages.as_slice(),
+                    [Err(StreamError::Game(error))] if error.to_string() == "test predictor failed"
+                ),
+                "each worker with a request in the batch gets the error once"
+            );
+        }
     }
 }
