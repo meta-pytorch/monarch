@@ -1,0 +1,242 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 455" width="940" height="455" role="img" aria-label="Monarch Iterative DevX Loop: Allocate once on Slurm, Kubernetes, PBS, or Custom; then edit locally, fast sync across hosts via remote_mount to rerun on the same GPU hosts, and easily inspect and debug locally via gather_mount, SQL, and TUI">
+  <defs>
+    <style>
+      .setup-bar { fill: rgba(30, 41, 59, 0.55); stroke: #475569; stroke-width: 1.25; stroke-dasharray: 4 3; }
+      .setup-tag { fill: #f8fafc; font: 700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; letter-spacing: 0.08em; }
+      .sched-pill { fill: #0f172a; stroke: #475569; stroke-width: 1; }
+      .sched-text { fill: #e2e8f0; font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .title { fill: #f8fafc; font: 700 15.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; letter-spacing: -0.01em; }
+      .sub { fill: #94a3b8; font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .step-num { font: 700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .bridge-title-1 { fill: #ff8a70; font: 700 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .bridge-title-2 { fill: #5eead4; font: 700 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .bridge-sub { fill: #94a3b8; font: 500 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .edge-note { fill: #94a3b8; font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .track { fill: none; stroke: #334155; stroke-width: 2.5; }
+      .flow {
+        fill: none;
+        stroke-width: 2.5;
+        stroke-dasharray: 7 9;
+        stroke-linecap: round;
+        animation: dash-flow 1.4s linear infinite;
+      }
+      .cursor { animation: blink 1.1s steps(2, start) infinite; }
+      .led-0 { animation: led-pulse 2s ease-in-out infinite; }
+      .led-1 { animation: led-pulse 2s ease-in-out 0.4s infinite; }
+      .led-2 { animation: led-pulse 2s ease-in-out 0.8s infinite; }
+      .led-3 { animation: led-pulse 2s ease-in-out 1.2s infinite; }
+      .mono-xs { font: 600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      @keyframes dash-flow {
+        from { stroke-dashoffset: 32; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes blink {
+        0%, 49% { opacity: 1; }
+        50%, 100% { opacity: 0; }
+      }
+      @keyframes led-pulse {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .flow, .cursor, .led-0, .led-1, .led-2, .led-3 { animation: none; }
+        .pulse { display: none; }
+      }
+    </style>
+    <marker id="arr-dred" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M1,1 L7,4 L1,7 Z" fill="#f2765d" />
+    </marker>
+    <marker id="arr-dteal" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M1,1 L7,4 L1,7 Z" fill="#2dd4bf" />
+    </marker>
+    <marker id="arr-damber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M1,1 L7,4 L1,7 Z" fill="#fbbf24" />
+    </marker>
+    <marker id="arr-dmuted" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0.5,0.5 L5.5,3 L0.5,5.5 Z" fill="#64748b" />
+    </marker>
+  </defs>
+
+  <!-- Right Detached Allocate-Once Bar -->
+  <g transform="translate(572, 10)">
+    <rect x="0" y="0" width="336" height="58" rx="10" class="setup-bar" />
+    <text x="168" y="19" text-anchor="middle" class="setup-tag">ALLOCATE ONCE &amp; REUSE</text>
+    <g transform="translate(39, 28)">
+      <rect x="0" y="0" width="52" height="20" rx="10" class="sched-pill" />
+      <text x="26" y="13.5" text-anchor="middle" class="sched-text">Slurm</text>
+
+      <rect x="59" y="0" width="82" height="20" rx="10" class="sched-pill" />
+      <text x="100" y="13.5" text-anchor="middle" class="sched-text">Kubernetes</text>
+
+      <rect x="148" y="0" width="42" height="20" rx="10" class="sched-pill" />
+      <text x="169" y="13.5" text-anchor="middle" class="sched-text">PBS</text>
+
+      <rect x="197" y="0" width="58" height="20" rx="10" class="sched-pill" />
+      <text x="226" y="13.5" text-anchor="middle" class="sched-text">Custom</text>
+    </g>
+    <line x1="168" y1="58" x2="168" y2="82" stroke="#64748b" stroke-width="1.5" stroke-dasharray="3 3" marker-end="url(#arr-dmuted)" />
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- CURVED CIRCULAR LOOP ARCS                                 -->
+  <!-- ========================================================= -->
+
+  <!-- Top Arc: remote_mount() (outside) / fast sync across hosts (inside) -->
+  <path d="M 320 124 Q 454 84 584 126" class="track" />
+  <path d="M 320 124 Q 454 84 584 126" class="flow" stroke="#f2765d" marker-end="url(#arr-dred)" />
+  <rect x="-5" y="-3.5" width="10" height="7" rx="2" fill="#f2765d" class="pulse">
+    <animateMotion dur="2.1s" repeatCount="indefinite" path="M 320 124 Q 454 84 584 126" />
+  </rect>
+  <text x="454" y="90" text-anchor="middle" class="bridge-title-1">remote_mount()</text>
+  <text x="454" y="129" text-anchor="middle" class="bridge-sub">fast sync across hosts</text>
+
+  <!-- Bottom Arc: easily inspect and debug (inside) / gather_mount() · SQL · TUI (outside) -->
+  <path d="M 588 346 Q 456 396 324 348" class="track" />
+  <path d="M 588 346 Q 456 396 324 348" class="flow" stroke="#2dd4bf" marker-end="url(#arr-dteal)" />
+  <circle r="4.5" fill="#2dd4bf" class="pulse">
+    <animateMotion dur="2.1s" repeatCount="indefinite" begin="1.0s" path="M 588 346 Q 456 396 324 348" />
+  </circle>
+  <text x="456" y="348" text-anchor="middle" class="bridge-sub">easily inspect and debug</text>
+  <text x="456" y="394" text-anchor="middle" class="bridge-title-2">gather_mount() · SQL · TUI</text>
+
+  <!-- Left Curved Return Arc -->
+  <path d="M 196 286 Q 178 254 196 224" class="track" />
+  <path d="M 196 286 Q 178 254 196 224" class="flow" stroke="#fbbf24" marker-end="url(#arr-damber)" />
+  <circle r="4" fill="#fbbf24" class="pulse">
+    <animateMotion dur="1.5s" repeatCount="indefinite" begin="1.5s" path="M 196 286 Q 178 254 196 224" />
+  </circle>
+  <text x="208" y="258" class="edge-note">edit again</text>
+
+  <!-- Centered Loop Title -->
+  <g transform="translate(454, 232)">
+    <text x="0" y="0" text-anchor="middle" class="title">Iterative</text>
+    <text x="0" y="20" text-anchor="middle" class="title">Development Loop</text>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- STEP 1 (LEFT TOP): EDIT LOCALLY (MacBook)                 -->
+  <!-- ========================================================= -->
+  <g transform="translate(116, 68)">
+    <g>
+      <rect x="14" y="0" width="140" height="86" rx="7" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
+      <rect x="74" y="0" width="20" height="4" rx="2" fill="#020617" />
+      <rect x="20" y="6" width="128" height="74" rx="3" fill="#0b1120" />
+      <circle cx="28" cy="13" r="2.3" fill="#f87171" />
+      <circle cx="36" cy="13" r="2.3" fill="#fbbf24" />
+      <circle cx="44" cy="13" r="2.3" fill="#34d399" />
+      <text x="54" y="16" fill="#64748b" class="mono-xs">train.py</text>
+      <rect x="26" y="24" width="26" height="4" rx="2" fill="#f2765d" />
+      <rect x="56" y="24" width="44" height="4" rx="2" fill="#93c5fd" />
+      <rect x="34" y="34" width="18" height="4" rx="2" fill="#c4b5fd" />
+      <rect x="56" y="34" width="60" height="4" rx="2" fill="#e2e8f0" />
+      <rect x="34" y="44" width="38" height="4" rx="2" fill="#5eead4" />
+      <rect x="76" y="44" width="34" height="4" rx="2" fill="#fcd34d" />
+      <rect x="34" y="54" width="52" height="4" rx="2" fill="#e2e8f0" />
+      <rect x="90" y="52" width="2.5" height="8" rx="1" fill="#f2765d" class="cursor" />
+      <rect x="26" y="64" width="32" height="4" rx="2" fill="#94a3b8" />
+      <path d="M 2 86 L 166 86 L 160 94 C 159 96 157 97 154 97 L 14 97 C 11 97 9 96 8 94 Z" fill="#64748b" stroke="#94a3b8" stroke-width="1" />
+      <rect x="70" y="86" width="28" height="3.5" rx="1.5" fill="#475569" />
+    </g>
+
+    <g transform="translate(84, 120)">
+      <circle cx="-55" cy="-5" r="10" fill="rgba(238, 76, 44, 0.24)" />
+      <text x="-55" y="-1" text-anchor="middle" fill="#ff8a70" class="step-num">1</text>
+      <text x="-38" y="0" class="title">Edit Locally</text>
+      <text x="0" y="18" text-anchor="middle" class="sub">code &amp; .venv stay here</text>
+    </g>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- STEP 3 (LEFT BOTTOM): INSPECT LOCALLY (Console)           -->
+  <!-- ========================================================= -->
+  <g transform="translate(107, 298)">
+    <g>
+      <rect x="0" y="0" width="186" height="94" rx="9" fill="#0b1120" stroke="#475569" stroke-width="1.4" />
+      <rect x="0" y="0" width="186" height="18" rx="9" fill="#1e293b" />
+      <rect x="0" y="10" width="186" height="8" fill="#1e293b" />
+      <circle cx="11" cy="9" r="2.3" fill="#f87171" />
+      <circle cx="19" cy="9" r="2.3" fill="#fbbf24" />
+      <circle cx="27" cy="9" r="2.3" fill="#34d399" />
+      <text x="38" y="12" fill="#94a3b8" class="mono-xs">worker_logs · py-spy</text>
+
+      <rect x="10" y="25" width="112" height="9" rx="2.5" fill="#fbbf24" />
+      <rect x="10" y="37" width="66" height="9" rx="2.5" fill="#f2765d" />
+      <rect x="80" y="37" width="42" height="9" rx="2.5" fill="#a78bfa" />
+      <rect x="10" y="49" width="44" height="9" rx="2.5" fill="#2dd4bf" />
+      <rect x="58" y="49" width="52" height="9" rx="2.5" fill="#38bdf8" />
+
+      <text x="10" y="73" fill="#fcd34d" class="mono-xs">&gt; SELECT * FROM actors</text>
+      <text x="10" y="85" fill="#5eead4" class="mono-xs">32 alive · 0 failed</text>
+
+      <g transform="translate(136, 32)">
+        <circle cx="20" cy="20" r="16" fill="#232c3d" stroke="#fbbf24" stroke-width="3" />
+        <line x1="31" y1="31" x2="43" y2="43" stroke="#fbbf24" stroke-width="4.5" stroke-linecap="round" />
+        <path d="M 12 22 L 17 16 L 22 24 L 28 15" fill="none" stroke="#fcd34d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </g>
+
+    <g transform="translate(93, 120)">
+      <circle cx="-67" cy="-5" r="10" fill="rgba(251, 191, 36, 0.24)" />
+      <text x="-67" y="-1" text-anchor="middle" fill="#fcd34d" class="step-num">3</text>
+      <text x="-50" y="0" class="title">Inspect Locally</text>
+      <text x="0" y="18" text-anchor="middle" class="sub">tail · grep · SQL · TUI · py-spy</text>
+    </g>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- STEP 2 (RIGHT): RERUN ON SAME HOSTS                       -->
+  <!-- ========================================================= -->
+  <g transform="translate(612, 114)">
+    <g transform="translate(128, 6)">
+      <circle cx="-90" cy="-5" r="10" fill="rgba(45, 212, 191, 0.22)" />
+      <text x="-90" y="-1" text-anchor="middle" fill="#5eead4" class="step-num">2</text>
+      <text x="-73" y="0" class="title">Rerun on Same Hosts</text>
+      <text x="0" y="18" text-anchor="middle" class="sub">job.state() · monarch exec</text>
+    </g>
+
+    <!-- Centered 4-Node GPU Worker Rack -->
+    <g transform="translate(11, 40)">
+      <rect x="0" y="0" width="234" height="236" rx="11" fill="#0f172a" stroke="#475569" stroke-width="1.4" />
+
+      <g transform="translate(10, 12)">
+        <rect width="214" height="46" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1" />
+        <circle cx="14" cy="23" r="3.8" fill="#2dd4bf" class="led-0" />
+        <text x="26" y="26.5" fill="#f1f5f9" class="mono-xs">host 0</text>
+        <rect x="86" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="117" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="148" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="179" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+      </g>
+
+      <g transform="translate(10, 67)">
+        <rect width="214" height="46" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1" />
+        <circle cx="14" cy="23" r="3.8" fill="#2dd4bf" class="led-1" />
+        <text x="26" y="26.5" fill="#f1f5f9" class="mono-xs">host 1</text>
+        <rect x="86" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="117" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="148" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="179" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+      </g>
+
+      <g transform="translate(10, 122)">
+        <rect width="214" height="46" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1" />
+        <circle cx="14" cy="23" r="3.8" fill="#2dd4bf" class="led-2" />
+        <text x="26" y="26.5" fill="#f1f5f9" class="mono-xs">host 2</text>
+        <rect x="86" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="117" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="148" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="179" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+      </g>
+
+      <g transform="translate(10, 177)">
+        <rect width="214" height="46" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1" />
+        <circle cx="14" cy="23" r="3.8" fill="#2dd4bf" class="led-3" />
+        <text x="26" y="26.5" fill="#f1f5f9" class="mono-xs">host 3</text>
+        <rect x="86" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="117" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="148" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+        <rect x="179" y="13" width="25" height="20" rx="3.5" fill="#0f766e" stroke="#5eead4" stroke-width="1.1" />
+      </g>
+    </g>
+  </g>
+</svg>
