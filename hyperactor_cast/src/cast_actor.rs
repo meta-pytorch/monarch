@@ -35,8 +35,15 @@
 //! - **CA-8 (failure containment):** Cast-message processing and delivery
 //!   failures must not fail the shared `CastActor`. Failures are returned to
 //!   the originating sender when the origin can be recovered.
+//! - **CA-9 (domain identity):** A domain id names one routing tree. Ids from
+//!   [`CastDomainId::for_destinations`] are shared by every domain over the
+//!   same destinations and tiling policy, so those domains share relay state,
+//!   including its destruction.
 
 use std::collections::HashMap;
+use std::hash::DefaultHasher;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -156,6 +163,27 @@ impl CastDomainId {
     pub fn new() -> Self {
         Self {
             domain_id: Uid::anonymous(),
+        }
+    }
+
+    /// The id of the domain over `destinations` routed by `tiling_policy`.
+    ///
+    /// The id is a digest of the destination region, the destination actors,
+    /// and the tiling policy, which together determine the routing tree (CA-9).
+    /// Equal inputs get equal ids within one build; ids derived by different
+    /// builds may differ, which loses only the shared routing state.
+    pub fn for_destinations(
+        destinations: &ValueMesh<CastDestination>,
+        tiling_policy: TilingPolicy,
+    ) -> Self {
+        let mut hasher = DefaultHasher::new();
+        destinations.region().hash(&mut hasher);
+        tiling_policy.hash(&mut hasher);
+        for destination in destinations.values() {
+            destination.actor.hash(&mut hasher);
+        }
+        Self {
+            domain_id: Uid::instance_from_value(hasher.finish(), None),
         }
     }
 
@@ -1779,6 +1807,69 @@ mod tests {
             .collect::<Vec<_>>();
 
         Ok(Arc::new(ValueMesh::new(region, nodes)?))
+    }
+
+    #[test]
+    fn test_domain_id_for_destinations_depends_only_on_routing_inputs() {
+        let proc_addr =
+            ProcAddr::instance(hyperactor::channel::ChannelAddr::Local(9000), "domain_ids");
+        let actors: Vec<_> = (0..4)
+            .map(|rank| proc_addr.actor_addr(format!("actor_{rank}")))
+            .collect();
+        let region = Region::from(shape!(hosts = 2, actors = 2));
+        let destinations = CastDestination::mesh(region.clone(), actors.clone()).unwrap();
+        let id = |destinations: &ValueMesh<CastDestination>, policy| {
+            CastDomainId::for_destinations(destinations, policy)
+        };
+        let block = TilingPolicy::BlockPartitioning;
+
+        assert_eq!(
+            id(&destinations, block),
+            id(
+                &CastDestination::mesh(region.clone(), actors.clone()).unwrap(),
+                block
+            ),
+            "equal destinations and policy should share an id"
+        );
+        let subset_region = region.range("hosts", 1..2).unwrap();
+        assert_eq!(
+            id(
+                &CastDestination::subset(&destinations, subset_region.clone()).unwrap(),
+                block
+            ),
+            id(
+                &CastDestination::mesh(subset_region, actors[2..].to_vec()).unwrap(),
+                block
+            ),
+            "a subset should share an id with the equal mesh"
+        );
+
+        let mut reordered = actors.clone();
+        reordered.swap(0, 1);
+        let flat = Region::from(shape!(actors = 4));
+        for (other, reason) in [
+            (
+                id(
+                    &CastDestination::mesh(region.clone(), reordered).unwrap(),
+                    block,
+                ),
+                "reordered actors",
+            ),
+            (
+                id(&CastDestination::mesh(flat, actors).unwrap(), block),
+                "a different shape",
+            ),
+            (
+                id(&destinations, TilingPolicy::Bisection),
+                "a different tiling policy",
+            ),
+        ] {
+            assert_ne!(
+                id(&destinations, block),
+                other,
+                "{reason} should change the id"
+            );
+        }
     }
 
     #[test]

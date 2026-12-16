@@ -684,13 +684,11 @@ impl<A: Referable> Drop for ActorMesh<A> {
 
 impl<A: Referable> DataActorMeshRef<A> {
     fn new_unchecked(id: ActorMeshId, members: ValueMesh<ActorRef<A>>) -> Self {
-        Self::with_cast_domain_config(
-            id,
-            members,
-            CastDomainId::new(),
+        let cast_domain = ActorMeshCastDomain::derived(
+            Self::cast_destinations(&members),
             default_cast_tiling_policy(),
-            None,
-        )
+        );
+        Self::with_cast_domain(id, members, cast_domain, None)
     }
 
     fn with_cast_domain_config(
@@ -700,7 +698,20 @@ impl<A: Referable> DataActorMeshRef<A> {
         tiling_policy: TilingPolicy,
         display_name: Option<Arc<DataMeshDisplayName>>,
     ) -> Self {
-        let cast_domain = Self::cast_domain_for(&members, cast_domain_id, tiling_policy);
+        let cast_domain = ActorMeshCastDomain::with_config(
+            cast_domain_id,
+            Self::cast_destinations(&members),
+            tiling_policy,
+        );
+        Self::with_cast_domain(id, members, cast_domain, display_name)
+    }
+
+    fn with_cast_domain(
+        id: ActorMeshId,
+        members: ValueMesh<ActorRef<A>>,
+        cast_domain: ActorMeshCastDomain,
+        display_name: Option<Arc<DataMeshDisplayName>>,
+    ) -> Self {
         let members = Arc::new(members);
         Self {
             id,
@@ -711,24 +722,14 @@ impl<A: Referable> DataActorMeshRef<A> {
         }
     }
 
-    fn cast_domain_for(
-        members: &ValueMesh<ActorRef<A>>,
-        cast_domain_id: CastDomainId,
-        tiling_policy: TilingPolicy,
-    ) -> ActorMeshCastDomain {
-        let region = members.region().clone();
+    fn cast_destinations(members: &ValueMesh<ActorRef<A>>) -> Arc<ValueMesh<CastDestination>> {
         let member_addrs = members
             .values()
             .map(|member| member.actor_addr().clone())
-            .collect::<Vec<_>>();
-
-        ActorMeshCastDomain::with_config(
-            cast_domain_id,
-            Arc::new(
-                CastDestination::mesh(region, member_addrs)
-                    .expect("actor refs from a dense mesh preserve cardinality"),
-            ),
-            tiling_policy,
+            .collect();
+        Arc::new(
+            CastDestination::mesh(members.region().clone(), member_addrs)
+                .expect("actor refs from a dense mesh preserve cardinality"),
         )
     }
 
@@ -1095,9 +1096,8 @@ impl<A: Referable> view::RankedSliceable for DataActorMeshRef<A> {
         let members = Arc::new(self.members.sliced(region));
         Self {
             id: self.id.clone(),
-            cast_domain: Arc::new(Self::cast_domain_for(
-                &members,
-                CastDomainId::new(),
+            cast_domain: Arc::new(ActorMeshCastDomain::derived(
+                Self::cast_destinations(&members),
                 self.cast_domain.tiling_policy,
             )),
             members,
@@ -1512,10 +1512,16 @@ impl std::fmt::Debug for ActorMeshCastDomain {
 
 impl ActorMeshCastDomain {
     fn new(destinations: Arc<ValueMesh<CastDestination>>) -> Self {
+        Self::derived(destinations, default_cast_tiling_policy())
+    }
+
+    /// A domain whose id is derived from its destinations and tiling policy,
+    /// so equal member sets share relay routing state.
+    fn derived(destinations: Arc<ValueMesh<CastDestination>>, tiling_policy: TilingPolicy) -> Self {
         Self::with_config(
-            CastDomainId::new(),
+            CastDomainId::for_destinations(&destinations, tiling_policy),
             destinations,
-            default_cast_tiling_policy(),
+            tiling_policy,
         )
     }
 
@@ -2812,13 +2818,30 @@ mod tests {
             .range("replicas", 1..2)
             .expect("rank 1 slice should exist");
 
-        let slice = data.sliced(slice_region);
+        let slice = data.sliced(slice_region.clone());
 
         assert!(matches!(
             slice.cast_domain.tiling_policy,
             TilingPolicy::BlockPartitioning
         ));
         assert_ne!(slice.cast_domain.id, data.cast_domain.id);
+        assert_eq!(
+            data.sliced(slice_region).cast_domain.id,
+            slice.cast_domain.id,
+            "equal slices should share a cast domain"
+        );
+        assert_ne!(
+            data.sliced(region.range("replicas", 0..1).unwrap())
+                .cast_domain
+                .id,
+            slice.cast_domain.id,
+            "slices of different members should not share a cast domain"
+        );
+        assert_eq!(
+            data.sliced(region).cast_domain.id,
+            data.sliced(data.region().clone()).cast_domain.id,
+            "full-region slices should share a cast domain"
+        );
     }
 
     #[tokio::test]
