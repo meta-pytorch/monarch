@@ -20,7 +20,10 @@ use mcts::ModelPrediction;
 
 mod admission;
 mod error;
+mod inference;
 mod settings;
+#[cfg(test)]
+mod test_support;
 
 pub use admission::Checkpoint;
 pub use admission::CohortAdmission;
