@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
         class ConfigureArgs(TypedDict):
             default_transport: NotRequired[ChannelTransport | str]
+            meta_tls_present_task_cert: NotRequired[bool]
             enable_log_forwarding: NotRequired[bool]
             enable_file_capture: NotRequired[bool]
             tail_log_lines: NotRequired[int]
@@ -120,6 +121,9 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
         Transport configuration:
             default_transport: Default channel transport for actor communication.
                 Can be a ChannelTransport enum or explicit address string.
+            meta_tls_present_task_cert: Present the task certificate on
+                outgoing MetaTLS connections, instead of the Thrift client
+                certificate.
 
         Basic logging behavior:
             enable_log_forwarding: Forward child stdout/stderr through the mesh.
