@@ -8,6 +8,7 @@
 
 //! Errors of a self-play engine: starting it and running it.
 
+use std::any::Any;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -111,4 +112,13 @@ impl StreamError {
     pub(crate) fn game(error: impl Error + Send + Sync + 'static) -> Self {
         Self::Game(Arc::new(error))
     }
+}
+
+/// Return the message of a panic payload, which is a `&str` or `String` for `panic!` with a message.
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".to_owned())
 }
