@@ -681,7 +681,7 @@ impl Tiling for Bisection {
 /// This keeps the tiling family open internally via [`Tiling`], while giving
 /// cross-process setup messages a small data value that can be serialized and
 /// reconstructed by remote actors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TilingPolicy {
     /// Recursively split the first varying dimension and contract anchor edges.
     BlockPartitioning,
