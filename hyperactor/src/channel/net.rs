@@ -1171,6 +1171,16 @@ pub(crate) fn listen_with_prebound(
     addr: ChannelAddr,
     prebound: Option<std::net::TcpListener>,
 ) -> Result<(NetListener, ChannelAddr), ServerError> {
+    // ADM-6: simplex, mux and duplex servers all bind here.
+    admission::check_listener(&addr)?;
+    bind_listener(addr, prebound)
+}
+
+/// Bind `addr`, following an alias to the address it binds.
+fn bind_listener(
+    addr: ChannelAddr,
+    prebound: Option<std::net::TcpListener>,
+) -> Result<(NetListener, ChannelAddr), ServerError> {
     match addr {
         ChannelAddr::Tcp(socket_addr) => {
             let std_listener = match prebound {
@@ -1301,7 +1311,7 @@ pub(crate) fn listen_with_prebound(
             // NAT). The alias is fully consumed here -- everything downstream,
             // including the proc namespace derived from this address, uses
             // `dial_to`, which is what remote peers independently construct.
-            let (listener, _bound_addr) = listen_with_prebound(*bind_to, prebound)?;
+            let (listener, _bound_addr) = bind_listener(*bind_to, prebound)?;
             Ok((listener, *dial_to))
         }
         addr @ ChannelAddr::Vsock(VsockAddr::Hybrid { .. }) => Err(ServerError::Listen(
@@ -2868,111 +2878,163 @@ u19txmtkiMEH+aNmekk=
         #[tracing_test::traced_test]
         #[tokio::test]
         async fn test_tls_policy_refuses_before_first_frame() {
-            let _ = crypto_provider::default_provider().install_default();
-            let material = material();
-            let config = hyperactor_config::global::lock();
-            let _guard_cert =
-                config.override_key(TLS_CERT, Pem::Value(material.cert.clone().into_bytes()));
-            let _guard_key = config.override_key(TLS_KEY, Pem::Value(material.key.into_bytes()));
-            let _guard_ca = config.override_key(TLS_CA, Pem::Value(material.ca.into_bytes()));
+            // The policy registration lasts for the whole process, and ADM-6
+            // refuses `tcp://` once it exists, so run where it can't reach
+            // other tests.
+            crate::testing::process_assertion::assert_termination_within(
+                Duration::from_secs(60),
+                || async {
+                    let _ = crypto_provider::default_provider().install_default();
+                    let material = material();
+                    let config = hyperactor_config::global::lock();
+                    let _guard_cert = config
+                        .override_key(TLS_CERT, Pem::Value(material.cert.clone().into_bytes()));
+                    let _guard_key =
+                        config.override_key(TLS_KEY, Pem::Value(material.key.into_bytes()));
+                    let _guard_ca =
+                        config.override_key(TLS_CA, Pem::Value(material.ca.into_bytes()));
 
-            let (local_addr, mut rx) =
-                server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
-                    .expect("failed to serve");
-            let policy = Recorder::new(Err(Rejected("not this peer".to_string())));
-            let _policy = policy_for(&local_addr, policy.clone());
+                    let (local_addr, mut rx) =
+                        server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                            .expect("failed to serve");
+                    let policy = Recorder::new(Err(Rejected("not this peer".to_string())));
+                    let _policy = policy_for(&local_addr, policy.clone());
 
-            let tx = link_to(&local_addr);
-            tx.post(42u64);
+                    let tx = link_to(&local_addr);
+                    tx.post(42u64);
 
-            // Check that admission ran before checking the empty receiver.
-            // A connection that failed during TLS would also deliver nothing.
-            assert_eq!(policy.until_asked().await, leaf_der(&material.cert));
-            assert!(
-                tokio::time::timeout(Duration::from_millis(500), rx.recv())
+                    // Check that admission ran before checking the empty receiver.
+                    // A connection that failed during TLS would also deliver nothing.
+                    assert_eq!(policy.until_asked().await, leaf_der(&material.cert));
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(500), rx.recv())
+                            .await
+                            .is_err(),
+                        "no frame from a refused peer reaches the receiver"
+                    );
+                    // The accept task logs outside this test's span. Match our
+                    // listener's address in the shared buffer.
+                    tokio::time::timeout(Duration::from_secs(10), async {
+                        loop {
+                            let logged = {
+                                let buf = tracing_test::internal::global_buf().lock().unwrap();
+                                String::from_utf8_lossy(&buf).lines().any(|line| {
+                                    line.contains("refused an incoming TLS connection")
+                                        && line.contains(&format!("listener={local_addr}"))
+                                })
+                            };
+                            if logged {
+                                return;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
                     .await
-                    .is_err(),
-                "no frame from a refused peer reaches the receiver"
-            );
-            // The accept task logs outside this test's span. Match our
-            // listener's address in the shared buffer.
-            tokio::time::timeout(Duration::from_secs(10), async {
-                loop {
-                    let logged = {
-                        let buf = tracing_test::internal::global_buf().lock().unwrap();
-                        String::from_utf8_lossy(&buf).lines().any(|line| {
-                            line.contains("refused an incoming TLS connection")
-                                && line.contains(&format!("listener={local_addr}"))
-                        })
-                    };
-                    if logged {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
+                    .expect("the refusal is logged");
+                    // libtest never exits 17, so the parent sees it only
+                    // if this body ran to the end.
+                    std::process::exit(17);
+                },
+                17,
+            )
             .await
-            .expect("the refusal is logged");
+            .expect("the refusal test ran to the end in a fresh process");
         }
 
         /// ADM-1. An allowed peer can send a channel message. The policy
         /// records the leaf certificate it checked.
-        #[async_timed_test(timeout_secs = 30)]
+        // The child-process wrapper needs libtest's named thread, and its
+        // deadline bounds the test.
+        #[tokio::test]
         async fn test_tls_policy_sees_peer_chain_and_admits() {
-            let _ = crypto_provider::default_provider().install_default();
-            let material = material();
-            let config = hyperactor_config::global::lock();
-            let _guard_cert =
-                config.override_key(TLS_CERT, Pem::Value(material.cert.clone().into_bytes()));
-            let _guard_key = config.override_key(TLS_KEY, Pem::Value(material.key.into_bytes()));
-            let _guard_ca = config.override_key(TLS_CA, Pem::Value(material.ca.into_bytes()));
+            // The policy registration lasts for the whole process, and ADM-6
+            // refuses `tcp://` once it exists, so run where it can't reach
+            // other tests.
+            crate::testing::process_assertion::assert_termination_within(
+                Duration::from_secs(60),
+                || async {
+                    let _ = crypto_provider::default_provider().install_default();
+                    let material = material();
+                    let config = hyperactor_config::global::lock();
+                    let _guard_cert = config
+                        .override_key(TLS_CERT, Pem::Value(material.cert.clone().into_bytes()));
+                    let _guard_key =
+                        config.override_key(TLS_KEY, Pem::Value(material.key.into_bytes()));
+                    let _guard_ca =
+                        config.override_key(TLS_CA, Pem::Value(material.ca.into_bytes()));
 
-            let (local_addr, mut rx) =
-                server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
-                    .expect("failed to serve");
-            let policy = Recorder::new(Ok(()));
-            let _policy = policy_for(&local_addr, policy.clone());
+                    let (local_addr, mut rx) =
+                        server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                            .expect("failed to serve");
+                    let policy = Recorder::new(Ok(()));
+                    let _policy = policy_for(&local_addr, policy.clone());
 
-            let tx = link_to(&local_addr);
-            tx.post(42u64);
+                    let tx = link_to(&local_addr);
+                    tx.post(42u64);
 
-            assert_eq!(rx.recv().await.expect("failed to receive"), 42u64);
-            assert_eq!(policy.until_asked().await, leaf_der(&material.cert));
+                    assert_eq!(rx.recv().await.expect("failed to receive"), 42u64);
+                    assert_eq!(policy.until_asked().await, leaf_der(&material.cert));
+                    // libtest never exits 17, so the parent sees it only
+                    // if this body ran to the end.
+                    std::process::exit(17);
+                },
+                17,
+            )
+            .await
+            .expect("the admission test ran to the end in a fresh process");
         }
 
         /// ADM-1. The client completes TLS and sends no Monarch header
         /// (`LinkInit`). The listener must still ask the policy whether to let
         /// the client in. The test checks that the policy got the client's
         /// certificate.
-        #[async_timed_test(timeout_secs = 30)]
+        // The child-process wrapper needs libtest's named thread, and its
+        // deadline bounds the test.
+        #[tokio::test]
         async fn test_tls_policy_decides_before_link_init() {
-            let _ = crypto_provider::default_provider().install_default();
-            let ca = test_ca();
-            let server = material_from(&ca);
-            let client = material_from(&ca);
-            let config = hyperactor_config::global::lock();
-            let _guard_cert =
-                config.override_key(TLS_CERT, Pem::Value(server.cert.clone().into_bytes()));
-            let _guard_key = config.override_key(TLS_KEY, Pem::Value(server.key.into_bytes()));
-            let _guard_ca = config.override_key(TLS_CA, Pem::Value(server.ca.clone().into_bytes()));
+            // The policy registration lasts for the whole process, and ADM-6
+            // refuses `tcp://` once it exists, so run where it can't reach
+            // other tests.
+            crate::testing::process_assertion::assert_termination_within(
+                Duration::from_secs(60),
+                || async {
+                    let _ = crypto_provider::default_provider().install_default();
+                    let ca = test_ca();
+                    let server = material_from(&ca);
+                    let client = material_from(&ca);
+                    let config = hyperactor_config::global::lock();
+                    let _guard_cert =
+                        config.override_key(TLS_CERT, Pem::Value(server.cert.clone().into_bytes()));
+                    let _guard_key =
+                        config.override_key(TLS_KEY, Pem::Value(server.key.into_bytes()));
+                    let _guard_ca =
+                        config.override_key(TLS_CA, Pem::Value(server.ca.clone().into_bytes()));
 
-            let (local_addr, _rx) =
-                server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
-                    .expect("failed to serve");
-            let policy = Recorder::new(Err(Rejected("not this peer".to_string())));
-            let _policy = policy_for(&local_addr, policy.clone());
+                    let (local_addr, _rx) =
+                        server::serve::<u64>(ChannelAddr::Tls(TlsAddr::new("localhost", 0)), None)
+                            .expect("failed to serve");
+                    let policy = Recorder::new(Err(Rejected("not this peer".to_string())));
+                    let _policy = policy_for(&local_addr, policy.clone());
 
-            let _tls = raw_handshake(&local_addr, &server.ca, &client).await;
+                    let _tls = raw_handshake(&local_addr, &server.ca, &client).await;
 
-            // The client has sent only TLS handshake data. The certificates
-            // are distinct, so we can tell which one the policy checked.
-            let asked_about = policy.until_asked().await;
-            assert_eq!(asked_about, leaf_der(&client.cert));
-            assert_ne!(
-                asked_about,
-                leaf_der(&server.cert),
-                "the policy saw the client's own certificate, not the server's"
-            );
+                    // The client has sent only TLS handshake data. The certificates
+                    // are distinct, so we can tell which one the policy checked.
+                    let asked_about = policy.until_asked().await;
+                    assert_eq!(asked_about, leaf_der(&client.cert));
+                    assert_ne!(
+                        asked_about,
+                        leaf_der(&server.cert),
+                        "the policy saw the client's own certificate, not the server's"
+                    );
+                    // libtest never exits 17, so the parent sees it only
+                    // if this body ran to the end.
+                    std::process::exit(17);
+                },
+                17,
+            )
+            .await
+            .expect("the pre-LinkInit test ran to the end in a fresh process");
         }
 
         /// Complete a TLS handshake with `listener` as a raw client

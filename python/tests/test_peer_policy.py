@@ -317,6 +317,15 @@ def test_client_installs_the_policy_before_bootstrapping() -> None:
             actor_mesh._init_client_context()
 
 
+# ADM-6 in hyperactor/src/channel/admission.rs
+@isolate_in_subprocess(env=_spec("returns_admits"), timeout=TIMEOUT)
+def test_a_protected_worker_refuses_to_serve_plain_tcp() -> None:
+    with pytest.raises(ValueError, match="can't apply it"):
+        bootstrap.start_worker_loop_forever(
+            ca="trust_all_connections", address="tcp://127.0.0.1:0"
+        ).get(timeout=30)
+
+
 def _must_not_start(*args: object, **kwargs: object) -> None:
     raise AssertionError("native startup ran without the named policy")
 

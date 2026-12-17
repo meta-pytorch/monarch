@@ -155,7 +155,8 @@ def start_worker_loop_forever(
     reads it for the whole process. This call sets up the policy, or reuses
     the one set up earlier, before its server listens (PI-1 and PI-5 in
     ``peer_policy.py``). A ``tcp://`` listener doesn't authenticate peers, so
-    no policy applies to it.
+    once a policy is installed or required, this call refuses to serve
+    ``tcp://`` (ADM-6 in hyperactor's ``channel/admission.rs``).
 
     Pass ``private_key=None`` and ``ca="trust_all_connections"``; other values
     raise ``NotImplementedError``. The address chooses the transport. A
