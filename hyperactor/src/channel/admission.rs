@@ -52,6 +52,9 @@
 //!   can't apply to it. Each listener is judged when it binds: one bound
 //!   before a policy is registered keeps serving, so a process registers its
 //!   policy before it opens listeners, as Monarch's startup paths do.
+//!   When `tcp://host:fdN` is the whole address,
+//!   [`ChannelAddr::from_zmq_url_with_listener`] applies this rule
+//!   before calling `listen()` on the descriptor.
 
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -170,12 +173,28 @@ pub(crate) async fn admit_incoming(
     decide(GATE.get(), chain, ctx).await
 }
 
+/// Why ADM-6 refuses a plaintext listener.
+const PLAINTEXT_REFUSAL: &str = "this process admits peers through a TLS peer policy, and a \
+     plaintext listener can't apply it; serve tls:// or metatls://";
+
+/// Whether this process admits peers through a policy, or requires one.
+fn protected() -> bool {
+    GATE.get().is_some() || hyperactor_config::global::get(config::TLS_PEER_POLICY_REQUIRED)
+}
+
 /// Refuse a plaintext TCP listener in a process that admits peers through a
 /// policy, or requires one (ADM-6).
 pub(crate) fn check_listener(addr: &ChannelAddr) -> Result<(), ServerError> {
-    let protected =
-        GATE.get().is_some() || hyperactor_config::global::get(config::TLS_PEER_POLICY_REQUIRED);
-    check_listener_when(protected, addr)
+    check_listener_when(protected(), addr)
+}
+
+/// Refuse the descriptor in a `tcp://host:fdN` address before it's adopted,
+/// in a process that admits peers through a policy, or requires one (ADM-6).
+pub(crate) fn check_adopted_plaintext(url: &str) -> anyhow::Result<()> {
+    if protected() {
+        anyhow::bail!("refusing the listener descriptor in {url}: {PLAINTEXT_REFUSAL}");
+    }
+    Ok(())
 }
 
 /// Taking `protected` as an argument lets tests exercise both cases without
@@ -198,10 +217,7 @@ fn check_listener_when(protected: bool, addr: &ChannelAddr) -> Result<(), Server
     if protected && tcp_socket && !advertised.transport().is_tls() {
         return Err(ServerError::Listen(
             addr.clone(),
-            std::io::Error::other(
-                "this process admits peers through a TLS peer policy, and a plaintext \
-                 listener can't apply it; serve tls:// or metatls://",
-            ),
+            std::io::Error::other(PLAINTEXT_REFUSAL),
         ));
     }
     Ok(())
@@ -293,9 +309,20 @@ impl Gate {
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::AsRawFd;
+    use std::os::fd::FromRawFd;
+    use std::os::fd::IntoRawFd;
+    use std::os::fd::OwnedFd;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
 
+    use nix::sys::socket::AddressFamily;
+    use nix::sys::socket::SockFlag;
+    use nix::sys::socket::SockType;
+    use nix::sys::socket::SockaddrIn;
+    use nix::sys::socket::bind;
+    use nix::sys::socket::getsockname;
+    use nix::sys::socket::socket;
     use tokio::sync::Notify;
 
     use super::*;
@@ -375,8 +402,10 @@ mod tests {
     }
 
     /// ADM-6: with the requirement on, the simplex, mux and duplex servers
-    /// all refuse `tcp://`, and a Unix listener still serves. The override
-    /// is visible to every test in the process, so this runs in its own.
+    /// all refuse `tcp://`, and a Unix listener still serves. An adopted
+    /// `tcp://` descriptor is refused before `listen()` and stays with its
+    /// caller. The override is visible to every test in the process, so this
+    /// runs in its own.
     #[tokio::test]
     async fn test_required_process_refuses_plaintext_on_every_server() {
         crate::testing::process_assertion::assert_termination_within(
@@ -405,6 +434,51 @@ mod tests {
                     .is_ok(),
                     "a Unix listener still serves"
                 );
+
+                let socket = socket(
+                    AddressFamily::Inet,
+                    SockType::Stream,
+                    SockFlag::empty(),
+                    None,
+                )
+                .expect("a TCP socket");
+                bind(socket.as_raw_fd(), &SockaddrIn::new(127, 0, 0, 1, 0))
+                    .expect("bound to an ephemeral port");
+                let bound = getsockname::<SockaddrIn>(socket.as_raw_fd()).expect("a bound name");
+                // One owner at a time: the number now belongs to whoever
+                // adopts it.
+                let fd = socket.into_raw_fd();
+                let url = format!("tcp://127.0.0.1:fd{fd}");
+                let refused = ChannelAddr::from_zmq_url_with_listener(&url)
+                    .expect_err("an adopted tcp:// descriptor is refused")
+                    .to_string();
+                assert!(
+                    refused.contains(&url) && refused.contains("can't apply it"),
+                    "the refusal names the address and ADM-6's reason: {refused}"
+                );
+                // SAFETY: `F_GETFD` reads a descriptor number's flags and never
+                // closes it. A number that isn't open returns -1, the outcome
+                // the assertion below rules out.
+                let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+                assert_ne!(flags, -1, "the refused descriptor is still open");
+                assert_eq!(
+                    getsockname::<SockaddrIn>(fd).expect("still a socket"),
+                    bound,
+                    "it's still the socket that was handed over"
+                );
+                let probe = std::net::TcpStream::connect_timeout(
+                    &std::net::SocketAddr::from((bound.ip(), bound.port())),
+                    Duration::from_secs(1),
+                );
+                assert_eq!(
+                    probe.map(drop).map_err(|error| error.kind()),
+                    Err(std::io::ErrorKind::ConnectionRefused),
+                    "the refused socket never listened"
+                );
+                // SAFETY: `fd` is the open socket checked above, and the
+                // refused parse didn't adopt it, so this test is its only owner.
+                drop(unsafe { OwnedFd::from_raw_fd(fd) });
+
                 // libtest never exits 17, so the parent sees it only if this
                 // body ran to the end.
                 std::process::exit(17);
