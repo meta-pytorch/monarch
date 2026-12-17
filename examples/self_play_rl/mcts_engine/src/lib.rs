@@ -12,13 +12,19 @@
 //! Each game is a `mcts::SearchTree` driven through `select` and
 //! `apply_prediction`. Inference is batched across workers by predictor
 //! generation; new games start in cohorts on the latest checkpoint; and
-//! snapshots store each game as its moves, replayed for recovery. This crate has
-//! no Python dependency; `mcts_py` hosts it for Python.
+//! snapshots store each game as its moves, replayed for recovery. A
+//! `SelfPlayEngine` yields completed games in batches, takes newer checkpoints,
+//! encodes snapshots as bytes, and shuts down. It does no file I/O. This crate
+//! has no Python dependency; `mcts_py` wraps it for Python.
+
+use std::sync::Mutex;
+use std::sync::MutexGuard;
 
 use mcts::GameState;
 use mcts::ModelPrediction;
 
 mod admission;
+mod engine;
 mod error;
 mod inference;
 mod output;
@@ -30,12 +36,26 @@ mod worker;
 
 pub use admission::Checkpoint;
 pub use admission::CohortAdmission;
+pub use engine::SelfPlayEngine;
+pub use error::CaptureError;
 pub use error::StartError;
 pub use error::StreamError;
+pub use output::CompletedBatch;
+pub use output::EngineProgress;
 pub use output::StreamOutputReceiver;
 pub use settings::EngineSettings;
 pub use settings::RootNoise;
 pub use snapshot::EncodedSnapshot;
+
+/// Lock an engine mutex.
+///
+/// A lock is poisoned only after a holder panicked. An engine thread panic already
+/// stopped the engine, and a caller's panic already reached the caller.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .expect("a lock holder panicked, which already failed the engine or the call")
+}
 
 /// Game rules, prediction, and example conversion for pinned streaming self-play.
 ///
