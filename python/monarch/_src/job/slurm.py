@@ -40,40 +40,62 @@ def _allocated_hostnames(job_info: Dict[str, Any]) -> List[str]:
     The layout of ``job_resources`` differs between Slurm releases, so each known
     layout is tried in turn:
 
-    - newer releases list the nodes as ``job_resources.nodes.allocation[*].name``;
-    - older releases (e.g. 23.11) list them as
-      ``job_resources.allocated_nodes[*].nodename`` and make ``job_resources.nodes``
-      a hostlist expression such as ``"node[01-04]"``, which is the fallback if
-      neither list is present.
+    - 24.05 and newer list the nodes as ``job_resources.nodes.allocation[*].name``;
+    - 22.05 to 23.11 list them as ``job_resources.allocated_nodes[*].nodename``;
+    - 21.08 only names them in ``job_resources.nodes``, a hostlist expression such
+      as ``"node[01-04]"``, and keys ``allocated_nodes`` by index.
+
+    Raises ``RuntimeError`` if no layout yields a hostname.
     """
     job_resources = job_info.get("job_resources") or {}
     nodes_info = job_resources.get("nodes")
+    allocated = job_resources.get("allocated_nodes")
 
     if isinstance(nodes_info, dict):
-        hostnames = [node["name"] for node in nodes_info.get("allocation") or []]
+        hostnames = [
+            node["name"]
+            for node in nodes_info.get("allocation") or []
+            if "name" in node
+        ]
         if hostnames:
             return hostnames
 
-    allocated = job_resources.get("allocated_nodes") or []
-    hostnames = [node["nodename"] for node in allocated]
-    if hostnames:
-        return hostnames
+    if isinstance(allocated, list):
+        hostnames = [node["nodename"] for node in allocated if "nodename" in node]
+        if hostnames:
+            return hostnames
 
     if isinstance(nodes_info, str) and nodes_info:
-        try:
-            result = subprocess.run(
-                ["scontrol", "show", "hostnames", nodes_info],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        except subprocess.CalledProcessError as e:
-            raise RuntimeError(
-                f"Failed to expand SLURM node list {nodes_info!r}: {e.stderr}"
-            ) from e
-        return result.stdout.split()
+        return _expand_hostlist(nodes_info)
 
-    return []
+    raise RuntimeError(
+        f"Could not find the allocated nodes of SLURM job {job_info.get('job_id')} "
+        "in the `squeue --json` output: expected `job_resources.nodes.allocation`, "
+        "`job_resources.allocated_nodes` or a hostlist in `job_resources.nodes`, "
+        f"but `job_resources` has keys {sorted(job_resources)}"
+    )
+
+
+def _expand_hostlist(hostlist: str) -> List[str]:
+    """Expand a hostlist expression such as ``"node[01-04]"`` into hostnames."""
+    try:
+        result = subprocess.run(
+            ["scontrol", "show", "hostnames", hostlist],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(
+            f"Failed to expand SLURM node list {hostlist!r}: {e.stderr}"
+        ) from e
+    hostnames = result.stdout.split()
+    if not hostnames:
+        # scontrol exits with 0 even if it can't parse the hostlist.
+        raise RuntimeError(
+            f"Failed to expand SLURM node list {hostlist!r}: {result.stderr}"
+        )
+    return hostnames
 
 
 class SlurmJob(JobTrait):

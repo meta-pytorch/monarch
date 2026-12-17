@@ -428,7 +428,19 @@ def _fake_slurm_cli(job_info, hostlists=None):
             id="allocated-nodes",
         ),
         pytest.param(
-            {"job_state": ["RUNNING"], "job_resources": {"nodes": "host-[a-b]"}},
+            # Slurm 21.08 keys ``allocated_nodes`` by index and leaves out the
+            # node names, so they have to come from the hostlist expression.
+            {
+                "job_state": "RUNNING",
+                "job_resources": {
+                    "nodes": "host-[a-b]",
+                    "allocated_hosts": 2,
+                    "allocated_nodes": {
+                        "0": {"cpus": 1, "memory": 1},
+                        "1": {"cpus": 1, "memory": 1},
+                    },
+                },
+            },
             {"host-[a-b]": "host-a\nhost-b\n"},
             id="hostlist-expression",
         ),
@@ -447,7 +459,25 @@ def test_wait_for_job_start_reads_hostnames_from_each_squeue_layout(
     assert hostnames == ["host-a", "host-b"]
 
 
-def test_wait_for_job_start_reports_unexpandable_hostlist():
+def _scontrol_fails(command):
+    raise subprocess.CalledProcessError(1, command, stderr="no configuration source")
+
+
+def _scontrol_rejects_hostlist(command):
+    # scontrol reports an invalid hostlist on stderr but still exits with 0.
+    return subprocess.CompletedProcess(
+        command, 0, stdout="", stderr=f"Invalid hostlist: {command[3]}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "scontrol, message",
+    [
+        (_scontrol_fails, "Failed to expand.*no configuration source"),
+        (_scontrol_rejects_hostlist, "Failed to expand.*Invalid hostlist"),
+    ],
+)
+def test_wait_for_job_start_reports_unexpandable_hostlist(scontrol, message):
     job = _make_job()
     job._slurm_job_id = "12345"
     job_info = {"job_state": ["RUNNING"], "job_resources": {"nodes": "host-[a-"}}
@@ -455,11 +485,45 @@ def test_wait_for_job_start_reports_unexpandable_hostlist():
 
     def _run(*args, **kwargs):
         if args[0][0] == "scontrol":
-            raise subprocess.CalledProcessError(1, args[0], stderr="invalid hostlist")
+            return scontrol(args[0])
         return fake_cli(*args, **kwargs)
 
     with patch("monarch._src.job.slurm.subprocess.run", side_effect=_run):
-        with pytest.raises(RuntimeError, match="Failed to expand.*invalid hostlist"):
+        with pytest.raises(RuntimeError, match=message):
+            job._wait_for_job_start("12345", expected_nodes=2, timeout=5)
+
+
+@pytest.mark.parametrize(
+    "job_resources, keys",
+    [
+        pytest.param(None, r"\[\]", id="no-job-resources"),
+        pytest.param(
+            {"nodes": {"count": 2}, "cpus": 2},
+            r"\['cpus', 'nodes'\]",
+            id="no-allocation",
+        ),
+        pytest.param(
+            {"allocated_nodes": [{"cpus_used": 0}]},
+            r"\['allocated_nodes'\]",
+            id="no-nodename",
+        ),
+    ],
+)
+def test_wait_for_job_start_reports_unknown_squeue_layout(job_resources, keys):
+    job = _make_job()
+    job._slurm_job_id = "12345"
+    job_info = {
+        "job_id": 12345,
+        "job_state": ["RUNNING"],
+        "job_resources": job_resources,
+    }
+    with patch(
+        "monarch._src.job.slurm.subprocess.run", side_effect=_fake_slurm_cli(job_info)
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match=f"Could not find the allocated nodes of SLURM job 12345 .*{keys}",
+        ):
             job._wait_for_job_start("12345", expected_nodes=2, timeout=5)
 
 
