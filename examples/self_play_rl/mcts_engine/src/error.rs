@@ -21,6 +21,34 @@ pub enum StartError {
     InvalidSettings(String),
 }
 
+/// Why a snapshot cannot resume in this engine.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RestoreError {
+    /// The snapshot's worker count differs from the engine's worker threads.
+    #[error("self-play snapshot has {found} workers, expected {expected}")]
+    WorkerCount { found: usize, expected: usize },
+    /// The snapshot's worker indices, in order, are not 0, 1, 2, and so on.
+    #[error("self-play snapshot has worker index {found} where {expected} was expected")]
+    WorkerIndex { found: usize, expected: usize },
+    /// The snapshot's current checkpoint version has no predictor.
+    #[error("self-play snapshot requires checkpoint version {0}")]
+    MissingCheckpoint(i64),
+    /// A game's generation is newer than the snapshot's current generation.
+    #[error(
+        "self-play snapshot episode generation {generation} is newer than current generation {current}"
+    )]
+    FutureGeneration { generation: usize, current: usize },
+    /// Two games, or a game and the current checkpoint, pin one generation to different versions.
+    #[error(
+        "self-play snapshot generation {generation} refers to checkpoints {first} and {second}"
+    )]
+    ConflictingGeneration {
+        generation: usize,
+        first: i64,
+        second: i64,
+    },
+}
+
 /// Why a restore drops a snapshotted game instead of resuming it.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ReplayError {
@@ -36,6 +64,20 @@ pub(crate) enum ReplayError {
     /// The replay ends in a terminal or adjudicated position.
     #[error("the game has already ended")]
     Finished,
+}
+
+/// Bytes that do not decode to an `EngineSnapshot`.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SnapshotError {
+    /// The bytes end inside the digest.
+    #[error("self-play snapshot is truncated")]
+    Truncated,
+    /// The payload's SHA-256 differs from the stored digest.
+    #[error("self-play snapshot checksum does not match")]
+    ChecksumMismatch,
+    /// The payload is not a bincode `EngineSnapshot`, or bytes remain after it.
+    #[error("self-play snapshot payload is invalid: {0}")]
+    Payload(String),
 }
 
 /// Failure that stops a running self-play engine. The consumer receives it in place of the next output.
