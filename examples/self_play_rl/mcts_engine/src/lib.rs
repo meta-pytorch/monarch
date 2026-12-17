@@ -21,6 +21,7 @@ use mcts::ModelPrediction;
 mod admission;
 mod error;
 mod inference;
+mod output;
 mod settings;
 mod snapshot;
 #[cfg(test)]
@@ -31,6 +32,7 @@ pub use admission::Checkpoint;
 pub use admission::CohortAdmission;
 pub use error::StartError;
 pub use error::StreamError;
+pub use output::StreamOutputReceiver;
 pub use settings::EngineSettings;
 pub use settings::RootNoise;
 pub use snapshot::EncodedSnapshot;
@@ -125,6 +127,16 @@ impl EngineMetrics {
         self.batch_fill_time_us += other.batch_fill_time_us;
         self.predictor_time_us += other.predictor_time_us;
     }
+}
+
+/// Completed games and progress since the previous stream output.
+pub struct StreamOutput<Example> {
+    /// Finished games made available by this output.
+    pub completed_games: Vec<CompletedEpisode<Example>>,
+    /// Moves searched and played since the previous output.
+    pub move_searches: usize,
+    /// Timing and batching measurements for this output.
+    pub metrics: EngineMetrics,
 }
 
 /// Training examples from one finished game and the episode identity that deduplicates it.
