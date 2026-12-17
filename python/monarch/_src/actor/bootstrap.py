@@ -261,11 +261,10 @@ def attach_to_workers(
     ``attach_to_workers`` treats it as a reference to an already-serving
     worker. Dialing uses ``dial_to``; ``bind_to`` remains a serve-side detail.
 
-    private_key is a tls private key file loaded as bytes used to establish secure connections.
-    The workers must trust this private_key in their certificate authority file.
-
-    ca is a certificate authority key file. This client will only trust workers with private_keys signed
-    by the ca file.
+    Pass ``private_key=None`` and ``ca="trust_all_connections"``; other values
+    raise ``NotImplementedError``. Each worker's address chooses the transport,
+    and a ``tls://`` connection takes its credentials as
+    :func:`start_worker_loop_forever` describes.
 
     If pairing or the configuration push fails on any host, ``initialized``
     raises :class:`AttachError`, a ``RuntimeError`` whose ``failures`` name
