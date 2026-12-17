@@ -44,6 +44,14 @@
 //! - **ADM-5 (require a peer certificate).** If a policy is registered,
 //!   Hyperactor refuses peers that present no certificate without calling
 //!   the policy.
+//! - **ADM-6 (no plaintext listener when protected).** A process that has
+//!   registered a policy, or has `TLS_PEER_POLICY_REQUIRED` enabled, refuses
+//!   to serve a channel that would accept plaintext TCP: a TCP socket whose
+//!   advertised address isn't TLS. Serving fails before any connection is
+//!   accepted. A plaintext listener authenticates no peer, so the policy
+//!   can't apply to it. Each listener is judged when it binds: one bound
+//!   before a policy is registered keeps serving, so a process registers its
+//!   policy before it opens listeners, as Monarch's startup paths do.
 
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -55,6 +63,7 @@ use rustls::pki_types::CertificateDer;
 use tokio::sync::Semaphore;
 
 use crate::channel::ChannelAddr;
+use crate::channel::net::ServerError;
 use crate::config;
 
 /// The connection addresses Hyperactor passes to a [`PeerPolicy`] alongside
@@ -159,6 +168,43 @@ pub(crate) async fn admit_incoming(
     ctx: PeerCtx,
 ) -> Result<(), Refusal> {
     decide(GATE.get(), chain, ctx).await
+}
+
+/// Refuse a plaintext TCP listener in a process that admits peers through a
+/// policy, or requires one (ADM-6).
+pub(crate) fn check_listener(addr: &ChannelAddr) -> Result<(), ServerError> {
+    let protected =
+        GATE.get().is_some() || hyperactor_config::global::get(config::TLS_PEER_POLICY_REQUIRED);
+    check_listener_when(protected, addr)
+}
+
+/// Taking `protected` as an argument lets tests exercise both cases without
+/// changing the process-wide registration.
+fn check_listener_when(protected: bool, addr: &ChannelAddr) -> Result<(), ServerError> {
+    // The socket binds the innermost `bind_to`. The acceptor runs TLS only
+    // if the address the listener advertises is TLS: an alias's `dial_to`,
+    // or the address itself (`prepare_accepted_stream`).
+    let (mut bound, advertised) = match addr {
+        ChannelAddr::Alias { dial_to, bind_to } => (bind_to.as_ref(), dial_to.as_ref()),
+        addr => (addr, addr),
+    };
+    while let ChannelAddr::Alias { bind_to, .. } = bound {
+        bound = bind_to;
+    }
+    let tcp_socket = matches!(
+        bound,
+        ChannelAddr::Tcp(_) | ChannelAddr::Tls(_) | ChannelAddr::MetaTls(_)
+    );
+    if protected && tcp_socket && !advertised.transport().is_tls() {
+        return Err(ServerError::Listen(
+            addr.clone(),
+            std::io::Error::other(
+                "this process admits peers through a TLS peer policy, and a plaintext \
+                 listener can't apply it; serve tls:// or metatls://",
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Decide whether a TLS connection may proceed after the handshake.
@@ -267,6 +313,108 @@ mod tests {
         vec![CertificateDer::from(vec![0u8])]
     }
 
+    fn tcp() -> ChannelAddr {
+        ChannelAddr::Tcp("127.0.0.1:0".parse().unwrap())
+    }
+
+    fn tls() -> ChannelAddr {
+        ChannelAddr::Tls(crate::channel::TlsAddr::new("localhost", 0))
+    }
+
+    fn alias(dial_to: ChannelAddr, bind_to: ChannelAddr) -> ChannelAddr {
+        ChannelAddr::Alias {
+            dial_to: Box::new(dial_to),
+            bind_to: Box::new(bind_to),
+        }
+    }
+
+    /// ADM-6: a protected process refuses any listener whose acceptor would
+    /// be plaintext TCP, through aliases too, and serves TLS and local
+    /// listeners.
+    #[test]
+    fn test_protected_process_refuses_plaintext_listeners() {
+        let refused = check_listener_when(true, &tcp()).expect_err("tcp:// is refused");
+        assert!(
+            refused.to_string().contains("can't apply it"),
+            "the error names why: {refused}"
+        );
+        for plaintext in [
+            alias(tcp(), tcp()),
+            // A nested alias binds its innermost `bind_to`.
+            alias(tcp(), alias(tcp(), tcp())),
+            // A TLS socket that advertises a plaintext address accepts
+            // without TLS.
+            alias(tcp(), tls()),
+        ] {
+            assert!(
+                check_listener_when(true, &plaintext).is_err(),
+                "{plaintext} is refused"
+            );
+        }
+        for allowed in [
+            tls(),
+            ChannelAddr::MetaTls(crate::channel::TlsAddr::new("localhost", 0)),
+            // The acceptor follows the advertised TLS address.
+            alias(tls(), tcp()),
+            ChannelAddr::any(crate::channel::ChannelTransport::Unix),
+        ] {
+            assert!(
+                check_listener_when(true, &allowed).is_ok(),
+                "{allowed} still serves"
+            );
+        }
+    }
+
+    /// ADM-6: without a policy or the requirement, `tcp://` serves as before.
+    #[test]
+    fn test_unprotected_process_serves_plaintext_listeners() {
+        assert!(
+            check_listener_when(false, &tcp()).is_ok(),
+            "tcp:// still serves"
+        );
+    }
+
+    /// ADM-6: with the requirement on, the simplex, mux and duplex servers
+    /// all refuse `tcp://`, and a Unix listener still serves. The override
+    /// is visible to every test in the process, so this runs in its own.
+    #[tokio::test]
+    async fn test_required_process_refuses_plaintext_on_every_server() {
+        crate::testing::process_assertion::assert_termination_within(
+            Duration::from_secs(60),
+            || async {
+                let lock = hyperactor_config::global::lock();
+                let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, true);
+                let refusals = [
+                    crate::channel::serve::<u64>(tcp()).map(|_| ()),
+                    crate::channel::serve_mux::<u64, u64, u64>(tcp(), None).map(|_| ()),
+                    crate::channel::duplex::serve::<u64, u64>(tcp(), None)
+                        .map(|_| ())
+                        .map_err(Into::into),
+                ];
+                for (server, refusal) in ["simplex", "mux", "duplex"].iter().zip(refusals) {
+                    let refused = refusal.expect_err("tcp:// is refused");
+                    assert!(
+                        refused.to_string().contains("can't apply it"),
+                        "the {server} server refuses for ADM-6: {refused}"
+                    );
+                }
+                assert!(
+                    crate::channel::serve::<u64>(ChannelAddr::any(
+                        crate::channel::ChannelTransport::Unix
+                    ))
+                    .is_ok(),
+                    "a Unix listener still serves"
+                );
+                // libtest never exits 17, so the parent sees it only if this
+                // body ran to the end.
+                std::process::exit(17);
+            },
+            17,
+        )
+        .await
+        .expect("the requirement test ran to the end in a fresh process");
+    }
+
     /// Admits, or refuses with a fixed reason.
     struct Verdict(Result<(), Rejected>);
 
@@ -343,9 +491,23 @@ mod tests {
     /// refused. The requirement is read from configuration.
     #[tokio::test]
     async fn test_required_without_policy_refuses() {
-        let lock = hyperactor_config::global::lock();
-        let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, true);
-        assert_eq!(decide(None, chain(), ctx()).await, Err(Refusal::NoPolicy));
+        // The requirement override is visible to every test in the
+        // process, and ADM-6 refuses `tcp://` under it, so run in a
+        // child process.
+        crate::testing::process_assertion::assert_termination_within(
+            Duration::from_secs(60),
+            || async {
+                let lock = hyperactor_config::global::lock();
+                let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, true);
+                assert_eq!(decide(None, chain(), ctx()).await, Err(Refusal::NoPolicy));
+                // libtest never exits 17, so the parent sees it only if this
+                // body ran to the end.
+                std::process::exit(17);
+            },
+            17,
+        )
+        .await
+        .expect("the requirement test ran to the end in a fresh process");
     }
 
     /// ADM-2: with no policy required and none registered, a connection is
@@ -361,23 +523,37 @@ mod tests {
     /// required.
     #[tokio::test]
     async fn test_registered_policy_decides() {
-        let lock = hyperactor_config::global::lock();
-        let _timeout = lock.override_key(config::TLS_PEER_POLICY_TIMEOUT, WAIT);
-        let max_pending = NonZeroUsize::new(4).expect("4 is non-zero");
-        {
-            let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, true);
-            let admits = Gate::new(Arc::new(Verdict(Ok(()))), max_pending);
-            assert_eq!(decide(Some(&admits), chain(), ctx()).await, Ok(()));
-        }
-        let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, false);
-        let refuses = Gate::new(
-            Arc::new(Verdict(Err(Rejected("no".to_string())))),
-            max_pending,
-        );
-        assert_eq!(
-            decide(Some(&refuses), chain(), ctx()).await,
-            Err(Refusal::Policy(Rejected("no".to_string())))
-        );
+        // The requirement override is visible to every test in the
+        // process, and ADM-6 refuses `tcp://` under it, so run in a
+        // child process.
+        crate::testing::process_assertion::assert_termination_within(
+            Duration::from_secs(60),
+            || async {
+                let lock = hyperactor_config::global::lock();
+                let _timeout = lock.override_key(config::TLS_PEER_POLICY_TIMEOUT, WAIT);
+                let max_pending = NonZeroUsize::new(4).expect("4 is non-zero");
+                {
+                    let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, true);
+                    let admits = Gate::new(Arc::new(Verdict(Ok(()))), max_pending);
+                    assert_eq!(decide(Some(&admits), chain(), ctx()).await, Ok(()));
+                }
+                let _required = lock.override_key(config::TLS_PEER_POLICY_REQUIRED, false);
+                let refuses = Gate::new(
+                    Arc::new(Verdict(Err(Rejected("no".to_string())))),
+                    max_pending,
+                );
+                assert_eq!(
+                    decide(Some(&refuses), chain(), ctx()).await,
+                    Err(Refusal::Policy(Rejected("no".to_string())))
+                );
+                // libtest never exits 17, so the parent sees it only if this
+                // body ran to the end.
+                std::process::exit(17);
+            },
+            17,
+        )
+        .await
+        .expect("the registered-policy test ran to the end in a fresh process");
     }
 
     /// ADM-5: with a policy registered, a peer with no certificate is
