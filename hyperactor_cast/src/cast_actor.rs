@@ -35,8 +35,17 @@
 //! - **CA-8 (failure containment):** Cast-message processing and delivery
 //!   failures must not fail the shared `CastActor`. Failures are returned to
 //!   the originating sender when the origin can be recovered.
+//! - **CA-9 (domain identity):** A domain id names one routing tree. Ids from
+//!   [`CastDomainId::for_destinations`] are shared by every domain over the
+//!   same region, ordered actor IDs, and tiling policy. Those domains share
+//!   relay state, including its destruction. An actor may acquire additional
+//!   addresses, but each published address must remain valid for the actor's
+//!   lifetime. Relays keep the addresses installed first.
 
 use std::collections::HashMap;
+use std::hash::DefaultHasher;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -159,6 +168,27 @@ impl CastDomainId {
         }
     }
 
+    /// The id of the domain over `destinations` routed by `tiling_policy`.
+    ///
+    /// The id is a digest of the region, ordered actor IDs, and tiling policy.
+    /// Another address for the same actor preserves the domain ID (CA-9).
+    /// Equal inputs get equal ids within one build; ids derived by different
+    /// builds may differ, which loses only the shared routing state.
+    pub fn for_destinations(
+        destinations: &ValueMesh<CastDestination>,
+        tiling_policy: TilingPolicy,
+    ) -> Self {
+        let mut hasher = DefaultHasher::new();
+        destinations.region().hash(&mut hasher);
+        tiling_policy.hash(&mut hasher);
+        for destination in destinations.values() {
+            destination.actor.id().hash(&mut hasher);
+        }
+        Self {
+            domain_id: Uid::instance_from_value(hasher.finish(), None),
+        }
+    }
+
     /// The domain's unique identifier.
     pub fn domain_id(&self) -> &Uid {
         &self.domain_id
@@ -169,7 +199,9 @@ impl CastDomainId {
     ///
     /// Each present node identifies the `CastActor` that relays its subtree and
     /// the destinations delivered locally by that actor. An absent node is
-    /// bypassed during setup.
+    /// bypassed during setup. A tree that bypasses a failed relay needs a new
+    /// domain id. If the destinations and tiling policy are unchanged, use
+    /// [`CastDomainId::new`] to distinguish the new tree (CA-9).
     pub fn materialize(
         self,
         cx: &impl context::Actor,
@@ -1555,6 +1587,7 @@ mod tests {
     //       rejection are covered.
     // CA-8: Direct - unknown domains, routing errors, and report-only failures
     //       are covered.
+    // CA-9: Direct - domain identity and relay reuse across locations are covered.
 
     use std::collections::BTreeMap;
     use std::collections::BTreeSet;
@@ -1767,7 +1800,12 @@ mod tests {
                     .ok_or_else(|| anyhow::anyhow!("missing test member for rank {rank}"))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let destinations = CastDestination::mesh(region.clone(), actors)?;
+        proc_cast_nodes(&CastDestination::mesh(region, actors)?)
+    }
+
+    fn proc_cast_nodes(
+        destinations: &ValueMesh<CastDestination>,
+    ) -> anyhow::Result<Arc<ValueMesh<Option<CastNode>>>> {
         let nodes = destinations
             .values()
             .map(|destination| {
@@ -1778,7 +1816,87 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        Ok(Arc::new(ValueMesh::new(region, nodes)?))
+        Ok(Arc::new(ValueMesh::new(
+            Ranked::region(destinations).clone(),
+            nodes,
+        )?))
+    }
+
+    #[test]
+    fn test_domain_id_ignores_location_but_distinguishes_procs() {
+        let domain_id = |actor| {
+            let destinations =
+                CastDestination::mesh(Region::from(shape!(actors = 1)), vec![actor]).unwrap();
+            CastDomainId::for_destinations(&destinations, TilingPolicy::BlockPartitioning)
+        };
+        let first = member(0);
+        let second = member(1);
+        let alias = ActorAddr::new(first.id().clone(), second.location().clone());
+
+        assert_eq!(domain_id(first), domain_id(alias.clone()));
+        assert_ne!(domain_id(alias), domain_id(second));
+    }
+
+    #[test]
+    fn test_domain_id_for_destinations_depends_only_on_routing_inputs() {
+        let proc_addr =
+            ProcAddr::instance(hyperactor::channel::ChannelAddr::Local(9000), "domain_ids");
+        let actors: Vec<_> = (0..4)
+            .map(|rank| proc_addr.actor_addr(format!("actor_{rank}")))
+            .collect();
+        let region = Region::from(shape!(hosts = 2, actors = 2));
+        let destinations = CastDestination::mesh(region.clone(), actors.clone()).unwrap();
+        let id = |destinations: &ValueMesh<CastDestination>, policy| {
+            CastDomainId::for_destinations(destinations, policy)
+        };
+        let block = TilingPolicy::BlockPartitioning;
+
+        assert_eq!(
+            id(&destinations, block),
+            id(
+                &CastDestination::mesh(region.clone(), actors.clone()).unwrap(),
+                block
+            ),
+            "equal destinations and policy should share an id"
+        );
+        let subset_region = region.range("hosts", 1..2).unwrap();
+        let subset = CastDestination::subset(&destinations, subset_region.clone()).unwrap();
+        assert_eq!(
+            id(&subset, block),
+            id(
+                &CastDestination::mesh(subset_region, actors[2..].to_vec()).unwrap(),
+                block
+            ),
+            "a subset should share an id with the equal mesh"
+        );
+
+        let mut reordered = actors.clone();
+        reordered.swap(0, 1);
+        let flat = Region::from(shape!(actors = 4));
+        for (other, reason) in [
+            (id(&subset, block), "a proper subset of destinations"),
+            (
+                id(
+                    &CastDestination::mesh(region.clone(), reordered).unwrap(),
+                    block,
+                ),
+                "reordered actors",
+            ),
+            (
+                id(&CastDestination::mesh(flat, actors).unwrap(), block),
+                "a different shape",
+            ),
+            (
+                id(&destinations, TilingPolicy::Bisection),
+                "a different tiling policy",
+            ),
+        ] {
+            assert_ne!(
+                id(&destinations, block),
+                other,
+                "{reason} should change the id"
+            );
+        }
     }
 
     #[test]
@@ -2256,6 +2374,19 @@ mod tests {
                 .unwrap()
         }
 
+        fn receiver_domain(&self, region: Region) -> CastDomainRef {
+            let policy = TilingPolicy::BlockPartitioning;
+            let destinations = CastDestination::mesh(region, self.receiver_ids.clone()).unwrap();
+            CastDomainId::for_destinations(&destinations, policy)
+                .materialize(
+                    &self.client,
+                    proc_cast_nodes(&destinations).unwrap(),
+                    policy,
+                    Flattrs::new(),
+                )
+                .unwrap()
+        }
+
         fn proc_names(&self) -> Vec<String> {
             let mut ranks = self.domain_members().into_keys().collect::<Vec<_>>();
             ranks.sort_unstable();
@@ -2547,6 +2678,62 @@ mod tests {
             Ok(Err(e)) => panic!("history recv error: {e}"),
             Err(_) => panic!("timed out waiting for reduced histories"),
         }
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_reuse_cast_domain_across_locations() {
+        let config = hyperactor_config::global::lock();
+        let _guard = config.override_key(
+            hyperactor::config::ENABLE_DEST_ACTOR_REORDERING_BUFFER,
+            true,
+        );
+        let mut mesh = CastTestMesh::new(2);
+        mesh.spawn_delivery_receivers();
+        let region = Region::from(shape!(rank = 2));
+        let first = mesh.receiver_domain(region.clone());
+        assert_eq!(
+            cast_and_collect_histories(&mesh.client, &first).await.len(),
+            2
+        );
+
+        let gateway = mesh._procs[1].gateway();
+        let mut listener = gateway.serve(ChannelTransport::Unix.any()).unwrap();
+        let original = mesh.receiver_ids[1].clone();
+        let alias = ActorAddr::new(original.id().clone(), gateway.default_location());
+        assert_ne!(alias.location(), original.location());
+        mesh.receiver_ids[1] = alias;
+        let second = mesh.receiver_domain(region);
+        assert_eq!(first.id(), second.id());
+
+        for (domain, payload) in [(&second, "via alias"), (&first, "via original")] {
+            domain
+                .cast(
+                    &mesh.client,
+                    Flattrs::new(),
+                    TestDelivery {
+                        payload: payload.into(),
+                    },
+                )
+                .unwrap();
+        }
+        let histories = cast_and_collect_histories(&mesh.client, &first).await;
+        for name in ["proc_0", "proc_1"] {
+            assert_eq!(
+                histories[name]
+                    .iter()
+                    .map(|record| record.payload.as_str())
+                    .collect::<Vec<_>>(),
+                ["via alias", "via original"],
+                "both addresses should share one delivery order at {name}"
+            );
+        }
+        assert_eq!(
+            histories["proc_1"][0].lineage.last(),
+            Some(&original),
+            "the relay should reuse the first installed destination"
+        );
+        listener.stop("test complete");
+        listener.join().await.unwrap();
     }
 
     #[async_timed_test(timeout_secs = 30)]
