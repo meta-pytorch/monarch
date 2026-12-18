@@ -47,8 +47,8 @@ wirevalue::register_type!(PickledException);
 /// a Python exception killed it.
 fn root_exception(event: &ActorSupervisionEvent) -> Option<PickledException> {
     let root = event.caused_by();
-    match &root.actor_status {
-        ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(error)))
+    match root.actor_status.error() {
+        Some(ActorErrorKind::Aborted(AbortReason::Error(error)))
             if error.error.is::<PickledException>() =>
         {
             error
@@ -83,8 +83,8 @@ fn python_event(mut event: ActorSupervisionEvent) -> ActorSupervisionEvent {
     if let Some(observation) = event.observation.take() {
         let target = match observation {
             SupervisionObservation::LinkLost(target) => {
-                let message = match &event.actor_status {
-                    ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(_)) => {
+                let message = match event.actor_status.error() {
+                    Some(ActorErrorKind::UnhandledSupervisionEvent(_)) => {
                         "supervision liveness failed".to_string()
                     }
                     _ => format!("supervision liveness failed: {event}"),
@@ -114,20 +114,23 @@ fn python_event(mut event: ActorSupervisionEvent) -> ActorSupervisionEvent {
         return event;
     }
     event.actor_status = match event.actor_status {
-        ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(cause)) => {
-            if event.transparent && cause.is_error() {
-                return python_event(*cause);
+        ActorStatus::Failed(error) => match *error {
+            ActorErrorKind::UnhandledSupervisionEvent(cause) => {
+                if event.transparent && cause.is_error() {
+                    return python_event(*cause);
+                }
+                ActorStatus::failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(
+                    python_event(*cause),
+                )))
             }
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(
-                python_event(*cause),
-            )))
-        }
-        ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(message, cause)) => {
-            ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(
-                message,
-                Box::new(python_event(*cause)),
-            ))
-        }
+            ActorErrorKind::ErrorDuringHandlingSupervision(message, cause) => {
+                ActorStatus::failed(ActorErrorKind::ErrorDuringHandlingSupervision(
+                    message,
+                    Box::new(python_event(*cause)),
+                ))
+            }
+            error => ActorStatus::failed(error),
+        },
         status => status,
     };
     event
@@ -422,7 +425,7 @@ impl From<&ActorSupervisionEvent> for FailureClass {
 impl From<&ActorStatus> for FailureClass {
     fn from(status: &ActorStatus) -> Self {
         match status {
-            ActorStatus::Failed(kind) => kind.into(),
+            ActorStatus::Failed(kind) => kind.as_ref().into(),
             ActorStatus::Stopped(_) => Self::ActorStopped,
             ActorStatus::Unknown
             | ActorStatus::Created
@@ -676,7 +679,7 @@ mod tests {
     ) -> ActorSupervisionEvent {
         let mut result = event(
             name,
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(cause))),
+            ActorStatus::failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(cause))),
         );
         result.transparent = transparent;
         result
@@ -714,8 +717,7 @@ mod tests {
         assert_eq!(raw.actor_id, parent.actor_addr().clone());
         assert!(!raw.transparent);
         assert_eq!(python_event(raw.clone()), raw);
-        let ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(child)) =
-            &raw.actor_status
+        let Some(ActorErrorKind::UnhandledSupervisionEvent(child)) = raw.actor_status.error()
         else {
             panic!("expected the Rust parent's failure: {raw}");
         };
@@ -731,7 +733,7 @@ mod tests {
         let leaf = |status| unhandled("parent", event("leaf", status), false);
         let addr = event("leaf", ActorStatus::Idle).actor_id;
         let synthetic = |failure| {
-            ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(Box::new(
+            ActorStatus::failed(ActorErrorKind::SyntheticSupervision(Box::new(
                 SyntheticSupervision::new(addr.clone(), failure),
             )))
         };
@@ -813,13 +815,13 @@ mod tests {
                 FailureClass::ActorUnreachable,
             ),
             (
-                leaf(ActorStatus::Failed(ActorErrorKind::Aborted(
+                leaf(ActorStatus::failed(ActorErrorKind::Aborted(
                     AbortReason::Error(TypedError::new("raised", &pickled)),
                 ))),
                 FailureClass::ActorFailed,
             ),
             (
-                leaf(ActorStatus::Failed(ActorErrorKind::Aborted(
+                leaf(ActorStatus::failed(ActorErrorKind::Aborted(
                     AbortReason::Message("reason".to_string()),
                 ))),
                 FailureClass::Generic,
@@ -827,7 +829,7 @@ mod tests {
             (
                 event(
                     "parent",
-                    ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(
+                    ActorStatus::failed(ActorErrorKind::ErrorDuringHandlingSupervision(
                         "handler raised".to_string(),
                         Box::new(event("leaf", ActorStatus::generic_failure("boom"))),
                     )),
@@ -855,7 +857,7 @@ mod tests {
             stderr_tail: vec!["last diagnostic".to_string()],
         };
         let status = ActorStatus::external_failure(failure.to_string(), &failure);
-        let ActorStatus::Failed(ActorErrorKind::External(error)) = status else {
+        let Some(ActorErrorKind::External(error)) = status.error() else {
             panic!("expected an external failure, got {status:?}");
         };
         assert_eq!(error.decode_or_generic::<ProcFailure>(), Ok(failure));
@@ -873,7 +875,7 @@ mod tests {
         let payload = PickledException(Part::from(bytes::Bytes::from_static(b"pickled")));
         let child = event(
             "child",
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(
+            ActorStatus::failed(ActorErrorKind::Aborted(AbortReason::Error(
                 TypedError::new(
                     "Actor call child.step failed: ValueError: boom\nTraceback",
                     &payload,
@@ -900,7 +902,7 @@ mod tests {
         let payload = PickledException(Part::from(bytes::Bytes::from_static(b"pickled")));
         let leaf = event(
             "leaf",
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(
+            ActorStatus::failed(ActorErrorKind::Aborted(AbortReason::Error(
                 TypedError::new("Actor call leaf.step failed: ValueError: boom", &payload),
             ))),
         );
@@ -910,7 +912,7 @@ mod tests {
 
         let aborted = event(
             "leaf",
-            ActorStatus::Failed(ActorErrorKind::Aborted("user requested".into())),
+            ActorStatus::failed(ActorErrorKind::Aborted("user requested".into())),
         );
         assert_eq!(root_exception(&unhandled("parent", aborted, false)), None);
         assert_eq!(
@@ -938,7 +940,7 @@ mod tests {
         );
         let leaf = event(
             "leaf",
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Error(error))),
+            ActorStatus::failed(ActorErrorKind::Aborted(AbortReason::Error(error))),
         );
         assert_eq!(root_exception(&leaf), None);
     }
@@ -977,7 +979,7 @@ mod tests {
         assert_eq!(python_event(declined.clone()), declined);
         let raised = event(
             "internal_parent",
-            ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(
+            ActorStatus::failed(ActorErrorKind::ErrorDuringHandlingSupervision(
                 "handler failed".to_string(),
                 Box::new(stopped),
             )),

@@ -7437,7 +7437,7 @@ mod tests {
 
         let (user_port, _user_rx) = mailbox.open_port::<u64>();
 
-        mailbox.close(ActorStatus::Failed(ActorErrorKind::Generic(
+        mailbox.close(ActorStatus::failed(ActorErrorKind::Generic(
             "test failure".to_string(),
         )));
 
@@ -7512,7 +7512,7 @@ mod tests {
         let proc = Proc::isolated();
         let client = proc.client("client");
 
-        mailbox.close(ActorStatus::Failed(ActorErrorKind::Generic(
+        mailbox.close(ActorStatus::failed(ActorErrorKind::Generic(
             "test failure".to_string(),
         )));
 
@@ -7520,7 +7520,7 @@ mod tests {
         assert_matches!(
             err.kind(),
             MailboxSenderErrorKind::Mailbox(mailbox_err)
-                if matches!(mailbox_err.kind(), MailboxErrorKind::OwnerTerminated(ActorStatus::Failed(ActorErrorKind::Generic(msg))) if msg == "test failure")
+                if matches!(mailbox_err.kind(), MailboxErrorKind::OwnerTerminated(status) if matches!(status.error(), Some(ActorErrorKind::Generic(msg)) if msg == "test failure"))
         );
     }
 

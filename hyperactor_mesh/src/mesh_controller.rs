@@ -2108,7 +2108,7 @@ mod tests {
         let event = ActorSupervisionEvent::new(
             procagent.clone(),
             None,
-            ActorStatus::Failed(ActorErrorKind::Generic(
+            ActorStatus::failed(ActorErrorKind::Generic(
                 "unable to query for actor states".to_string(),
             )),
             None,
@@ -2143,7 +2143,7 @@ mod tests {
             ResourceId::proc_addr_from_name(ChannelAddr::Local(0), "test_proc")
                 .actor_addr(format!("worker_{rank}")),
             None,
-            ActorStatus::Failed(ActorErrorKind::Generic(message.to_string())),
+            ActorStatus::failed(ActorErrorKind::Generic(message.to_string())),
             None,
         )
     }

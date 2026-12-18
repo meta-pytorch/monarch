@@ -2234,8 +2234,8 @@ mod tests {
             .expect("the owner's failure should reach its parent")
             .unwrap();
         assert_eq!(event.actor_id, owner_id);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) =
-            &event.caused_by().actor_status
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) =
+            event.caused_by().actor_status.error()
         else {
             panic!(
                 "expected a synthetic supervision root cause, got {:?}",
@@ -2266,8 +2266,7 @@ mod tests {
 
         let event = event_rx.recv().await.unwrap();
         assert_eq!(event.actor_id, monitor_id);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) =
-            event.actor_status
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) = event.actor_status.error()
         else {
             panic!("expected synthetic supervision event");
         };
@@ -2305,8 +2304,7 @@ mod tests {
 
         let event = event_rx.recv().await.unwrap();
         assert_eq!(event.actor_id, monitor_id);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) =
-            event.actor_status
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) = event.actor_status.error()
         else {
             panic!("expected synthetic supervision event");
         };

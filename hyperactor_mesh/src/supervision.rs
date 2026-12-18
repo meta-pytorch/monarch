@@ -50,6 +50,7 @@
 use hyperactor::ActorId;
 use hyperactor::actor::AbortReason;
 use hyperactor::actor::ActorErrorKind;
+#[cfg(test)]
 use hyperactor::actor::ActorStatus;
 use hyperactor::context;
 use hyperactor::supervision::ActorSupervisionEvent;
@@ -138,7 +139,7 @@ impl std::fmt::Display for ProcFailure {
 /// The report and typed cause of a process failure status.
 #[cfg(test)]
 pub(crate) fn typed_proc_failure(status: &ActorStatus) -> (&str, ProcFailure) {
-    let ActorStatus::Failed(ActorErrorKind::External(error)) = status else {
+    let Some(ActorErrorKind::External(error)) = status.error() else {
         panic!("expected an external failure, got {status:?}");
     };
     (&error.message, error.error.deserialized().unwrap())
@@ -175,8 +176,8 @@ impl MeshFailure {
     /// cause instead of carrying the abort reason.
     pub fn is_injected(&self) -> bool {
         matches!(
-            &self.event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(reason)))
+            self.event.actor_status.error(),
+            Some(ActorErrorKind::Aborted(AbortReason::Message(reason)))
                 if reason.starts_with(INJECTED_FAILURE_MARKER)
         )
     }
@@ -256,7 +257,7 @@ mod tests {
         ActorSupervisionEvent::new(
             proc_id.actor_addr(name),
             display_name,
-            ActorStatus::Failed(ActorErrorKind::Generic("boom".to_string())),
+            ActorStatus::failed(ActorErrorKind::Generic("boom".to_string())),
             None,
         )
     }
@@ -412,7 +413,7 @@ mod tests {
                 // `actor.display_name()` on a PythonActor — which
                 // returns the Python-class-bearing `str(PyInstance)`.
                 Some("instance0.<monarch_examples.dining.Philosopher training>".to_string()),
-                ActorStatus::Failed(ActorErrorKind::Generic(
+                ActorStatus::failed(ActorErrorKind::Generic(
                     "IndexError: list index out of range".to_string(),
                 )),
                 None,
@@ -522,7 +523,7 @@ mod tests {
             event: ActorSupervisionEvent::new(
                 subject.clone(),
                 None,
-                ActorStatus::Failed(ActorErrorKind::Generic("boom".to_string())),
+                ActorStatus::failed(ActorErrorKind::Generic("boom".to_string())),
                 None,
             ),
             crashed_ranks: Vec::new(),

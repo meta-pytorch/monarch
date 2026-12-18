@@ -146,7 +146,7 @@ impl ActorSupervisionEvent {
         Self::new(
             actor_id,
             display_name,
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(cause))),
+            ActorStatus::failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(cause))),
             None,
         )
     }
@@ -161,7 +161,7 @@ impl ActorSupervisionEvent {
         Self::new(
             actor_id,
             display_name,
-            ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(
+            ActorStatus::failed(ActorErrorKind::ErrorDuringHandlingSupervision(
                 message,
                 Box::new(cause),
             )),
@@ -201,12 +201,12 @@ impl ActorSupervisionEvent {
 
     /// The direct cause of this event, including causes of normal stops.
     pub fn cause(&self) -> Option<&Self> {
-        match &self.actor_status {
-            ActorStatus::Failed(
+        match self.actor_status.error() {
+            Some(
                 ActorErrorKind::UnhandledSupervisionEvent(cause)
                 | ActorErrorKind::ErrorDuringHandlingSupervision(_, cause),
             ) => Some(cause),
-            ActorStatus::Stopped(_) => self.stop_cause.as_deref(),
+            _ if self.actor_status.is_stopped() => self.stop_cause.as_deref(),
             _ => None,
         }
     }
@@ -240,11 +240,11 @@ impl ActorSupervisionEvent {
     pub fn caused_by(&self) -> &Self {
         let mut event = self;
         loop {
-            match &event.actor_status {
-                ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(cause)) => {
+            match event.actor_status.error() {
+                Some(ActorErrorKind::UnhandledSupervisionEvent(cause)) => {
                     event = cause;
                 }
-                ActorStatus::Stopped(_) if event.stop_cause.is_some() => {
+                _ if event.actor_status.is_stopped() && event.stop_cause.is_some() => {
                     event = event.stop_cause.as_deref().unwrap();
                 }
                 _ => return event,
@@ -285,8 +285,8 @@ impl ActorSupervisionEvent {
     fn write_failure_report(&self, f: &mut String) -> fmt::Result {
         let mut current = self;
         let mut last_unhandled: Option<&ActorSupervisionEvent> = None;
-        while let ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(inner)) =
-            &current.actor_status
+        while let Some(ActorErrorKind::UnhandledSupervisionEvent(inner)) =
+            current.actor_status.error()
         {
             last_unhandled = Some(current);
             current = inner;
@@ -311,8 +311,8 @@ impl ActorSupervisionEvent {
             "The actor {} and all its descendants have failed:",
             current.actor_name()
         )?;
-        match &current.actor_status {
-            ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(msg, child)) => {
+        match current.actor_status.error() {
+            Some(ActorErrorKind::ErrorDuringHandlingSupervision(msg, child)) => {
                 writeln!(indented(f).with_str("  "), "{}", msg.trim_end())?;
                 let (description, child_report) = match child.failure_report() {
                     Some(report) => ("another failure", report),
@@ -321,8 +321,8 @@ impl ActorSupervisionEvent {
                 writeln!(f, "This error occurred while handling {}:", description)?;
                 write!(indented(f).with_str("  "), "{}", child_report)
             }
-            ActorStatus::Failed(err) => write!(indented(f).with_str("  "), "{}", err),
-            _ => unreachable!("current.is_failed() was true"),
+            Some(err) => write!(indented(f).with_str("  "), "{}", err),
+            None => unreachable!("current.is_failed() was true"),
         }
     }
 }
@@ -333,35 +333,35 @@ impl fmt::Display for ActorSupervisionEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = self.actor_name();
         match &self.actor_status {
-            ActorStatus::Failed(
+            ActorStatus::Failed(error) => match &**error {
                 err @ (ActorErrorKind::Generic(_)
                 | ActorErrorKind::External(_)
                 | ActorErrorKind::Aborted(_)
                 | ActorErrorKind::SyntheticSupervision(_)
-                | ActorErrorKind::SignalChannelClosed),
-            ) => {
-                writeln!(f, "Supervision event: actor {} failed:", name)?;
-                write!(indented(f).with_str("  "), "{}", err)
-            }
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(child)) => {
-                writeln!(
-                    f,
-                    "Supervision event: actor {} failed because it did not handle \
-                     a supervision event from its child. The child's event was:",
-                    name
-                )?;
-                write!(indented(f).with_str("  "), "{}", child)
-            }
-            ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(msg, child)) => {
-                writeln!(f, "Supervision event: actor {} failed:", name)?;
-                writeln!(indented(f).with_str("  "), "{}", msg.trim_end())?;
-                writeln!(
-                    f,
-                    "This error occurred while handling a supervision event from \
-                     its child. The event was:"
-                )?;
-                write!(indented(f).with_str("  "), "{}", child)
-            }
+                | ActorErrorKind::SignalChannelClosed) => {
+                    writeln!(f, "Supervision event: actor {} failed:", name)?;
+                    write!(indented(f).with_str("  "), "{}", err)
+                }
+                ActorErrorKind::UnhandledSupervisionEvent(child) => {
+                    writeln!(
+                        f,
+                        "Supervision event: actor {} failed because it did not handle \
+                         a supervision event from its child. The child's event was:",
+                        name
+                    )?;
+                    write!(indented(f).with_str("  "), "{}", child)
+                }
+                ActorErrorKind::ErrorDuringHandlingSupervision(msg, child) => {
+                    writeln!(f, "Supervision event: actor {} failed:", name)?;
+                    writeln!(indented(f).with_str("  "), "{}", msg.trim_end())?;
+                    writeln!(
+                        f,
+                        "This error occurred while handling a supervision event from \
+                         its child. The event was:"
+                    )?;
+                    write!(indented(f).with_str("  "), "{}", child)
+                }
+            },
             ActorStatus::Stopped(reason) if self.stop_cause.is_some() => {
                 writeln!(f, "Supervision event: actor {} stopped: {}", name, reason)?;
                 writeln!(f, "This actor stopped because of its child's event:")?;
@@ -424,28 +424,28 @@ mod tests {
     fn generic(name: &str, msg: &str) -> ActorSupervisionEvent {
         test_event(
             name,
-            ActorStatus::Failed(ActorErrorKind::Generic(msg.to_string())),
+            ActorStatus::failed(ActorErrorKind::Generic(msg.to_string())),
         )
     }
 
     fn aborted(name: &str, msg: &str) -> ActorSupervisionEvent {
         test_event(
             name,
-            ActorStatus::Failed(ActorErrorKind::Aborted(msg.into())),
+            ActorStatus::failed(ActorErrorKind::Aborted(msg.into())),
         )
     }
 
     fn unhandled(name: &str, child: ActorSupervisionEvent) -> ActorSupervisionEvent {
         test_event(
             name,
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(child))),
+            ActorStatus::failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(child))),
         )
     }
 
     fn error_during(name: &str, msg: &str, child: ActorSupervisionEvent) -> ActorSupervisionEvent {
         test_event(
             name,
-            ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(
+            ActorStatus::failed(ActorErrorKind::ErrorDuringHandlingSupervision(
                 msg.to_string(),
                 Box::new(child),
             )),
@@ -792,7 +792,7 @@ mod tests {
         let parent_event = ActorSupervisionEvent::new(
             parent_id,
             Some("controller".into()),
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(
+            ActorStatus::failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(
                 child_event,
             ))),
             None,

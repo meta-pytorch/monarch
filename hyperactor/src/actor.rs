@@ -788,7 +788,7 @@ impl ActorErrorKind {
             | Self::SignalChannelClosed) => ActorSupervisionEvent::new(
                 actor_id.clone(),
                 display_name(),
-                ActorStatus::Failed(kind),
+                ActorStatus::failed(kind),
                 None,
             ),
             Self::SyntheticSupervision(synthetic) => {
@@ -796,7 +796,7 @@ impl ActorErrorKind {
                 ActorSupervisionEvent::new(
                     actor_id.clone(),
                     display_name(),
-                    ActorStatus::Failed(Self::SyntheticSupervision(synthetic)),
+                    ActorStatus::failed(Self::SyntheticSupervision(synthetic)),
                     None,
                 )
                 .with_local_fence(local_fence)
@@ -943,6 +943,10 @@ impl fmt::Display for ActorStoppingReason {
 }
 
 /// The runtime status of an actor.
+///
+/// `Failed` boxes its error because a status is stored for every actor and
+/// copied on every transition, so the failure payload doesn't set the size
+/// every status reserves.
 #[derive(
     Debug,
     Serialize,
@@ -974,7 +978,7 @@ pub enum ActorStatus {
     /// It is no longer processing messages.
     Stopped(String),
     /// The actor failed with the provided actor error.
-    Failed(ActorErrorKind),
+    Failed(Box<ActorErrorKind>),
 }
 
 impl ActorStatus {
@@ -998,9 +1002,22 @@ impl ActorStatus {
         matches!(self, Self::Stopping(ActorStoppingReason::Zombie(_)))
     }
 
+    /// Create a failure status with the provided error.
+    pub fn failed(error: ActorErrorKind) -> Self {
+        Self::Failed(Box::new(error))
+    }
+
+    /// The error the actor failed with, or `None` if it has not failed.
+    pub fn error(&self) -> Option<&ActorErrorKind> {
+        match self {
+            Self::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+
     /// Create a generic failure status with the provided error message.
     pub fn generic_failure(message: impl Into<String>) -> Self {
-        Self::Failed(ActorErrorKind::Generic(message.into()))
+        Self::failed(ActorErrorKind::Generic(message.into()))
     }
 
     /// Report a failure observed outside the actor loop with a structured
@@ -1010,7 +1027,7 @@ impl ActorStatus {
     /// `message` is also the report for receivers that cannot decode the cause.
     /// [`Instance::kill_with_reason`] reports a kill as [`ActorErrorKind::Aborted`].
     pub fn external_failure<T: Serialize + Named>(message: impl Into<String>, cause: &T) -> Self {
-        Self::Failed(ActorErrorKind::External(TypedError::new(message, cause)))
+        Self::failed(ActorErrorKind::External(TypedError::new(message, cause)))
     }
 
     fn span_string(&self) -> &'static str {
