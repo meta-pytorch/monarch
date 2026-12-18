@@ -23,13 +23,14 @@ use dashmap::DashSet;
 use super::device::IbvDevice;
 use super::device::IbvDeviceImpl;
 use super::primitives::IbvDeviceInfo;
+use crate::device_selection::CudaEndpoint;
 use crate::device_selection::MemoryLocation;
 use crate::device_selection::PCIAddress;
 use crate::device_selection::PciPath;
 use crate::device_selection::cpu_path;
 use crate::device_selection::cuda_device_count;
-use crate::device_selection::cuda_pci_address;
-use crate::device_selection::pci_path;
+use crate::device_selection::cuda_endpoint;
+use crate::device_selection::cuda_path;
 
 /// What an [`IbvConfig`](super::primitives::IbvConfig) targets: a memory
 /// location (whose best NIC is auto-selected) or an explicit NIC by name.
@@ -416,7 +417,7 @@ fn compute_optimal_ibv_devices<I: IbvDeviceImpl>(
     // turn.
     let gpus = match location {
         MemoryLocation::Cpu(_) => Vec::new(),
-        MemoryLocation::Gpu(ordinal) => gpu_pci_addresses(ordinal).with_context(|| {
+        MemoryLocation::Gpu(ordinal) => gpu_endpoints(ordinal).with_context(|| {
             format!(
                 "cannot rank RDMA NICs for {location:?}; if the CUDA driver is not initialized \
                  in this process, initialize it first -- allocate a tensor on the device, call \
@@ -450,13 +451,13 @@ fn compute_optimal_ibv_devices<I: IbvDeviceImpl>(
     Ok(devices)
 }
 
-/// The PCI addresses a [`MemoryLocation::Gpu`] names: just the one for a specific
+/// The devices a [`MemoryLocation::Gpu`] names: just the one for a specific
 /// ordinal, or every visible device in ordinal order when unspecified.
-fn gpu_pci_addresses(ordinal: Option<u32>) -> Result<Vec<PCIAddress>> {
+fn gpu_endpoints(ordinal: Option<u32>) -> Result<Vec<CudaEndpoint>> {
     match ordinal {
-        Some(ordinal) => Ok(vec![cuda_pci_address(ordinal)?]),
+        Some(ordinal) => Ok(vec![cuda_endpoint(ordinal)?]),
         None => (0..cuda_device_count()? as u32)
-            .map(cuda_pci_address)
+            .map(cuda_endpoint)
             .collect(),
     }
 }
@@ -465,9 +466,13 @@ fn gpu_pci_addresses(ordinal: Option<u32>) -> Result<Vec<PCIAddress>> {
 /// speed. Errors when `nic` cannot be ranked, naming the reason so the caller
 /// can report which device it dropped and why.
 ///
-/// `gpus` holds the already-resolved GPU addresses for a
+/// `gpus` holds the already-resolved GPUs for a
 /// [`MemoryLocation::Gpu`] location, and is empty for a CPU location.
-fn nic_path(nic: &IbvDeviceInfo, location: MemoryLocation, gpus: &[PCIAddress]) -> Result<PciPath> {
+fn nic_path(
+    nic: &IbvDeviceInfo,
+    location: MemoryLocation,
+    gpus: &[CudaEndpoint],
+) -> Result<PciPath> {
     // A NIC with no ACTIVE port cannot carry traffic, so drop it from the
     // candidate set. Leaving it in with a zero bandwidth is not equivalent:
     // `is_better_than` compares `PathType` first, so a down NIC that happens to
@@ -479,7 +484,7 @@ fn nic_path(nic: &IbvDeviceInfo, location: MemoryLocation, gpus: &[PCIAddress]) 
         MemoryLocation::Cpu(numa) => cpu_path(&nic_addr, numa),
         MemoryLocation::Gpu(_) => gpus
             .iter()
-            .map(|gpu_addr| pci_path(gpu_addr, &nic_addr))
+            .map(|gpu| cuda_path(gpu, &nic_addr))
             .reduce(|a, b| if b.is_better_than(&a) { b } else { a })
             .context("no visible CUDA device to measure a path from")?,
     };

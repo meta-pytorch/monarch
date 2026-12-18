@@ -70,6 +70,8 @@ mod inner {
             hipDeviceAttributePciDeviceId;
         pub const CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID: hipDeviceAttribute_t =
             hipDeviceAttributePciDomainId;
+        pub const CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES:
+            hipDeviceAttribute_t = hipDeviceAttributePageableMemoryAccessUsesHostPageTables;
 
         // Memory types
         pub const CU_MEMORYTYPE_DEVICE: u32 = 2; // hipMemoryTypeDevice = 2
