@@ -7,7 +7,7 @@ on:
         description: 'Override default ROCm runner label'
         required: false
         type: string
-        default: linux.rocm.gpu.gfx942.1.meta-pytorch
+        default: linux.rocm.gfx942.1.meta.no-dind-trial
       runner-cuda:
         description: 'Override default CUDA runner label'
         required: false
@@ -82,7 +82,7 @@ jobs:
           # https://github.com/meta-pytorch/monarch/issues/4145 for re-enabling.
           if [[ "$IS_ROCM_TAG" == "true" ]]; then
             BUILD_MATRIX="[$ROCM_100_PY312, $ROCM_101_PY312]"
-          elif [[ "$IS_PUSH" == "true" ]]; then
+          elif [[ "$IS_PUSH" == "true" || "$HAS_ROCM_LABEL" == "true" ]]; then
             BUILD_MATRIX="[$CUDA_PY311, $CUDA_PY312, $CUDA_PY314, $CUDA_PY314T, $ROCM_100_PY312, $ROCM_101_PY312]"
           else
             BUILD_MATRIX="[$CUDA_PY311, $CUDA_PY312, $CUDA_PY314, $CUDA_PY314T]"
@@ -96,7 +96,7 @@ jobs:
           ROCM_TEST_MATRIX=""
           if [[ "$IS_ROCM_TAG" == "true" ]]; then
             ROCM_TEST_MATRIX="{\"include\": [$ROCM_100, $ROCM_101]}"
-          elif [[ "$IS_PUSH" == "true" ]]; then
+          elif [[ "$IS_PUSH" == "true" || "$HAS_ROCM_LABEL" == "true" ]]; then
             CUDA_TEST_MATRIX="{\"include\": [$CUDA]}"
             ROCM_TEST_MATRIX="{\"include\": [$ROCM_100, $ROCM_101]}"
           else
