@@ -577,7 +577,7 @@ enum ActorEntry {
         status: watch::Receiver<ActorStatus>,
     },
     /// The actor's cell was dropped with this terminal status.
-    Tombstoned(ActorStatus),
+    Tombstoned(ActorTombstone),
 }
 
 impl ActorEntry {
@@ -587,6 +587,13 @@ impl ActorEntry {
         self.as_running()
             .is_some_and(|(cell, _)| ptr::eq(cell.inner.as_ptr(), state))
     }
+}
+
+/// A terminal status, narrowed to the states a dropped cell can leave
+/// behind so [`ActorEntry`] reserves no space for live variants.
+enum ActorTombstone {
+    Stopped(String),
+    Failed(Box<ActorErrorKind>),
 }
 
 struct TerminatedSnapshot {
@@ -1161,7 +1168,12 @@ impl Proc {
         match self.inner.actors.get(actor_id)?.value() {
             ActorEntry::Pending(_) => None,
             ActorEntry::Running { status, .. } => Some(status.borrow().clone()),
-            ActorEntry::Tombstoned(status) => Some(status.clone()),
+            ActorEntry::Tombstoned(ActorTombstone::Stopped(reason)) => {
+                Some(ActorStatus::Stopped(reason.clone()))
+            }
+            ActorEntry::Tombstoned(ActorTombstone::Failed(error)) => {
+                Some(ActorStatus::Failed(error.clone()))
+            }
         }
     }
 
@@ -5380,16 +5392,20 @@ impl Drop for InstanceCellState {
                 parent.actor_addr()
             );
         }
-        let status = self.status.borrow().clone();
+        let tombstone = match &*self.status.borrow() {
+            ActorStatus::Stopped(reason) => Some(ActorTombstone::Stopped(reason.clone())),
+            ActorStatus::Failed(error) => Some(ActorTombstone::Failed(error.clone())),
+            _ => None,
+        };
         let tombstoned = match self.proc.inner.actors.entry(self.actor_id.id().clone()) {
             Entry::Occupied(mut entry) if entry.get().is_running_instance(self) => {
-                let terminal = status.is_terminal();
-                if terminal {
-                    entry.insert(ActorEntry::Tombstoned(status));
+                if let Some(tombstone) = tombstone {
+                    entry.insert(ActorEntry::Tombstoned(tombstone));
+                    true
                 } else {
                     entry.remove();
+                    false
                 }
-                terminal
             }
             _ => {
                 tracing::error!("instance {} was dropped but not in proc", self.actor_id);
@@ -6178,30 +6194,38 @@ mod tests {
     async fn test_status_control_port_reports_tombstoned_actor() {
         let proc = Proc::isolated();
         let client = proc.client("client");
-        let handle = proc.spawn(TestActor);
-        let actor_addr = handle.actor_addr().clone();
+        let (_reported, _coordinator) = ProcSupervisionCoordinator::set(&proc).await.unwrap();
+        for fail in [false, true] {
+            let handle = proc.spawn(TestActor);
+            let actor_addr = handle.actor_addr().clone();
 
-        handle.drain_and_stop("test").unwrap();
-        let terminal_status = handle.await;
+            if fail {
+                handle.post(&client, TestActorMessage::Fail(anyhow::anyhow!("test")));
+            } else {
+                handle.drain_and_stop("test").unwrap();
+            }
+            let terminal_status = handle.await;
+            assert_eq!(terminal_status.is_failed(), fail);
 
-        assert_eq!(
-            get_status(&client, &actor_addr).await,
-            Some(terminal_status.clone())
-        );
+            assert_eq!(
+                get_status(&client, &actor_addr).await,
+                Some(terminal_status.clone())
+            );
 
-        while !proc
-            .state()
-            .actors
-            .get(actor_addr.id())
-            .is_some_and(|entry| entry.is_tombstoned())
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            while !proc
+                .state()
+                .actors
+                .get(actor_addr.id())
+                .is_some_and(|entry| entry.is_tombstoned())
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(
+                get_status(&client, &actor_addr).await,
+                Some(terminal_status),
+                "a dropped actor should report its terminal status"
+            );
         }
-        assert_eq!(
-            get_status(&client, &actor_addr).await,
-            Some(terminal_status),
-            "a dropped actor should report its terminal status"
-        );
     }
 
     #[async_timed_test(timeout_secs = 30)]
@@ -8875,8 +8899,8 @@ mod tests {
         ] {
             let (parent_id, child_id, event) = supervise_child_failure(decide).await;
             assert_eq!(event.actor_id, parent_id);
-            let ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(_, cause)) =
-                &event.actor_status
+            let Some(ActorErrorKind::ErrorDuringHandlingSupervision(_, cause)) =
+                event.actor_status.error()
             else {
                 panic!("expected an error while handling supervision: {event}");
             };
@@ -8898,8 +8922,8 @@ mod tests {
         // Context on the handler's error changes only the message, not the
         // attribution.
         assert_eq!(event.actor_id, parent_id);
-        let ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(message, cause)) =
-            &event.actor_status
+        let Some(ActorErrorKind::ErrorDuringHandlingSupervision(message, cause)) =
+            event.actor_status.error()
         else {
             panic!(
                 "expected ErrorDuringHandlingSupervision, got {:?}",
@@ -9004,8 +9028,7 @@ mod tests {
         let event = reported_event.recv().await;
         assert_eq!(event.actor_id, actor_id);
         assert_eq!(event.display_name.as_deref(), Some("failing actor"));
-        let ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(cause)) =
-            &event.actor_status
+        let Some(ActorErrorKind::UnhandledSupervisionEvent(cause)) = event.actor_status.error()
         else {
             panic!(
                 "expected UnhandledSupervisionEvent, got {:?}",
@@ -9266,8 +9289,8 @@ mod tests {
             crate::mailbox::MailboxSenderErrorKind::Mailbox(mailbox_err)
                 if matches!(
                     mailbox_err.kind(),
-                    crate::mailbox::MailboxErrorKind::OwnerTerminated(ActorStatus::Failed(ActorErrorKind::Generic(msg)))
-                        if msg.contains("intentional failure")
+                    crate::mailbox::MailboxErrorKind::OwnerTerminated(status)
+                        if matches!(status.error(), Some(ActorErrorKind::Generic(msg)) if msg.contains("intentional failure"))
                 )
         );
     }

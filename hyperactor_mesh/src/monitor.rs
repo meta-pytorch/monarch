@@ -547,7 +547,7 @@ fn monitor_failure_to_actor_status(failure: &MonitorFailure) -> ActorStatus {
     match failure {
         MonitorFailure::ActorStopped { status, .. } => status.clone(),
         MonitorFailure::ActorFailed { status, .. } if status.is_failed() => status.clone(),
-        failure => ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(Box::new(
+        failure => ActorStatus::failed(ActorErrorKind::SyntheticSupervision(Box::new(
             SyntheticSupervision::new(failure.actor_id().clone(), failure.clone()),
         ))),
     }
@@ -942,7 +942,7 @@ mod tests {
             timeout_millis: 20000,
         };
         let status = monitor_failure_to_actor_status(&failure);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) = &status else {
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) = status.error() else {
             panic!("expected a synthetic supervision failure, got {status:?}");
         };
         assert_eq!(*synthetic.failure, failure);

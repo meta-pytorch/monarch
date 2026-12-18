@@ -711,8 +711,8 @@ mod tests {
         let event = event_rx.recv().await.unwrap();
 
         assert!(matches!(
-            event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(ref reason)))
+            event.actor_status.error(),
+            Some(ActorErrorKind::Aborted(AbortReason::Message(reason)))
                 if reason == "keepalive missed for generation 0"
         ));
         assert!(!event.actor_id.is_root());
@@ -835,8 +835,8 @@ mod tests {
 
         assert_eq!(event.actor_id.uid(), &uid);
         assert!(matches!(
-            event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(AbortReason::Message(ref reason)))
+            event.actor_status.error(),
+            Some(ActorErrorKind::Aborted(AbortReason::Message(reason)))
                 if reason == "keepalive acknowledgment missed"
         ));
 

@@ -1463,7 +1463,7 @@ mod tests {
         let parent_event = ActorSupervisionEvent::new(
             parent_id.clone(),
             Some("mesh_actor".into()),
-            ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(
+            ActorStatus::failed(ActorErrorKind::UnhandledSupervisionEvent(Box::new(
                 child_event,
             ))),
             None,

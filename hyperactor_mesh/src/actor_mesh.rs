@@ -3386,7 +3386,7 @@ mod tests {
                     .starts_with(child_name.label().unwrap().as_str())
             );
             let cause = event.caused_by();
-            if let ActorStatus::Failed(ActorErrorKind::Generic(msg)) = &cause.actor_status {
+            if let Some(ActorErrorKind::Generic(msg)) = cause.actor_status.error() {
                 assert!(msg.contains("panic"), "{}", msg);
                 assert!(msg.contains("for testing"), "{}", msg);
             } else {
@@ -3607,7 +3607,7 @@ mod tests {
                     .as_str()
                     .starts_with(child_name.label().unwrap().as_str())
             );
-            if let ActorStatus::Failed(ActorErrorKind::Generic(msg)) = &event.actor_status {
+            if let Some(ActorErrorKind::Generic(msg)) = event.actor_status.error() {
                 assert!(msg.contains("panic"));
                 assert!(msg.contains("for testing"));
             } else {
