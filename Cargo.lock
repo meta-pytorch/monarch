@@ -2917,7 +2917,7 @@ checksum = "263c0ccfc6b3b6a93e959edad4f985779e76c0b36dbb2e13e3d27c690974adf1"
 dependencies = [
  "cfg-if",
  "libc",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "windows-sys 0.61.2",
 ]
 
@@ -3886,7 +3886,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "sync_wrapper",
  "system-configuration",
  "tokio",
@@ -3943,7 +3943,7 @@ dependencies = [
  "serde_multipart",
  "signal-hook-tokio",
  "smol_str",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "strum",
  "tempfile",
  "thiserror 2.0.21",
@@ -5487,7 +5487,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "slotmap",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "tokio",
  "tokio-rustls 0.26.6",
  "tracing",
@@ -6900,7 +6900,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.4",
  "rustls 0.23.48",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6941,7 +6941,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -8251,9 +8251,9 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.6.5"
+version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -8742,7 +8742,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "tokio-macros",
  "tracing",
  "windows-sys 0.61.2",
@@ -8896,7 +8896,7 @@ dependencies = [
  "hyper-util",
  "percent-encoding",
  "pin-project",
- "socket2 0.6.5",
+ "socket2 0.6.7",
  "sync_wrapper",
  "tokio",
  "tokio-stream",
