@@ -408,8 +408,11 @@ class SlurmJob(JobTrait):
 
             if result.stdout.strip():
                 data = json.loads(result.stdout)
-                jobs = data.get("jobs", [])
-                return jobs[0] if jobs else None
+                # squeue --json ignores --job on Slurm 21.08 and 22.05 and lists
+                # every job that the controller still knows about.
+                for job in data.get("jobs", []):
+                    if str(job.get("job_id")) == job_id:
+                        return job
             return None
 
         except subprocess.CalledProcessError as e:
@@ -424,7 +427,7 @@ class SlurmJob(JobTrait):
     ) -> List[str]:
         """
         Wait for the SLURM job to start and return the allocated hostnames.
-        Requires Slurm 20.02+ for squeue --json support.
+        Requires Slurm 21.08+ for squeue --json support.
         """
         import time
 

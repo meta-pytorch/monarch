@@ -36,6 +36,7 @@ def _fake_running_slurm(*args, **kwargs):
                 {
                     "jobs": [
                         {
+                            "job_id": 12345,
                             "job_state": ["RUNNING"],
                             "job_resources": {
                                 "nodes": {
@@ -374,18 +375,20 @@ def test_state_attaches_each_mesh_by_worker_address():
     assert attach.call_args_list[1].kwargs["workers"] == ["tcp://worker-b:22222"]
 
 
-def _fake_slurm_cli(job_info, hostlists=None):
-    """A ``subprocess.run`` stand-in whose ``squeue`` reports ``job_info``.
+def _fake_slurm_cli(job_info, hostlists=None, other_jobs=()):
+    """A ``subprocess.run`` stand-in whose ``squeue`` reports ``job_info`` as job
+    12345, after any ``other_jobs``.
 
     ``hostlists`` maps a hostlist expression to what ``scontrol show hostnames``
     prints for it.
     """
     hostlists = hostlists or {}
+    jobs = [*other_jobs, {"job_id": 12345, **job_info}]
 
     def _run(*args, **kwargs):
         command = args[0]
         if command[0] == "squeue":
-            stdout = json.dumps({"jobs": [job_info]})
+            stdout = json.dumps({"jobs": jobs})
         elif command[:3] == ["scontrol", "show", "hostnames"]:
             stdout = hostlists[command[3]]
         elif command[0] == "scancel":
@@ -412,7 +415,8 @@ def _fake_slurm_cli(job_info, hostlists=None):
         ),
         pytest.param(
             # ``job_resources`` as printed by ``squeue --json`` on Slurm 23.11
-            # (see #2330); ``job_state`` is a plain string there.
+            # (see #2330). Slurm 22.05 uses the same layout, with a plain string
+            # as ``job_state``.
             {
                 "job_state": "RUNNING",
                 "job_resources": {
@@ -456,6 +460,31 @@ def test_wait_for_job_start_reads_hostnames_from_each_squeue_layout(
         side_effect=_fake_slurm_cli(job_info, hostlists),
     ):
         hostnames = job._wait_for_job_start("12345", expected_nodes=2, timeout=5)
+    assert hostnames == ["host-a", "host-b"]
+
+
+@pytest.mark.parametrize("other_state", ["COMPLETED", "RUNNING"])
+def test_job_info_ignores_other_jobs_listed_by_squeue(other_state, monkeypatch):
+    # Slurm 21.08 and 22.05 list every job, even with --job.
+    def _job_info(state, hostnames):
+        return {
+            "job_state": state,
+            "job_resources": {"allocated_nodes": [{"nodename": h} for h in hostnames]},
+        }
+
+    monkeypatch.setenv("MONARCH_BATCH_JOB", "1")
+    other_job = {"job_id": 12344, **_job_info(other_state, ["other-a", "other-b"])}
+    job = _make_job()
+    job._slurm_job_id = "12345"
+    with patch(
+        "monarch._src.job.slurm.subprocess.run",
+        side_effect=_fake_slurm_cli(
+            _job_info("RUNNING", ["host-a", "host-b"]), other_jobs=[other_job]
+        ),
+    ):
+        assert job._jobs_active()
+        hostnames = job._wait_for_job_start("12345", expected_nodes=2, timeout=5)
+        assert job._get_job_info_json("12346") is None
     assert hostnames == ["host-a", "host-b"]
 
 
