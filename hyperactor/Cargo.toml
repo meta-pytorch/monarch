@@ -81,7 +81,7 @@ wirevalue = { version = "0.0.0", path = "../wirevalue" }
 
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["async_tokio", "csv_output"] }
-indoc = "2.0.8"
+indoc = "2.0.9"
 libc = "0.2.191"
 maplit = "1.0"
 proptest = "1.12.0"
