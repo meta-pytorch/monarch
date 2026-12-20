@@ -2054,6 +2054,7 @@ pub(crate) mod tls {
     use rustls::ClientConfig;
     use rustls::RootCertStore;
     use rustls::ServerConfig;
+    use rustls::crypto::CryptoProvider;
     #[cfg(any(
         all(
             target_os = "linux",
@@ -2151,10 +2152,11 @@ pub(crate) mod tls {
         }
     }
 
-    fn install_default_crypto_provider() {
+    fn default_crypto_provider() -> Arc<CryptoProvider> {
         // Ensure a process-level crypto provider is installed.
         // No-op when already installed (e.g. under Buck with native-tls).
         let _ = crypto_provider::default_provider().install_default();
+        Arc::clone(CryptoProvider::get_default().expect("a process-level crypto provider"))
     }
 
     /// Creates a Rustls server config using certificates from the provided PEM bundle.
@@ -2163,19 +2165,22 @@ pub(crate) mod tls {
         bundle: &PemBundle,
         enforce_client_tls: bool,
     ) -> Result<ServerConfig> {
-        install_default_crypto_provider();
+        let provider = default_crypto_provider();
 
         let certs = load_certs(&bundle.cert).context("load TLS certificate")?;
         let key = load_key(&bundle.key).context("load TLS key")?;
         let root_store = build_root_store(&bundle.ca).context("build root cert store")?;
 
-        let config = ServerConfig::builder();
+        let config = ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()?;
         let config = if enforce_client_tls {
             // Build server config with mutual TLS (require client certs)
-            let client_verifier =
-                rustls::server::WebPkiClientVerifier::builder(Arc::new(root_store))
-                    .build()
-                    .map_err(|e| anyhow::anyhow!("failed to build client verifier: {}", e))?;
+            let client_verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+                Arc::new(root_store),
+                provider,
+            )
+            .build()
+            .map_err(|e| anyhow::anyhow!("failed to build client verifier: {}", e))?;
             config.with_client_cert_verifier(client_verifier)
         } else {
             config.with_no_client_auth()
@@ -2202,23 +2207,25 @@ pub(crate) mod tls {
 
     /// Creates a Rustls client config using only CA roots.
     pub(super) fn client_config_from_ca(ca_pem: &Pem) -> Result<ClientConfig> {
-        install_default_crypto_provider();
+        let provider = default_crypto_provider();
 
         let root_store = build_root_store(ca_pem).context("build root cert store")?;
-        Ok(ClientConfig::builder()
+        Ok(ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
             .with_root_certificates(Arc::new(root_store))
             .with_no_client_auth())
     }
 
     /// Creates a Rustls client config using certificates from the provided PEM bundle.
     pub(super) fn client_config_from_bundle(bundle: &PemBundle) -> Result<ClientConfig> {
-        install_default_crypto_provider();
+        let provider = default_crypto_provider();
 
         let certs = load_certs(&bundle.cert).context("load TLS certificate")?;
         let key = load_key(&bundle.key).context("load TLS key")?;
         let root_store = build_root_store(&bundle.ca).context("build root cert store")?;
 
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
             .with_root_certificates(Arc::new(root_store))
             .with_client_auth_cert(certs, key)
             .context("configure client auth")?;
@@ -3051,10 +3058,13 @@ u19txmtkiMEH+aNmekk=
             let client_key = rustls_pemfile::private_key(&mut client.key.as_bytes())
                 .expect("valid PEM")
                 .expect("a private key");
-            let client_config = rustls::ClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_client_auth_cert(vec![leaf_der(&client.cert)], client_key)
-                .expect("a client configuration");
+            let client_config =
+                rustls::ClientConfig::builder_with_provider(default_crypto_provider())
+                    .with_safe_default_protocol_versions()
+                    .expect("protocol versions")
+                    .with_root_certificates(roots)
+                    .with_client_auth_cert(vec![leaf_der(&client.cert)], client_key)
+                    .expect("a client configuration");
             let ChannelAddr::Tls(addr) = listener else {
                 panic!("unexpected address type: {listener}");
             };
