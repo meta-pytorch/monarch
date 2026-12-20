@@ -3835,7 +3835,7 @@ dependencies = [
  "http 1.6.0",
  "hyper 1.13.1",
  "hyper-util",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "tokio",
  "tokio-rustls 0.26.6",
  "tower-service",
@@ -3921,7 +3921,7 @@ dependencies = [
  "rand 0.10.5",
  "rcgen",
  "rustc-hash 2.1.4",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "rustls-pemfile",
  "serde",
  "serde_bytes",
@@ -4688,7 +4688,7 @@ dependencies = [
  "referencing",
  "regex",
  "reqwest",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "strum",
@@ -4755,7 +4755,7 @@ dependencies = [
  "nix 0.29.0",
  "num_enum",
  "pin-project-lite",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "smallvec",
  "thiserror 1.0.69",
  "tokio",
@@ -5400,7 +5400,7 @@ dependencies = [
  "pyo3",
  "pyo3-async-runtimes",
  "rcgen",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "serde_multipart",
@@ -5467,7 +5467,7 @@ dependencies = [
  "ktls",
  "libc",
  "quinn",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "rustls-pemfile",
  "rustls-pki-types",
  "serde",
@@ -6884,7 +6884,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash 2.1.4",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "socket2 0.6.7",
  "thiserror 2.0.21",
  "tokio",
@@ -6907,7 +6907,7 @@ dependencies = [
  "rand_pcg",
  "ring",
  "rustc-hash 2.1.4",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "slab",
@@ -7469,7 +7469,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
@@ -7574,9 +7574,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.48"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -7642,7 +7642,7 @@ dependencies = [
  "jni",
  "log",
  "once_cell",
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "rustls-native-certs 0.8.3",
  "rustls-platform-verifier-android",
  "rustls-webpki 0.103.17",
@@ -8761,7 +8761,7 @@ version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
- "rustls 0.23.48",
+ "rustls 0.23.49",
  "tokio",
 ]
 
