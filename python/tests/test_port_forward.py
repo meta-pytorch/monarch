@@ -142,13 +142,13 @@ async def test_port_forwarder_owns_multiple_forwards() -> None:
 @isolate_in_subprocess
 async def test_port_forward_setup_failure_closes_partial_meshes() -> None:
     proc_mesh = this_host().spawn_procs(per_host={"procs": 2})
-    destination_port, *source_ports = _unused_ports(3)
-    blocker = socket.socket()
-    blocker.bind((_HOST, source_ports[1]))
-    blocker.listen()
     forwarder = this_proc().spawn("port_forwarder", PortForwarder)
     try:
-        try:
+        with socket.socket() as blocker:
+            blocker.bind((_HOST, 0))
+            blocker.listen()
+            destination_port, source_port = _unused_ports(2)
+            source_ports = [source_port, blocker.getsockname()[1]]
             with pytest.raises(ActorError):
                 await forwarder.forward.call_one(
                     proc_mesh,
@@ -156,8 +156,6 @@ async def test_port_forward_setup_failure_closes_partial_meshes() -> None:
                     proc_mesh,
                     lambda point: f"{_HOST}:{source_ports[point['procs']]}",
                 )
-        finally:
-            blocker.close()
 
         for source_port in source_ports:
             with socket.socket() as probe:
