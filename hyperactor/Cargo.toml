@@ -59,7 +59,7 @@ opentelemetry = "0.31"
 paste = "1.0.14"
 quinn = "0.11.12"
 rand = "0.10.3"
-rustc-hash = "2.1.4"
+rustc-hash = "2.1.5"
 rustls = { version = "0.23.49", features = ["ring"] }
 rustls-pemfile = "2.2.0"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
