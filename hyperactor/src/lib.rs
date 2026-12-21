@@ -46,15 +46,11 @@
 //! | Proc      | `addr,proc_name`              |
 //! | Actor     | `addr,proc_name,name[pid]`    |
 
-#![feature(anonymous_lifetime_in_impl_trait)]
-#![feature(associated_type_defaults)]
 #![feature(btree_cursors)]
 #![feature(exact_size_is_empty)]
 #![feature(impl_trait_in_assoc_type)]
 #![feature(once_cell_try)]
 #![feature(panic_update_hook)]
-#![feature(type_alias_impl_trait)]
-#![feature(trait_alias)]
 #![deny(missing_docs)]
 
 pub mod accum;
