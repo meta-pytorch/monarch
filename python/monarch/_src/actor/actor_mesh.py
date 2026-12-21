@@ -607,7 +607,7 @@ def _init_client_context(via: Optional[str] = None) -> Context:
 
     from monarch._rust_bindings.monarch_hyperactor.host_mesh import bootstrap_host
     from monarch._src.actor.host_mesh import default_bootstrap_cmd, HostMesh
-    from monarch._src.actor.proc_mesh import ProcMesh
+    from monarch._src.actor.proc_mesh import _get_controller_controller, ProcMesh
 
     # An attached client advertises the gateway route, not this local frontend.
     # macOS corporate hostnames are not necessarily resolvable, so bind only the
@@ -630,11 +630,12 @@ def _init_client_context(via: Optional[str] = None) -> Context:
         py_host_mesh = HostMesh._from_rust(hy_host_mesh)
         py_proc_mesh = ProcMesh._from_rust(hy_proc_mesh, py_host_mesh)
         py_proc_mesh._start_root_logging()
+        ctx.actor_instance.proc_mesh = py_proc_mesh
+        ctx.actor_instance.actor_class = RootClientActor
+        # Set the controller before other threads can borrow the root instance.
+        _, ctx.actor_instance._controller_controller = _get_controller_controller()
     finally:
         _reset_context(token)
-
-    ctx.actor_instance.proc_mesh = py_proc_mesh
-    ctx.actor_instance.actor_class = RootClientActor
 
     # Register shutdown_context as an atexit handler. Python atexit handlers
     # run in LIFO order. shutdown_tokio_runtime was registered earlier (during
@@ -846,11 +847,8 @@ def context() -> Context:
     """
     c = _context.get()
     if c is None:
-        from monarch._src.actor.proc_mesh import _get_controller_controller
-
         c = _client_context.get()
         _set_context(c)
-        _, c.actor_instance._controller_controller = _get_controller_controller()
     return c
 
 
