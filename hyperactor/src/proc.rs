@@ -6234,19 +6234,21 @@ mod tests {
         let _config_guard = config.override_key(crate::config::ACTOR_TOMBSTONE_RETENTION, 2);
         let proc = Proc::isolated();
 
+        let state = proc.state();
         let mut ids = Vec::new();
-        for _ in 0..4 {
+        for index in 0..4 {
             let handle = proc.spawn(TestActor);
-            let cell = handle.cell().downgrade();
             ids.push(handle.actor_addr().id().clone());
             handle.drain_and_stop("test").unwrap();
             handle.await;
-            while cell.upgrade().is_some() {
+            // The last strong reference can disappear before Drop finishes eviction.
+            while !state.tombstones.lock().unwrap().contains(&ids[index])
+                || index >= 2 && state.proc_muxer.is_closed(&ids[index - 2])
+            {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
 
-        let state = proc.state();
         for evicted in &ids[..2] {
             assert!(
                 state.actors.get(evicted).is_none(),
