@@ -18,4 +18,4 @@ chrysalis = { version = "0.0.0", path = "../chrysalis" }
 pyo3 = { version = "0.27", features = ["anyhow", "multiple-pymethods", "py-clone"] }
 pyo3-async-runtimes = { version = "0.27", features = ["attributes", "tokio-runtime"] }
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
-tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }
+tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }

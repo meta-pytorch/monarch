@@ -13,4 +13,4 @@ license = "BSD-3-Clause"
 chrysalis-transport = { version = "0.0.0", path = "../chrysalis-transport" }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }
+tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }

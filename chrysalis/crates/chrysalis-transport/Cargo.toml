@@ -21,7 +21,7 @@ libc = "0.2.192"
 pem = "4.0.1"
 quiche = { version = "0.30.1", features = ["custom-client-dcid"], default-features = false }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }
+tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
 
 [dev-dependencies]
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
