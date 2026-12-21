@@ -79,6 +79,14 @@ Producers and consumers depend on these types rather than defining separate
 sample schemas. Import RDMA support explicitly from `samples.transport`;
 the sample schema library does not depend on Monarch.
 
+### `checkpoints/`: durable model state
+
+Checkpoint payloads, serialization, filesystem layout, and lookup.
+`CheckpointStore` writes `CheckpointPayload` values atomically, and
+`load_model` builds a model from a checkpoint file. `CheckpointRecord` is the
+strict on-disk schema: loading rejects unknown, missing, or mistyped fields.
+Live weight distribution belongs to `model_weights/`, not this library.
+
 ### `validation/`: field constraints
 
 Validation helpers used by multiple components.
