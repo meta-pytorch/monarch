@@ -266,7 +266,8 @@ class PortForwarder(Actor):
     """Local actor that owns point-to-point port forwards.
 
     Spawn one on the local process, call :meth:`forward` for each desired
-    forward, and stop the actor to close every forward it started.
+    forward, and stop the actor to request shutdown of every forward it started.
+    The child actors close their listeners asynchronously.
     """
 
     @endpoint
