@@ -3431,27 +3431,18 @@ def test_per_table_row_retention() -> None:
         for _ in range(50):
             workers.ping.call().get()
 
-        # Verify events exist before retention kicks in.
-        _query(state, "SELECT id FROM message_status_events LIMIT 1")
-        before = _query(
-            state,
-            "SELECT COUNT(*) AS cnt FROM message_status_events HAVING COUNT(*) > 0",
-        )
-        before_count = before["cnt"][0]
-        assert before_count > 0, "Expected message_status_events rows before retention"
+        before = _query(state, "SELECT id FROM message_status_events LIMIT 100")
+        assert before.get("id"), "Expected message_status_events before retention"
+        event_ids = ", ".join(str(event_id) for event_id in before["id"])
 
-        # Wait for the 1-second retention window to expire, then query again.
-        # The query triggers flush(), which applies retention and trims old rows.
-        time.sleep(2)
-
+        # Querying creates telemetry of its own. Wait for the observed rows
+        # to expire instead of comparing counts over all messages.
         after = _query(
             state,
-            f"SELECT COUNT(*) AS cnt FROM message_status_events HAVING COUNT(*) < {before_count}",
+            "SELECT COUNT(*) AS cnt FROM message_status_events "
+            f"WHERE id IN ({event_ids}) HAVING COUNT(*) = 0",
         )
-        after_count = after["cnt"][0]
-        assert after_count < before_count, (
-            f"Expected fewer rows after retention, got {after_count} vs {before_count}"
-        )
+        assert after.get("cnt") == [0], "Observed message_status_events did not expire"
 
 
 @pytest.mark.timeout(60)
