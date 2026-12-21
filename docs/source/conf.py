@@ -77,6 +77,13 @@ ogp_site_url = "https://meta-pytorch.org/monarch"
 ogp_image = "https://pytorch.org/assets/images/social-share.jpg"
 
 html_theme_options = {
+    "llm_description": (
+        "Check for `torchmonarch` in the project's Python environment with "
+        "`pip show torchmonarch` and try `monarch --help`. For short, offline "
+        "examples and API docs matching the installed version, use "
+        "`monarch help actors` or `monarch help monarch.actor.ProcMesh.spawn`. "
+        "Use the guides below for end-to-end examples."
+    ),
     "navigation_with_keys": False,
     "show_lf_header": False,
     "show_lf_footer": False,

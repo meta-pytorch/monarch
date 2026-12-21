@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.resources
 import json
 import os
 import re
@@ -26,6 +25,7 @@ from monarch._src.job.persisted_telemetry import format_instances, open_persiste
 from monarch.actor import shutdown_context
 from monarch.monarch_dashboard.server.app import start_telemetry_servers
 from monarch.monarch_dashboard.server.query_engine_adapter import QueryEngineAdapter
+from monarch.tools._help import help_epilog, show_help
 from monarch.tools.commands import (
     apply_job,
     context_create,
@@ -174,8 +174,7 @@ class ApplyCmd:
             nargs="?",
             default=None,
             type=str,
-            help="Dotted import path to a job object (e.g. myjob.job). "
-            "If omitted, uses the current context's saved spec.",
+            help="Job object (myjob.job). Defaults to the context's saved spec.",
         )
 
     def run(self, args: argparse.Namespace) -> None:
@@ -191,27 +190,27 @@ class ExecCmd:
             action="store_true",
             default=False,
             dest="run_all",
-            help="Run on all meshes and all ranks. Output is redirected to per-rank files.",
+            help="All ranks on all meshes. Writes per-rank files.",
         )
         target.add_argument(
             "--mesh",
             type=str,
             default=None,
             metavar="NAME",
-            help="Run on all ranks of the named mesh. Output is redirected to per-rank files.",
+            help="All ranks on NAME. Writes per-rank files.",
         )
         target.add_argument(
             "--one",
             action="store_true",
             default=False,
-            help="Run on rank 0 of the first mesh and stream output (default).",
+            help="Stream output from rank 0 of the first mesh (default).",
         )
         target.add_argument(
             "--point",
             type=str,
             default=None,
             metavar="DIM=N,DIM=N",
-            help="Run on a specific coordinate, e.g. --point host=4,gpu=3. Streams output.",
+            help="Stream output from one rank, e.g. --point host=4,gpu=3.",
         )
 
         subparser.add_argument(
@@ -220,10 +219,8 @@ class ExecCmd:
             default=None,
             metavar="DIM=N",
             dest="per_host",
-            help="Spawn N processes per host along the given dimension before executing "
-            "(e.g. --per-host gpu=4). Each process receives MONARCH_RANK_<DIM>=<rank> "
-            "and MONARCH_SIZE_<DIM>=<size> environment variables for every dimension "
-            "of its rank.",
+            help="Spawn N processes per host (e.g. gpu=4). Sets MONARCH_RANK_<DIM> "
+            "and MONARCH_SIZE_<DIM> for each dimension.",
         )
         subparser.add_argument(
             "-e",
@@ -243,9 +240,8 @@ class ExecCmd:
             type=str,
             default=None,
             metavar="PATH",
-            help="Python executable on workers used to spawn Monarch processes. "
-            "Run FILE.py or -m MODULE directly to execute Python in those processes. "
-            "The environment must have Monarch installed; overrides the job's interpreter.",
+            help="Override worker Python (requires Monarch). Pass FILE.py or "
+            "-m MODULE to run inside the worker process.",
         )
         subparser.add_argument(
             "--kill",
@@ -766,19 +762,24 @@ class DashboardCmd:
             pass
 
 
-def _load_skill_md() -> str:
-    """Load SKILL.md as the help text."""
-    skill_file = importlib.resources.files("monarch.tools").joinpath("SKILL.md")
-    return skill_file.read_text(encoding="utf-8")
-
-
 def get_parser() -> argparse.ArgumentParser:
+    """Build the Monarch command-line parser."""
     parser = argparse.ArgumentParser(
-        description="Monarch CLI — run code on remote GPU workers",
-        epilog=_load_skill_md(),
+        description="Run and inspect distributed jobs.",
+        epilog=help_epilog(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    subparser = parser.add_subparsers(title="COMMANDS")
+    subparser = parser.add_subparsers(title="commands", metavar="COMMAND")
+    help_parser = subparser.add_parser(
+        "help",
+        help="Look up a command, guide, or Python API",
+        epilog=parser.epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    help_parser.add_argument(
+        "topic", nargs="*", help="Command path, guide, or dotted Python name"
+    )
+    help_parser.set_defaults(_help_commands=subparser.choices)
 
     context_cmd = ContextCmd()
     context_parser = subparser.add_parser("context", help="Manage job contexts")
@@ -786,36 +787,36 @@ def get_parser() -> argparse.ArgumentParser:
     context_parser.set_defaults(func=context_cmd.run, _subparser=context_parser)
 
     for cmd_name, cmd, cmd_help in [
-        ("apply", ApplyCmd(), "Provision workers from a job object (e.g. myjob.job)"),
-        (
-            "exec",
-            ExecCmd(),
-            "Run a command on workers. Sets MONARCH_RANK_<DIM> and MONARCH_SIZE_<DIM> "
-            "env vars for each rank dimension.",
-        ),
-        ("shell", ShellCmd(), "Open an interactive shell on one worker"),
+        ("apply", ApplyCmd(), "Provision workers from a job spec"),
+        ("exec", ExecCmd(), "Run a command on workers"),
+        ("shell", ShellCmd(), "Open a worker shell"),
         ("kill", KillCmd(), "Kill the active job"),
-        ("query", QueryCmd(), "Run SQL against distributed telemetry"),
-        ("profile", ProfileCmd(), "Collect a Perfetto trace from the active job"),
-        ("tui", TuiCmd(), "Inspect a Monarch mesh in a terminal UI"),
+        ("query", QueryCmd(), "Query telemetry with SQL"),
+        ("profile", ProfileCmd(), "Capture a Perfetto trace"),
+        ("tui", TuiCmd(), "Inspect a mesh in the terminal"),
         ("debug", DebugCmd(), "Connect to the debug server"),
         ("dashboard", DashboardCmd(), "Serve Monarch dashboards"),
     ]:
-        cmd_parser = subparser.add_parser(cmd_name, help=cmd_help)
+        cmd_parser = subparser.add_parser(cmd_name, help=cmd_help, description=cmd_help)
         cmd.add_arguments(cmd_parser)
         cmd_parser.set_defaults(func=cmd.run)
     return parser
 
 
 def main(argv: list[str] = sys.argv[1:]) -> None:
-    cwd = os.getcwd()
-    if cwd not in sys.path:
-        sys.path.insert(0, cwd)
+    """Dispatch a CLI command or print offline help."""
     parser = get_parser()
     args = parser.parse_args(argv)
+    if hasattr(args, "_help_commands"):
+        show_help(parser, args._help_commands, args.topic)
+        parser.exit()
     if not hasattr(args, "func"):
         parser.print_help()
         sys.exit(1)
+
+    cwd = os.getcwd()
+    if cwd not in sys.path:
+        sys.path.insert(0, cwd)
     try:
         args.func(args)
     finally:

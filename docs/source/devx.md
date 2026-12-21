@@ -41,9 +41,27 @@ through those exact local primitives:
 - **Structured live state:** `monarch query --format json` runs DataFusion SQL
   over live actors, failures, message queues, and metrics without external
   monitoring infrastructure.
-- **Self-discoverable CLI & Admin API:** `monarch --help` embeds a concise
-  usage guide (`SKILL.md`), and the Mesh Admin server exposes structured JSON
-  introspection and live `py-spy` capture endpoints.
+- The Mesh Admin API exposes live state as JSON and can capture `py-spy`
+  stacks on workers.
+
+### Offline help
+
+Run `monarch --help` to list commands, guides, and Python modules in your
+installed version. Look up one topic at a time, even without a running job
+or network access.
+
+```bash
+monarch help jobs                       # Read the job quick start
+monarch help exec                       # Same flags as monarch exec --help
+monarch help context use                # Inspect a subcommand
+monarch help monarch.actor              # List public names
+monarch help monarch.actor.ProcMesh.spawn
+```
+
+Python lookups show the signature and docstring you can also read with
+`help(ProcMesh.spawn)` after `from monarch.actor import ProcMesh`.
+If you mistype a name, the CLI suggests a close match when available.
+For example, `monarch help monarch.actro` suggests `monarch help monarch.actor`.
 
 ## Traditional vs. Monarch Workflow
 

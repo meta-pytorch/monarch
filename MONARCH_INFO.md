@@ -3,6 +3,7 @@
 - Follow the style of the surrounding code.
 - Avoid comments that just describe what the code does. Use comments only when the implementation is subtle.
 - Document all public functions and classes.
+- When behavior changes, update the affected website guides in `docs/source/` and CLI topics in `python/monarch/tools/help/` together. Lead CLI help with short code snippets. Use the website for end-to-end examples. See `docs/DOCUMENTATION_GUIDE.md`.
 - Communicate succinctly and clearly. No flowery prose. No "you're absolutely right!" No emojis. Minimize tokens. Telegraph. Get to the point. Use noun phrases appropriately.
 - Within meta, use `./check lint` to apply formatting and linting rules. Fix *new* reported issues.
 - Always fix Rust and Python type errors reported by `./check typecheck`.
