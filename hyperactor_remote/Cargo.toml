@@ -33,7 +33,7 @@ bincode = { version = "2", features = ["serde"] }
 erased-serde = "0.4.12"
 hyperactor = { version = "0.0.0", path = "../hyperactor" }
 hyperactor_config = { version = "0.0.0", path = "../hyperactor_config" }
-libc = "0.2.191"
+libc = "0.2.192"
 nix = { version = "0.32.0", features = ["dir", "event", "hostname", "inotify", "ioctl", "mman", "mount", "net", "poll", "pthread", "ptrace", "reboot", "resource", "sched", "signal", "term", "time", "user", "zerocopy"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_bytes = "0.11"

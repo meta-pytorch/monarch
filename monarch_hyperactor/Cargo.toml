@@ -32,7 +32,7 @@ hyperactor_remote = { version = "0.0.0", path = "../hyperactor_remote" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
 inventory = "0.3.27"
 lazy_errors = "0.10.1"
-libc = "0.2.191"
+libc = "0.2.192"
 monarch_conda = { version = "0.0.0", path = "../monarch_conda" }
 monarch_gil = { version = "0.0.0", path = "../monarch_gil" }
 monarch_types = { version = "0.0.0", path = "../monarch_types" }
@@ -60,7 +60,7 @@ tracing-test = { version = "0.2.6", features = ["no-env-filter"] }
 build_utils = { version = "0.0.0", path = "../build_utils" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 [features]
 default = []

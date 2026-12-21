@@ -40,7 +40,7 @@ hyperactor_mesh_macros = { version = "0.0.0", path = "../hyperactor_mesh_macros"
 hyperactor_remote = { version = "0.0.0", path = "../hyperactor_remote" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
 inventory = "0.3.27"
-libc = "0.2.191"
+libc = "0.2.192"
 ndslice = { version = "0.0.0", path = "../ndslice" }
 opentelemetry = "0.31"
 pin-project = "1.2.0"

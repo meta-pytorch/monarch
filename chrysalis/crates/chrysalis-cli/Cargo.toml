@@ -16,7 +16,7 @@ chrysalis-identity-meta = { version = "0.0.0", path = "../chrysalis-identity-met
 chrysalis-resolver = { version = "0.0.0", path = "../chrysalis-resolver" }
 clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 derive_more = { version = "2.1.1", features = ["full"] }
-libc = "0.2.191"
+libc = "0.2.192"
 libsql = { version = "0.10.0", features = ["core", "remote", "tls"], default-features = false }
 libsql-sys = "0.10.0"
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
