@@ -2650,6 +2650,7 @@ async def test_async_supervise_callback_handled():
 
     await supervisor.record_endpoint_loop.call()
     await supervisor.subworker_fail.call()
+    await asyncio.wait_for(supervisor.wait_for_failures.call_one(1), timeout=10)
 
     result = await supervisor.get_failures.call()
     result = [f for _, f in result]
