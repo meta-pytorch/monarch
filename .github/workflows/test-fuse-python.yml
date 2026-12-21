@@ -110,6 +110,8 @@ jobs:
 
       - name: Fetch disabled tests
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -eux
           python3 scripts/fetch_disabled_tests.py
