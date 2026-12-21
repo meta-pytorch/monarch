@@ -62,6 +62,27 @@ game gets self-play recovery.
 Python callers use `MCTSConfig`, the opaque `Predictor` type, `SearchResult`,
 `SelfPlayEngine`, `SelfPlaySnapshot`, `SearchTree`, and completed-game types.
 
+### `networks/`: policy-value models
+
+The residual convolutional network that predicts action logits and position
+values ([`residual.py`](networks/residual.py)). The model only trains;
+[`build_inference`](networks/inference.py) builds a separate inference form
+from it: fused BF16 on CUDA, optional FP8 on SM90+ GPUs, or the plain eager
+model. The FP8 kernels in [`fp8/`](networks/fp8/) are advanced and safe to
+skip. `MCTSConfig.fp8_inference` controls them for self-play: by default Go
+19x19 uses them on SM90+ GPUs, where self-play runs about 58% faster, and
+other games use BF16. Training is unchanged. [`runtime.py`](networks/runtime.py) provides CPU/CUDA device
+selection and warmup helpers.
+
+[`benchmark.py`](networks/benchmark.py) measures synthetic network inference
+with eager execution or CUDA graphs, without game or actor dependencies.
+Supply the network dimensions explicitly. For a 19x19 Go-shaped network:
+
+```bash
+python -m self_play_rl.networks.benchmark \
+    --input-channels 17 --board-size 19 --action-count 362
+```
+
 ### `samples/`: shared training data
 
 The source of truth for sample and batch representations shared by self-play,
