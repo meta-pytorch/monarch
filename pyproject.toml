@@ -186,7 +186,7 @@ packages = {find = {where = ["python"], exclude = ["examples", "examples.*"]}}
 
 [tool.setuptools.package-data]
 "monarch.monarch_dashboard" = ["frontend/build/**/*"]
-"monarch.tools" = ["SKILL.md"]
+"monarch.tools" = ["help/*.md"]
 
 # python/tests/pytest-buck.ini copies these settings; keep the two in sync.
 [tool.pytest.ini_options]

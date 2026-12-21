@@ -4,7 +4,7 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-# pyre-strict
+from __future__ import annotations
 
 import datetime
 import io
@@ -21,10 +21,104 @@ from monarch.tools.cli import _format_query_table, get_parser, main
 
 
 class TestCli(unittest.TestCase):
-    def test_help(self) -> None:
-        with self.assertRaises(SystemExit) as cm:
-            main(["--help"])
-            self.assertEqual(cm.exception.code, 0)
+    def _help_output(self, *args: str) -> str:
+        with (
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            main(list(args))
+        self.assertEqual(0, raised.exception.code)
+        return output.getvalue()
+
+    def test_help_index(self) -> None:
+        index = self._help_output("--help")
+        self.assertEqual(index, self._help_output("help"))
+        self.assertIn("monarch help jobs", index)
+        self.assertIn("monarch.actor.ProcMesh.spawn", index)
+        self.assertNotIn("--per-host", index)
+        self.assertNotIn("```", index)
+
+    def test_command_help_matches_flags(self) -> None:
+        for path in (["exec"], ["context", "use"], ["dashboard", "open"]):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    self._help_output(*path, "--help"),
+                    self._help_output("help", *path),
+                )
+
+    @patch("monarch.tools.cli.shutdown_context")
+    def test_offline_guides(self, shutdown: MagicMock) -> None:
+        index = self._help_output("help")
+        for topic, example in {
+            "actors": "this_proc().spawn",
+            "meshes": "spawn_procs",
+            "endpoints": "call_one",
+            "jobs": "--per-host",
+            "remote-mount": "job.remote_mount",
+            "gather-mount": "job.gather_mount",
+            "telemetry": "SHOW TABLES",
+        }.items():
+            with self.subTest(topic=topic):
+                self.assertIn(topic, index)
+                self.assertIn(example, self._help_output("help", topic))
+        jobs = self._help_output("help", "jobs")
+        self.assertIn("reuse", jobs)
+        self.assertNotIn("class Counter", jobs)
+        shutdown.assert_not_called()
+
+    def test_python_help(self) -> None:
+        self.assertIn("ProcMesh", self._help_output("help", "monarch.actor"))
+        name = "monarch.actor.ProcMesh.spawn"
+        output = self._help_output("help", name)
+        self.assertIn(f"{name}(self, name", output)
+        self.assertIn("constructor", output)
+        self.assertIn(
+            "cached_path", self._help_output("help", "monarch.job.ProcessJob.state")
+        )
+
+    def _help_error(self, *topic: str) -> str:
+        with (
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("sys.stderr", new_callable=io.StringIO) as error,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            main(["help", *topic])
+        self.assertEqual(2, raised.exception.code)
+        self.assertEqual("", output.getvalue())
+        self.assertIn("error:", error.getvalue())
+        return error.getvalue()
+
+    def test_help_suggests_close_names(self) -> None:
+        for typo, correction in {
+            "monarch.actro": "monarch.actor",
+            "monarch.jbo": "monarch.job",
+            "monarch.actor.ProcMseh": "monarch.actor.ProcMesh",
+            "monarch.actor.ProcMesh.spwan": "monarch.actor.ProcMesh.spawn",
+            "actros": "actors",
+            "qery": "query",
+        }.items():
+            with self.subTest(typo=typo):
+                self.assertIn(
+                    f"Did you mean 'monarch help {correction}'?",
+                    self._help_error(typo),
+                )
+
+    @patch("monarch.tools.cli.exec_on_job")
+    def test_invalid_help(self, execute: MagicMock) -> None:
+        for topic in (
+            ["unknown"],
+            ["../SKILL.md"],
+            ["exec", "hostname"],
+            ["context", "unknown"],
+            ["monarch._src.job"],
+            ["monarch.xyzzy"],
+            ["monarch.actor.NoSuchActor"],
+            ["monarch.actor.Actor.__dict__"],
+            ["monarch.actor.ProcMesh._spawn"],
+        ):
+            with self.subTest(topic=topic):
+                self.assertNotIn("Did you mean", self._help_error(*topic))
+        execute.assert_not_called()
 
     def test_apply_module_path(self) -> None:
         parser = get_parser()
@@ -449,17 +543,3 @@ class TestCli(unittest.TestCase):
             workdir="/tmp/work",
             kill=False,
         )
-
-    def test_help_has_job_reuse(self) -> None:
-        import importlib.resources
-
-        skill = importlib.resources.files("monarch.tools").joinpath("SKILL.md")
-        content = skill.read_text(encoding="utf-8")
-        self.assertIn("Job reuse:", content)
-
-    def test_help_has_per_host(self) -> None:
-        import importlib.resources
-
-        skill = importlib.resources.files("monarch.tools").joinpath("SKILL.md")
-        content = skill.read_text(encoding="utf-8")
-        self.assertIn("--per-host", content)

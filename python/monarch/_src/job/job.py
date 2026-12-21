@@ -740,7 +740,14 @@ class JobTrait(ABC):
     def state(
         self, cached_path: Optional[str] = ".monarch/job_state.pkl"
     ) -> "JobState":
-        """Connect and run component state hooks on the final host meshes."""
+        """Connect to the job and return its named host meshes in a ``JobState``.
+
+        For example, ``job.state().trainers`` returns the ``trainers`` host mesh.
+        If the job is not running, reuse a compatible allocation from
+        ``cached_path`` or launch and save a new one. Pass ``cached_path=None``
+        to skip reading and writing the cache. Configure mounts and telemetry
+        before calling ``state()``.
+        """
         job_state = self._connect(cached_path)
         self._components.state(self, job_state)
         return job_state

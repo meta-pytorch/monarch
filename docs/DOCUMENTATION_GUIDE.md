@@ -147,6 +147,27 @@ Python examples are automatically processed by **Sphinx Gallery**:
 
 ## How to Add to the Documentation
 
+### Keeping CLI help and website guides current
+
+When a command, API, default, or workflow changes, update both the affected
+CLI topics and website guides in the same change. Keep the facts consistent
+and tailor the examples to each audience.
+
+- **CLI** (`python/monarch/tools/help/<topic>.md`) — Lead with a short,
+  copyable snippet. Name any assumed objects. Keep only the prerequisites,
+  return values, and pitfalls needed for the task. Avoid repeating flag lists
+  or signatures that `monarch help` already gets from argparse and docstrings.
+- **Website** (`docs/source/`) — Explain when to use the feature. Show an
+  end-to-end example with setup, expected results, and cleanup.
+
+For example, a change to endpoint calls can affect `help/actors.md`,
+`help/endpoints.md`, and `help/meshes.md` as well as `docs/source/actors.md`.
+Use [the docs index](DOCS_INDEX.md) to locate related pages. Check the
+rendered page and run `monarch help <topic>` for each affected topic.
+
+Register new topics in `_GUIDES` in `python/monarch/tools/_help.py`.
+Buck and setuptools package the Markdown files automatically.
+
 ### Adding to Python API Documentation
 
 1. **Ensure proper docstrings**: Add comprehensive docstrings to your Python functions/classes:
