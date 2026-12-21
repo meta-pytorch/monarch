@@ -599,7 +599,7 @@ def actor_rref(endpoint, pickling_state: PicklingState):
             result_msg,
             broker_id,
             refs,
-            cast("List[Ref]", mutates),
+            cast("List[Ref]", list(mutates)),
             # pyrefly: ignore [bad-argument-type]
             stream._active._to_ref(mesh.client),
         )
