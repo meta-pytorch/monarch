@@ -3291,10 +3291,10 @@ def _subprocess_client_hook_exits() -> None:
     set_client_hooks(ExitingClientHooks())
     proc = this_host().spawn_procs({"gpus": 1})
     actor = proc.spawn("error", ErrorActor)
-    with pytest.raises(SupervisionError):
-        actor.fail_with_supervision_error.call_one().get()
-    # Wait for the interrupt in short sleeps, so that it can land.
     try:
+        with pytest.raises(SupervisionError):
+            actor.fail_with_supervision_error.call_one().get()
+        # Wait for the interrupt in short sleeps, so that it can land.
         for _ in range(5):
             time.sleep(5)
     except KeyboardInterrupt:
