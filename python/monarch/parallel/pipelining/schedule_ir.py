@@ -674,6 +674,7 @@ def _merge_bw(
         if action is None:
             continue
 
+        next_action = None
         while len(compute_actions) and (next_action := compute_actions[0]) is None:
             # remove any None actions between 'action' and 'next_action'
             compute_actions.pop(0)
