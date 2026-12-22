@@ -13,6 +13,6 @@ name = "mcts_py"
 [dependencies]
 monarch_self_play_rl_mcts = { version = "0.0.0", path = "../mcts" }
 monarch_self_play_rl_mcts_engine = { version = "0.0.0", path = "../mcts_engine" }
-pyo3 = { version = "0.27", features = ["anyhow", "multiple-pymethods", "py-clone"] }
-pyo3-async-runtimes = { version = "0.27", features = ["attributes", "tokio-runtime"] }
+pyo3 = { version = "0.28.3", features = ["anyhow", "multiple-pymethods", "py-clone"] }
+pyo3-async-runtimes = { version = "0.28", features = ["attributes", "tokio-runtime"] }
 thiserror = "2.0.21"

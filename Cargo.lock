@@ -179,7 +179,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 [[package]]
 name = "arrow"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-arith",
  "arrow-array",
@@ -199,7 +199,7 @@ dependencies = [
 [[package]]
 name = "arrow-arith"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -212,7 +212,7 @@ dependencies = [
 [[package]]
 name = "arrow-array"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "ahash",
  "arrow-buffer",
@@ -230,7 +230,7 @@ dependencies = [
 [[package]]
 name = "arrow-buffer"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "bytes",
  "half",
@@ -241,7 +241,7 @@ dependencies = [
 [[package]]
 name = "arrow-cast"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "arrow-csv"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-cast",
@@ -276,7 +276,7 @@ dependencies = [
 [[package]]
 name = "arrow-data"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-buffer",
  "arrow-schema",
@@ -288,7 +288,7 @@ dependencies = [
 [[package]]
 name = "arrow-ipc"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -303,7 +303,7 @@ dependencies = [
 [[package]]
 name = "arrow-json"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -326,7 +326,7 @@ dependencies = [
 [[package]]
 name = "arrow-ord"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -338,7 +338,7 @@ dependencies = [
 [[package]]
 name = "arrow-pyarrow"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-data",
@@ -349,7 +349,7 @@ dependencies = [
 [[package]]
 name = "arrow-row"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "arrow-schema"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "bitflags 2.13.2",
  "serde_core",
@@ -371,7 +371,7 @@ dependencies = [
 [[package]]
 name = "arrow-select"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "ahash",
  "arrow-array",
@@ -384,7 +384,7 @@ dependencies = [
 [[package]]
 name = "arrow-string"
 version = "57.3.0"
-source = "git+https://github.com/apache/arrow-rs?rev=fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867#fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867"
+source = "git+https://github.com/apache/arrow-rs?rev=0cb5954603caacefadeec7cdd304c5f2dd36fa65#0cb5954603caacefadeec7cdd304c5f2dd36fa65"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -6759,30 +6759,28 @@ dependencies = [
 
 [[package]]
 name = "pyo3"
-version = "0.27.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab53c047fcd1a1d2a8820fe84f05d6be69e9526be40cb03b73f86b6b03e6d87d"
+checksum = "91fd8e38a3b50ed1167fb981cd6fd60147e091784c427b8f7183a7ee32c31c12"
 dependencies = [
  "anyhow",
- "indoc",
  "inventory",
  "libc",
- "memoffset",
  "once_cell",
  "portable-atomic",
  "pyo3-build-config",
  "pyo3-ffi",
  "pyo3-macros",
- "unindent",
 ]
 
 [[package]]
 name = "pyo3-async-runtimes"
-version = "0.27.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57ddb5b570751e93cc6777e81fee8087e59cd53b5043292f2a6d59d5bd80fdfd"
+checksum = "9e7364a95bf00e8377bbf9b0f09d7ff9715a29d8fcf93b47d1a967363b973178"
 dependencies = [
- "futures 0.3.34",
+ "futures-channel",
+ "futures-util",
  "once_cell",
  "pin-project-lite",
  "pyo3",
@@ -6792,9 +6790,9 @@ dependencies = [
 
 [[package]]
 name = "pyo3-async-runtimes-macros"
-version = "0.27.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bcd7d70ee0ca1661c40407e6f84e4463ef2658c90a9e2fbbd4515b2bcdfcaeca"
+checksum = "c23399970eea9c31d0ac84cee4a9d8dd05f89b1da2f4dd5bb44b32a3f66db4f8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6803,18 +6801,18 @@ dependencies = [
 
 [[package]]
 name = "pyo3-build-config"
-version = "0.27.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b455933107de8642b4487ed26d912c2d899dec6114884214a0b3bb3be9261ea6"
+checksum = "e368e7ddfdeb98c9bca7f8383be1648fd84ab466bf2bc015e94008db6d35611e"
 dependencies = [
  "target-lexicon",
 ]
 
 [[package]]
 name = "pyo3-ffi"
-version = "0.27.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c85c9cbfaddf651b1221594209aed57e9e5cff63c4d11d1feead529b872a089"
+checksum = "7f29e10af80b1f7ccaf7f69eace800a03ecd13e883acfacc1e5d0988605f651e"
 dependencies = [
  "libc",
  "pyo3-build-config",
@@ -6822,9 +6820,9 @@ dependencies = [
 
 [[package]]
 name = "pyo3-macros"
-version = "0.27.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a5b10c9bf9888125d917fb4d2ca2d25c8df94c7ab5a52e13313a07e050a3b02"
+checksum = "df6e520eff47c45997d2fc7dd8214b25dd1310918bbb2642156ef66a67f29813"
 dependencies = [
  "proc-macro2",
  "pyo3-macros-backend",
@@ -6834,9 +6832,9 @@ dependencies = [
 
 [[package]]
 name = "pyo3-macros-backend"
-version = "0.27.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03b51720d314836e53327f5871d4c0cfb4fb37cc2c4a11cc71907a86342c40f9"
+checksum = "c4cdc218d835738f81c2338f822078af45b4afdf8b2e33cbb5916f108b813acb"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -9285,12 +9283,6 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
-
-[[package]]
-name = "unindent"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2734a9ebeb5b6c72e53d2d1ef57ad41d1a4a9940fc87439f194d6f007da1bc34"
 
 [[package]]
 name = "unit-prefix"

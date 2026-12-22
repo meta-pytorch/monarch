@@ -1,19 +1,19 @@
 [patch.crates-io]
-arrow = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-arith = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-array = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-buffer = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-cast = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-csv = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-data = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-ipc = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-json = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-ord = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-pyarrow = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-row = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-schema = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-select = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
-arrow-string = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "fcfe2b4160f6c99107dc89edecdfcd3ff9a4c867" }
+arrow = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-arith = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-array = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-buffer = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-cast = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-csv = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-data = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-ipc = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-json = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-ord = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-pyarrow = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-row = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-schema = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-select = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
+arrow-string = { version = "57", git = "https://github.com/apache/arrow-rs", rev = "0cb5954603caacefadeec7cdd304c5f2dd36fa65" }
 boring = { git = "https://github.com/signalapp/boring", rev = "1405df0a23a0335618f88ed328c76f67646b088f" }
 boring-sys = { git = "https://github.com/signalapp/boring", rev = "1405df0a23a0335618f88ed328c76f67646b088f" }
 cxx = { git = "https://github.com/facebookexperimental/cxx.git", rev = "b835645da52253df462725516fbd460ef000d496" }
