@@ -142,11 +142,11 @@ where
 
 #[cfg(test)]
 mod tests {
+    use indoc::indoc;
     use monarch_gil::GilSite;
     use monarch_gil::monarch_with_gil_blocking;
     use pyo3::Python;
     use pyo3::ffi::c_str;
-    use pyo3::indoc::indoc;
     use pyo3::prelude::*;
     use timed_test::async_timed_test;
 

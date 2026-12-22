@@ -5657,6 +5657,7 @@ dependencies = [
  "anyhow",
  "build_utils",
  "derive_more",
+ "indoc",
  "monarch_gil",
  "pyo3",
  "serde",
