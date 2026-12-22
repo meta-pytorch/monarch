@@ -1773,11 +1773,18 @@ async fn run_persistent_benchmark_server(node: Arc<Node>, rank: usize) -> Result
 async fn relay_incoming(incoming: chrysalis::IncomingStream, rank: usize) -> Result<()> {
     let (_, stream) = incoming.into_parts();
     let (mut send, mut recv) = stream.into_parts();
-    let mut operation = [0];
-    recv.read_exact(&mut operation)
+    // AsyncRead can prefetch payload bytes that the owned receive would miss.
+    let header = recv
+        .receive(BytesMut::with_capacity(1), ReceiveOptions::default())
         .await
         .with_context(|| format!("node {rank} failed to read benchmark operation"))?;
-    match operation[0] {
+    let [operation] = header.data() else {
+        anyhow::bail!(
+            "node {rank} failed to read benchmark operation: {:?}",
+            header.status()
+        );
+    };
+    match *operation {
         ECHO_OPERATION => relay_echo(&mut recv, &mut send)
             .await
             .with_context(|| format!("node {rank} failed to relay echo"))?,
@@ -2728,6 +2735,21 @@ mod tests {
         .expect("cross-subtree leaf delivery timed out")
         .expect("cross-subtree leaf delivery");
         assert_eq!(latencies.len(), 1);
+
+        // Send the header and payload together so the first read can see both.
+        timeout(TEST_TIMEOUT, async {
+            let stream = children[1]
+                .dial(children[3].pid(), ResolveConsistency::Cached)
+                .await?;
+            let (send, mut recv) = stream.into_parts();
+            send.send(Bytes::from_static(&[DELIVERY_OPERATION, PAYLOAD_BYTE]))
+                .await?;
+            send.finish().await?;
+            read_delivery_receipt(&mut recv, 1).await
+        })
+        .await
+        .expect("coalesced delivery request timed out")
+        .expect("coalesced delivery request");
 
         servers.abort_all();
         while let Some(result) = servers.join_next().await {
