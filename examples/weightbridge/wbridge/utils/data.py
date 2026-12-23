@@ -1070,6 +1070,7 @@ if _HAS_TRITON:
         ELSIZE: tl.constexpr,
         DTYPE: tl.constexpr,
         BLOCK: tl.constexpr,
+        ALIGNED: tl.constexpr,
     ):
         # Fast path for segments that are contiguous in BOTH src and dst: element i of the flattened
         # tensor is at base + i*ELSIZE, so no per-element coordinate decomposition is needed. This runs
@@ -1080,10 +1081,20 @@ if _HAS_TRITON:
         numel = tl.load(seg_numel + seg)
         src_base = tl.load(seg_src_base + seg)
         dst_base = tl.load(seg_dst_base + seg)
-        e = start + tl.arange(0, BLOCK).to(tl.int64)
-        mask = e < numel
-        src_addr = (src_base + e * ELSIZE).to(tl.pointer_type(DTYPE))
-        dst_addr = (dst_base + e * ELSIZE).to(tl.pointer_type(DTYPE))
+        if ALIGNED:
+            # _build_flat proved 16-byte alignment for every base, length and tile start in this
+            # group, so Triton can vectorize the payload accesses.
+            start = tl.multiple_of(start, 16 // ELSIZE)
+            numel = tl.multiple_of(numel, 16 // ELSIZE)
+            e = start + tl.arange(0, BLOCK).to(tl.int64)
+            mask = e < numel
+            src_addr = tl.multiple_of(src_base.to(tl.pointer_type(DTYPE)), 16) + e
+            dst_addr = tl.multiple_of(dst_base.to(tl.pointer_type(DTYPE)), 16) + e
+        else:
+            e = start + tl.arange(0, BLOCK).to(tl.int64)
+            mask = e < numel
+            src_addr = (src_base + e * ELSIZE).to(tl.pointer_type(DTYPE))
+            dst_addr = (dst_base + e * ELSIZE).to(tl.pointer_type(DTYPE))
         val = tl.load(src_addr, mask=mask)
         tl.store(dst_addr, val, mask=mask)
 
@@ -1295,6 +1306,16 @@ class CopyPlan:
         )
         tile_seg, tile_start = self._tile_table(seg_numel, dev)
         elsize = torch.empty((), dtype=dtype).element_size()
+        # Decided once here, from the actual source pointers (overrides included), so run() stays
+        # O(launches). A rebindable plan never qualifies: rebase_sources() may move it off alignment.
+        aligned = (
+            self._source_base is None
+            and self.block * elsize % 16 == 0
+            and all(
+                (source_ptr | d.data_ptr() | (d.numel() * elsize)) % 16 == 0
+                for d, _, source_ptr in gp
+            )
+        )
         return (
             dtype,
             elsize,
@@ -1303,6 +1324,7 @@ class CopyPlan:
             seg_numel,
             tile_seg,
             tile_start,
+            aligned,
         )
 
     def _build_group(self, gp, dtype):
@@ -1419,7 +1441,7 @@ class CopyPlan:
         for d, s in self._fallback:
             d.copy_(s)
         for g in self._flat_groups:
-            (dtype, elsize, ssb, sdb, sn, tseg, tstart) = g
+            (dtype, elsize, ssb, sdb, sn, tseg, tstart, aligned) = g
             _flat_copy_kernel[(tseg.numel(),)](
                 tseg,
                 tstart,
@@ -1429,6 +1451,7 @@ class CopyPlan:
                 ELSIZE=elsize,
                 DTYPE=_TL_DTYPE[dtype],
                 BLOCK=self.block,
+                ALIGNED=aligned,
             )
         for g in self._groups:
             (dtype, elsize, ssb, sdb, sn, sh, sss, sds, tseg, tstart) = g
