@@ -21,14 +21,17 @@ T = TypeVar("T")
 def fetch_shard(
     obj: T, shard: dict[str, int] | None = None, **kwargs: int
 ) -> Future[T]:
-    """
-    Retrieve the shard at `coordinates` of the current device mesh of each
-    tensor in obj. All tensors in `obj` will be fetched to the CPU device.
-        obj - a pytree containing the tensors the fetch
-        shard - a dictionary from mesh dimension name to coordinate of the shard
-                If None, this will fetch from coordinate 0 for all dimensions (useful after all_reduce/all_gather)
-        preprocess - a
-        **kwargs - additional keyword arguments are added as entries to the shard dictionary
+    """Retrieve one shard of each tensor in ``obj`` from the current device mesh.
+
+    All tensors in ``obj`` will be fetched to the CPU device.
+
+    Args:
+        obj: A pytree containing the tensors to fetch.
+        shard: A dictionary from mesh dimension name to coordinate of the
+            shard. If None, this will fetch from coordinate 0 for all
+            dimensions (useful after all_reduce/all_gather).
+        **kwargs: Additional keyword arguments are added as entries to the
+            shard dictionary.
     """
     if kwargs:
         if shard is None:

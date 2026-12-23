@@ -13,7 +13,7 @@ class Selection:
     """Opaque representation of a selection expression used to represent
     constraints over multidimensional shapes.
 
-    Construct via from_string()` and use with mesh APIs to filter,
+    Construct via `from_string()` and use with mesh APIs to filter,
     evaluate, or route over structured topologies.
     """
     def __repr__(self) -> str: ...

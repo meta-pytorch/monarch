@@ -57,7 +57,7 @@ references.
 
 When an actor sends a message to an actor in another proc, the message leaves
 the proc through its gateway, which applies the single
-[routing decision](gateway.md#the-single-routing-decision): deliver to a local
+[routing decision](gateway.md#routing): deliver to a local
 proc, forward to a child proc or a known peer by peeling its `Via` hop, or hand
 to the forwarder for everything else. Spawned children are just peers keyed by
 their child uid. The default forwarder is a `DialMailboxRouter`, which looks up

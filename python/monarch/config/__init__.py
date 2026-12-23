@@ -118,149 +118,166 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
     ``"2h"``, or ``"1h 30m"``.
 
     Args:
-        Transport configuration:
-            default_transport: Default channel transport for actor communication.
-                Can be a ChannelTransport enum or explicit address string.
-            meta_tls_present_task_cert: Present the task certificate on
-                outgoing MetaTLS connections, instead of the Thrift client
-                certificate.
+        **kwargs: Configuration keys to set, grouped below. Future keys
+            exposed by the Rust bindings also arrive here.
 
-        Basic logging behavior:
-            enable_log_forwarding: Forward child stdout/stderr through the mesh.
-            enable_file_capture: Persist child stdout/stderr to per-host files.
-            tail_log_lines: Number of log lines to retain in memory.
+    **Transport configuration**
 
-        Message encoding and delivery:
-            codec_max_frame_length: Maximum serialized message size in bytes.
-            message_delivery_timeout: Max delivery time (humantime).
+    - ``default_transport``: Default channel transport for actor communication.
+      Can be a ChannelTransport enum or explicit address string.
+    - ``meta_tls_present_task_cert``: Present the task certificate on
+      outgoing MetaTLS connections, instead of the Thrift client
+      certificate.
 
-        Core mesh timeouts:
-            host_spawn_ready_timeout: Max host bootstrapping time (humantime).
-            mesh_proc_spawn_max_idle: Max idle time while spawning procs (humantime).
+    **Basic logging behavior**
 
-        Hyperactor timeouts and message handling:
-            actor_monitor_request_timeout: Maximum wait for an actor monitor's status or
-                delivery-progress reply (humantime, default 20s), read when the monitor is
-                spawned. A timeout fails the observer without stopping the remote actor;
-                that observer retains the failure. For data meshes, keep this plus the
-                initial polling delay (2s) and worker keepalive interval (5s) below
-                data_supervision_timeout, with room for message delivery and scheduling.
-            actor_monitor_poll_interval: Interval between an actor monitor's status
-                polls (humantime, default 1s), read when the monitor is spawned.
-                Larger values poll less frequently.
-            actor_monitor_delivery_timeout: How long an actor monitor waits for
-                delivery progress before reporting a stall (humantime, default 30s),
-                read when the monitor is spawned.
-            process_exit_timeout: Timeout for process exit (humantime).
-            message_ack_time_interval: Time interval for message acknowledgments (humantime).
-            message_ack_every_n_messages: Acknowledge every N messages.
-            message_ttl_default: Default message time-to-live.
-            split_max_buffer_size: Maximum buffer size for message splitting (bytes).
-            split_max_buffer_age: Maximum age for split message buffers (humantime).
-            stop_actor_timeout: Timeout for stopping actors (humantime).
-            cleanup_timeout: Timeout for cleanup operations (humantime).
-            default_encoding: Default message encoding (Encoding.Bincode, Encoding.Json, or Encoding.Multipart).
-            channel_net_rx_buffer_full_check_interval: Network receive buffer check interval (humantime).
-            channel_tcp_congestion: TCP congestion control: ``"cubic"``, ``"reno"``,
-                ``"bbr"``; empty keeps the host default. Best-effort -- a host that will
-                not let this process select the algorithm keeps its own default and the
-                channel layer logs a warning, rather than failing the connection. This
-                value therefore records what was requested, not necessarily what took.
-            message_latency_sampling_rate: Sampling rate for message latency tracking (0.0 to 1.0).
-            enable_dest_actor_reordering_buffer: Enable reordering buffer in dest actor.
+    - ``enable_log_forwarding``: Forward child stdout/stderr through the mesh.
+    - ``enable_file_capture``: Persist child stdout/stderr to per-host files.
+    - ``tail_log_lines``: Number of log lines to retain in memory.
 
-        Mesh bootstrap configuration:
-            mesh_bootstrap_enable_pdeathsig: Enable parent-death signal for spawned processes.
-                An extra safeguard. Use normal shutdown to stop and clean up processes.
-            mesh_terminate_concurrency: Maximum concurrent terminations during shutdown.
-            mesh_terminate_timeout: Timeout per child during graceful termination (humantime).
+    **Message encoding and delivery**
 
-        Runtime and buffering:
-            small_write_threshold: Threshold below which writes are copied (bytes).
+    - ``codec_max_frame_length``: Maximum serialized message size in bytes.
+    - ``message_delivery_timeout``: Max delivery time (humantime).
 
-        Mesh configuration:
-            max_cast_dimension_size: Maximum dimension size for cast operations.
+    **Core mesh timeouts**
 
-        Remote allocation:
-            remote_alloc_bind_to_inaddr_any: Bind remote allocators to INADDR_ANY.
-            remote_alloc_bootstrap_addr: Bootstrap address for remote allocators.
-            remote_alloc_allowed_port_range: Allowed port range as slice(start, stop).
+    - ``host_spawn_ready_timeout``: Max host bootstrapping time (humantime).
+    - ``mesh_proc_spawn_max_idle``: Max idle time while spawning procs (humantime).
 
-        Logging configuration:
-            read_log_buffer: Buffer size for reading logs (bytes).
-            force_file_log: Force file-based logging regardless of environment.
-            prefix_with_rank: Prefix log lines with rank information.
+    **Hyperactor timeouts and message handling**
 
-        Proc mesh timeouts:
-            actor_spawn_max_idle: Maximum idle time while spawning actors (humantime).
-            get_actor_state_max_idle: Maximum idle time for actor state queries (humantime).
-            use_direct_spawn: Use data-backed actor meshes for ordinary instance actor mesh spawns.
-            data_supervision_timeout: Maximum gap between data worker keepalives before notifying
-                the owner of a permanent supervision failure (humantime, default 30s);
-                workers send keepalives every 5s. See actor_monitor_request_timeout for the
-                recommended ordering; scheduling delays can change the observed order. Independent of
-                mesh_orphan_timeout, which should be at least as long.
-            supervision_watchdog_timeout: Watchdog timeout for the actor-mesh supervision stream; prolonged
-                silence is interpreted as the controller being unreachable (humantime).
+    - ``actor_monitor_request_timeout``: Maximum wait for an actor monitor's status or
+      delivery-progress reply (humantime, default 20s), read when the monitor is
+      spawned. A timeout fails the observer without stopping the remote actor;
+      that observer retains the failure. For data meshes, keep this plus the
+      initial polling delay (2s) and worker keepalive interval (5s) below
+      data_supervision_timeout, with room for message delivery and scheduling.
+    - ``actor_monitor_poll_interval``: Interval between an actor monitor's status
+      polls (humantime, default 1s), read when the monitor is spawned.
+      Larger values poll less frequently.
+    - ``actor_monitor_delivery_timeout``: How long an actor monitor waits for
+      delivery progress before reporting a stall (humantime, default 30s),
+      read when the monitor is spawned.
+    - ``process_exit_timeout``: Timeout for process exit (humantime).
+    - ``message_ack_time_interval``: Time interval for message acknowledgments (humantime).
+    - ``message_ack_every_n_messages``: Acknowledge every N messages.
+    - ``message_ttl_default``: Default message time-to-live.
+    - ``split_max_buffer_size``: Maximum buffer size for message splitting (bytes).
+    - ``split_max_buffer_age``: Maximum age for split message buffers (humantime).
+    - ``stop_actor_timeout``: Timeout for stopping actors (humantime).
+    - ``cleanup_timeout``: Timeout for cleanup operations (humantime).
+    - ``default_encoding``: Default message encoding (Encoding.Bincode, Encoding.Json, or Encoding.Multipart).
+    - ``channel_net_rx_buffer_full_check_interval``: Network receive buffer check interval (humantime).
+    - ``channel_tcp_congestion``: TCP congestion control: ``"cubic"``, ``"reno"``,
+      ``"bbr"``; empty keeps the host default. Best-effort -- a host that will
+      not let this process select the algorithm keeps its own default and the
+      channel layer logs a warning, rather than failing the connection. This
+      value therefore records what was requested, not necessarily what took.
+    - ``message_latency_sampling_rate``: Sampling rate for message latency tracking (0.0 to 1.0).
+    - ``enable_dest_actor_reordering_buffer``: Enable reordering buffer in dest actor.
 
-        Host mesh timeouts:
-            proc_stop_max_idle: Maximum idle time while stopping procs (humantime).
-            get_proc_state_max_idle: Maximum idle time for proc state queries (humantime).
+    **Mesh bootstrap configuration**
 
-        Mesh admin:
-            mesh_admin_addr: Default socket address for the mesh admin HTTP server
-                (e.g. ``"[::]:1729"``, ``"0.0.0.0:8080"``).
+    - ``mesh_bootstrap_enable_pdeathsig``: Enable parent-death signal for spawned processes.
+      An extra safeguard. Use normal shutdown to stop and clean up processes.
+    - ``mesh_terminate_concurrency``: Maximum concurrent terminations during shutdown.
+    - ``mesh_terminate_timeout``: Timeout per child during graceful termination (humantime).
 
-        Mesh attach:
-            mesh_attach_config_timeout: Timeout for each phase of
-                ``attach_to_workers()``: attach fails if pairing with the
-                workers' host agents doesn't finish within it, or if it passes
-                with no new confirmation of the config push (humantime,
-                default ``"60s"``).
+    **Runtime and buffering**
 
-        Diagnostics:
-            pyspy_bin: Path to the py-spy binary used by the mesh admin
-                py-spy endpoints. Tried ahead of ``py-spy`` on ``PATH``;
-                empty uses ``PATH`` alone. Resolved in the proc being
-                dumped, so it must be set before that proc is spawned.
-                The environment variable is ``PYSPY_BIN``, not
-                ``HYPERACTOR_*``.
+    - ``small_write_threshold``: Threshold below which writes are copied (bytes).
 
-        RDMA configuration:
-            rdma_allow_tcp_fallback: Allow TCP fallback when ibverbs RDMA
-                is unavailable. When True, RDMA operations use a TCP-based
-                backend instead of failing.
-            rdma_disable_ibverbs: Force-disable ibverbs even when available,
-                causing all RDMA operations to use the TCP fallback backend.
-            rdma_max_chunk_size_mb: Maximum chunk size in megabytes for RDMA
-                transfers.
-            rdma_ibverbs_target: Default ibverbs device target for managers
-                without an explicit target. Accepts ``"cpu:<numa>"``,
-                ``"gpu:<ordinal>"``, or ``"nic:<name>"``. Empty preserves
-                automatic selection. Non-empty value syntax is validated when
-                the RDMA manager starts.
-            rdma_peer_device_affinity: Which peer NICs each local NIC may pair
-                with for a transfer. Accepts ``"any"``, ``"match_name"``, or
-                ``"groups:"`` followed by any number of ``|``-separated groups,
-                each naming any number of comma-separated devices, e.g.
-                ``"groups:mlx5_0,mlx5_1|mlx5_2,mlx5_3|mlx5_4"``. Groups must be
-                disjoint. Empty, the default, means ``"any"``. Value syntax is
-                validated when the RDMA manager starts.
-            rdma_max_nics_per_buffer: How many NICs a buffer is registered on,
-                at most; ``None``, the default, sets no limit.
-            rdma_min_stripe_size_kb: Minimum RDMA stripe size in KiB
-                (default: 512). Transfers use as many compatible NIC pairs as
-                this minimum allows.
-            rdma_qps_per_cq: How many queue pairs share one completion queue
-                (default 64).
-            rdma_cq_poller_per_device: Whether each RDMA device gets a separate
-                completion-queue poller (default ``True``).
-            rdma_runtime_worker_threads: Worker threads for the shared RDMA
-                data-plane runtime (default 4), which runs RDMA actors and
-                queue-pair worker tasks. Latched at the first RDMA use in a
-                process; setting it later has no effect.
+    **Mesh configuration**
 
-        **kwargs: Reserved for future configuration keys exposed by Rust bindings.
+    - ``max_cast_dimension_size``: Maximum dimension size for cast operations.
+
+    **Remote allocation**
+
+    - ``remote_alloc_bind_to_inaddr_any``: Bind remote allocators to INADDR_ANY.
+    - ``remote_alloc_bootstrap_addr``: Bootstrap address for remote allocators.
+    - ``remote_alloc_allowed_port_range``: Allowed port range as slice(start, stop).
+
+    **Logging configuration**
+
+    - ``read_log_buffer``: Buffer size for reading logs (bytes).
+    - ``force_file_log``: Force file-based logging regardless of environment.
+    - ``prefix_with_rank``: Prefix log lines with rank information.
+
+    **Proc mesh timeouts**
+
+    - ``actor_spawn_max_idle``: Maximum idle time while spawning actors (humantime).
+    - ``get_actor_state_max_idle``: Maximum idle time for actor state queries (humantime).
+    - ``use_direct_spawn``: Use data-backed actor meshes for ordinary instance actor mesh spawns.
+    - ``data_supervision_timeout``: Maximum gap between data worker keepalives before notifying
+      the owner of a permanent supervision failure (humantime, default 30s);
+      workers send keepalives every 5s. See actor_monitor_request_timeout for the
+      recommended ordering; scheduling delays can change the observed order. Independent of
+      mesh_orphan_timeout, which should be at least as long.
+    - ``supervision_watchdog_timeout``: Watchdog timeout for the actor-mesh supervision stream; prolonged
+      silence is interpreted as the controller being unreachable (humantime).
+
+    **Host mesh timeouts**
+
+    - ``proc_stop_max_idle``: Maximum idle time while stopping procs (humantime).
+    - ``get_proc_state_max_idle``: Maximum idle time for proc state queries (humantime).
+
+    **Mesh admin**
+
+    - ``mesh_admin_addr``: Default socket address for the mesh admin HTTP server
+      (e.g. ``"[::]:1729"``, ``"0.0.0.0:8080"``).
+
+    **Mesh attach**
+
+    - ``mesh_attach_config_timeout``: Timeout for each phase of
+      ``attach_to_workers()``: attach fails if pairing with the
+      workers' host agents doesn't finish within it, or if it passes
+      with no new confirmation of the config push (humantime,
+      default ``"60s"``).
+
+    **Diagnostics**
+
+    - ``pyspy_bin``: Path to the py-spy binary used by the mesh admin
+      py-spy endpoints. Tried ahead of ``py-spy`` on ``PATH``;
+      empty uses ``PATH`` alone. Resolved in the proc being
+      dumped, so it must be set before that proc is spawned.
+      The environment variable is ``PYSPY_BIN``, not
+      ``HYPERACTOR_*``.
+
+    **RDMA configuration**
+
+    - ``rdma_allow_tcp_fallback``: Allow TCP fallback when ibverbs RDMA
+      is unavailable. When True, RDMA operations use a TCP-based
+      backend instead of failing.
+    - ``rdma_disable_ibverbs``: Force-disable ibverbs even when available,
+      causing all RDMA operations to use the TCP fallback backend.
+    - ``rdma_max_chunk_size_mb``: Maximum chunk size in megabytes for RDMA
+      transfers.
+    - ``rdma_ibverbs_target``: Default ibverbs device target for managers
+      without an explicit target. Accepts ``"cpu:<numa>"``,
+      ``"gpu:<ordinal>"``, or ``"nic:<name>"``. Empty preserves
+      automatic selection. Non-empty value syntax is validated when
+      the RDMA manager starts.
+    - ``rdma_peer_device_affinity``: Which peer NICs each local NIC may pair
+      with for a transfer. Accepts ``"any"``, ``"match_name"``, or
+      ``"groups:"`` followed by any number of ``|``-separated groups,
+      each naming any number of comma-separated devices, e.g.
+      ``"groups:mlx5_0,mlx5_1|mlx5_2,mlx5_3|mlx5_4"``. Groups must be
+      disjoint. Empty, the default, means ``"any"``. Value syntax is
+      validated when the RDMA manager starts.
+    - ``rdma_max_nics_per_buffer``: How many NICs a buffer is registered on,
+      at most; ``None``, the default, sets no limit.
+    - ``rdma_min_stripe_size_kb``: Minimum RDMA stripe size in KiB
+      (default: 512). Transfers use as many compatible NIC pairs as
+      this minimum allows.
+    - ``rdma_qps_per_cq``: How many queue pairs share one completion queue
+      (default 64).
+    - ``rdma_cq_poller_per_device``: Whether each RDMA device gets a separate
+      completion-queue poller (default ``True``).
+    - ``rdma_runtime_worker_threads``: Worker threads for the shared RDMA
+      data-plane runtime (default 4), which runs RDMA actors and
+      queue-pair worker tasks. Latched at the first RDMA use in a
+      process; setting it later has no effect.
     """
 
     _configure(**kwargs)

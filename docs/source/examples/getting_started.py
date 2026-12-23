@@ -277,7 +277,7 @@ except Exception:
 
 # %%
 # Broadcasting Without Response
-# ----------------------------
+# -----------------------------
 # We also might call something and provide it no way to respond.
 # In this case, the error will not show up as an exception, but will be delivered
 # to the owner of "e".
@@ -537,7 +537,7 @@ print(c.get_context_info.call().get())
 
 # %%
 # Free Remote Functions
-# ====================
+# =====================
 # It is possible to run functions on a process mesh that are not associated with any actor.
 # These can be useful to set up state on a process, or perform pre-post processing of
 # data before sending it to an actor:

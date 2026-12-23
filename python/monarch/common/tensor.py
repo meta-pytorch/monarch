@@ -801,6 +801,7 @@ def reduce(
 ) -> T:
     """
     Performs the tensor reduction operation for each tensor in tensors.
+
     Args:
         tensors (pytree["Tensor"]): The pytree of input tensors to reduce.
         dims (Dims | str): The dimensions along which to perform the reduction.

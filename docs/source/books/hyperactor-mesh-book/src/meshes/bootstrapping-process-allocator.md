@@ -123,7 +123,7 @@ What's the default?
 // from hyperactor_mesh/src/bootstrap.rs
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub enum Bootstrap {
-    …
+    // ... other variants ...
     #[default]
     V0ProcMesh,
 }

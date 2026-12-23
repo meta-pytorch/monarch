@@ -17,7 +17,7 @@ let host_mesh = HostMesh::allocate(&instance, Box::new(alloc), "test", None)
 
 This is the step that turns "I have OS processes that can run a proc" into "I have real hosts I can talk to."
 
-### 3.1 Inputs
+## 3.1 Inputs
 
 The function is:
 
@@ -38,7 +38,7 @@ pub async fn allocate(
 
 So this function **consumes** an allocation; it doesn't spawn OS processes by itself.
 
-### 3.2 First: turn the allocation into a proc-mesh
+## 3.2 First: turn the allocation into a proc-mesh
 
 The first real work `HostMesh::allocate(...)` does is to **consume** the `Alloc` you handed it and turn it into a `ProcMesh`:
 
@@ -126,7 +126,7 @@ what we mean concretely is:
   3. child: `StartedProc(...)`
 - Then HostMesh turns *those* procs into actual hosts.
 
-### 3.3 Then: tell each proc to become a host (the trampoline step)
+## 3.3 Then: tell each proc to become a host (the trampoline step)
 
 Right after turning the allocation into a `ProcMesh`, the code does:
 
@@ -200,7 +200,7 @@ means "for each remote proc in the proc-mesh, run the trampoline actor that will
 
 After this, the parent just waits on `mesh_agents_rx.recv()` once per rank (see §3.4).
 
-### 3.4 Collect one agent per rank
+## 3.4 Collect one agent per rank
 
 After spawning those trampolines, `HostMesh::allocate()` does:
 
@@ -237,7 +237,7 @@ isn't decorative — it's proving that the agent we just got back is actually "t
 
 At the end of that loop we have a `Vec<HostRef>` — one per remote OS process we allocated.
 
-### 3.5 What the trampoline actually does (remote side)
+## 3.5 What the trampoline actually does (remote side)
 
 This is the bit from `hyperactor_mesh/src/host_mesh.rs` right after we opened the port and before we start collecting agents:
 
@@ -284,7 +284,7 @@ We've already said "we spawn a trampoline on every allocated proc," but here's w
 
 So the trampoline is the "last mile" that runs *inside the child process* and upgrades "I am a proc the allocator asked for" → "I am a host with a service proc and a host-mesh agent, and here is my agent ref."
 
-### 3.6 Assemble the `HostMesh`
+## 3.6 Assemble the `HostMesh`
 
 At this point in `hyperactor_mesh/src/host_mesh.rs` (inside `HostMesh::allocate(...)`) we've already:
 
@@ -335,7 +335,7 @@ What each field means:
 
 Put differently: **`HostMesh::allocate(...)` ends by freezing the dynamic bootstrap we just did (alloc → proc-mesh → trampolines → host agents) into a single owned value that remembers all the pieces it must later shut down.**
 
-### 3.7 How this fits the flow
+## 3.7 How this fits the flow
 
 So now the flow looks like:
 
