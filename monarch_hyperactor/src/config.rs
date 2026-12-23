@@ -16,6 +16,14 @@
 //! `clear_runtime_config()`, which together implement the "Runtime"
 //! configuration layer used by the Monarch Python API.
 
+// `#[pyclass(from_py_object)]` has no Copy path: PyO3 generates
+// `Clone::clone(&*guard)` even for `PyEncoding`. That impl is a sibling
+// item, so an `expect` on the type itself can't reach it.
+#![expect(
+    clippy::clone_on_copy,
+    reason = "PyO3's generated FromPyObject impl for PyEncoding clones a Copy type"
+)]
+
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::time::Duration;
@@ -46,7 +54,8 @@ use crate::channel::PyBindSpec;
     module = "monarch._rust_bindings.monarch_hyperactor.config",
     eq,
     eq_int,
-    name = "Encoding"
+    name = "Encoding",
+    from_py_object
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyEncoding {

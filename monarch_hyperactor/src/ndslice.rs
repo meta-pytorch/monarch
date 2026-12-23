@@ -28,7 +28,8 @@ use pyo3::types::PyTuple;
 #[pyclass(
     name = "Slice",
     frozen,
-    module = "monarch._rust_bindings.monarch_hyperactor.shape"
+    module = "monarch._rust_bindings.monarch_hyperactor.shape",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PySlice {

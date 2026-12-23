@@ -967,6 +967,9 @@ int rdmaxcel_qp_post_op(
     uint64_t wr_id,
     int signaled,
     int op_type) {
+  // The EFA helpers below always post with IBV_SEND_SIGNALED, and recv
+  // has no signaled bit, so this parameter has no effect.
+  (void)signaled;
   if (!qp || !qp->ibv_qp) {
     return RDMAXCEL_INVALID_PARAMS;
   }

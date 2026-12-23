@@ -229,7 +229,8 @@ impl PyProcMesh {
 #[derive(Clone)]
 #[pyclass(
     name = "ProcMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh",
+    from_py_object
 )]
 pub struct PyProcMeshImpl(SharedCell<ProcMesh>);
 
@@ -245,7 +246,8 @@ impl PyProcMeshImpl {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "ProcMeshRefImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh",
+    from_py_object
 )]
 pub struct PyProcMeshRefImpl(ProcMeshRef);
 

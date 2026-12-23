@@ -6,6 +6,15 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+// `#[pyclass(from_py_object)]` has no Copy path: PyO3 generates
+// `Clone::clone(&*guard)` even for the Copy delivery-failure enums below.
+// Those impls are sibling items, so an `expect` on the types themselves
+// can't reach them.
+#![expect(
+    clippy::clone_on_copy,
+    reason = "PyO3's generated FromPyObject impls clone the Copy delivery-failure enums"
+)]
+
 use std::collections::VecDeque;
 use std::hash::DefaultHasher;
 use std::hash::Hash;
@@ -64,7 +73,8 @@ use crate::traceback::current_traceback;
 #[derive(Clone, Debug)]
 #[pyclass(
     name = "Mailbox",
-    module = "monarch._rust_bindings.monarch_hyperactor.mailbox"
+    module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
+    from_py_object
 )]
 pub struct PyMailbox {
     pub(super) inner: Mailbox,
@@ -163,7 +173,8 @@ impl PyMailbox {
 #[pyclass(
     frozen,
     name = "PortId",
-    module = "monarch._rust_bindings.monarch_hyperactor.mailbox"
+    module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyPortId {
@@ -251,7 +262,8 @@ impl std::fmt::Debug for PyPortId {
 #[derive(Clone, Debug)]
 #[pyclass(
     name = "PortHandle",
-    module = "monarch._rust_bindings.monarch_hyperactor.mailbox"
+    module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
+    from_py_object
 )]
 pub(crate) struct PythonPortHandle {
     inner: PortHandle<PythonMessage>,
@@ -274,7 +286,8 @@ impl PythonPortHandle {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[pyclass(
     name = "PortRef",
-    module = "monarch._rust_bindings.monarch_hyperactor.mailbox"
+    module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
+    from_py_object
 )]
 pub struct PythonPortRef {
     pub(crate) inner: hyperactor::PortRef<PythonMessage>,
@@ -467,7 +480,8 @@ impl PythonPortReceiver {
 #[pyclass(
     name = "DeliveryFailureKind",
     module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
-    eq
+    eq,
+    from_py_object
 )]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyDeliveryFailureKind {
@@ -480,7 +494,8 @@ pub enum PyDeliveryFailureKind {
 #[pyclass(
     name = "InvalidReferenceReason",
     module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
-    eq
+    eq,
+    from_py_object
 )]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyInvalidReferenceReason {
@@ -515,7 +530,8 @@ impl From<&InvalidReferenceReason> for PyInvalidReferenceReason {
 #[pyclass(
     name = "UndeliverableReason",
     module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
-    eq
+    eq,
+    from_py_object
 )]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyUndeliverableReason {
@@ -527,7 +543,8 @@ pub enum PyUndeliverableReason {
 #[pyclass(
     name = "TransportFailureReason",
     module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
-    eq
+    eq,
+    from_py_object
 )]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyTransportFailureReason {
@@ -558,7 +575,8 @@ impl From<&TransportFailureReason> for PyTransportFailureReason {
 #[pyclass(
     frozen,
     name = "DeliveryFailure",
-    module = "monarch._rust_bindings.monarch_hyperactor.mailbox"
+    module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
+    from_py_object
 )]
 #[derive(Clone, Debug)]
 pub struct PyDeliveryFailure {
@@ -747,7 +765,8 @@ impl PythonOncePortHandle {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[pyclass(
     name = "OncePortRef",
-    module = "monarch._rust_bindings.monarch_hyperactor.mailbox"
+    module = "monarch._rust_bindings.monarch_hyperactor.mailbox",
+    from_py_object
 )]
 pub struct PythonOncePortRef {
     pub(crate) inner: Option<hyperactor::OncePortRef<PythonMessage>>,

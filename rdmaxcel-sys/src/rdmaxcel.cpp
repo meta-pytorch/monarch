@@ -783,8 +783,7 @@ int register_segments(
         return RDMAXCEL_QUERY_DEVICE_FAILED;
       }
       // Test-only override (see header).
-      if (max_sge_override > 0 &&
-          static_cast<uint32_t>(max_sge_override) < dev_attr.max_sge) {
+      if (max_sge_override > 0 && max_sge_override < dev_attr.max_sge) {
         max_sge = static_cast<uint32_t>(max_sge_override);
       } else {
         max_sge = dev_attr.max_sge;

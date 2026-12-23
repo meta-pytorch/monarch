@@ -29,7 +29,8 @@ use crate::ndslice::PySlice;
 #[pyclass(
     name = "Extent",
     module = "monarch._rust_bindings.monarch_hyperactor.shape",
-    frozen
+    frozen,
+    from_py_object
 )]
 pub struct PyExtent {
     inner: Extent,
@@ -131,7 +132,8 @@ impl From<PyExtent> for Extent {
 #[pyclass(
     name = "Region",
     module = "monarch._rust_bindings.monarch_hyperactor.shape",
-    frozen
+    frozen,
+    from_py_object
 )]
 pub struct PyRegion {
     pub(crate) inner: Region,
@@ -231,7 +233,8 @@ impl From<Region> for PyRegion {
 #[pyclass(
     name = "Shape",
     module = "monarch._rust_bindings.monarch_hyperactor.shape",
-    frozen
+    frozen,
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyShape {
@@ -394,7 +397,8 @@ impl From<Shape> for PyShape {
     name = "Point",
     module = "monarch._rust_bindings.monarch_hyperactor.shape",
     subclass,
-    frozen
+    frozen,
+    from_py_object
 )]
 pub struct PyPoint {
     rank: usize,

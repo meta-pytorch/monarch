@@ -6,6 +6,14 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+// `#[pyclass(from_py_object)]` has no Copy path: PyO3 generates
+// `Clone::clone(&*guard)` even for `PyChannelTransport`. That impl is a
+// sibling item, so an `expect` on the type itself can't reach it.
+#![expect(
+    clippy::clone_on_copy,
+    reason = "PyO3's generated FromPyObject impl for PyChannelTransport clones a Copy type"
+)]
+
 use std::str::FromStr;
 
 use hyperactor::channel::BindSpec;
@@ -27,7 +35,8 @@ use pyo3::prelude::*;
 #[pyclass(
     name = "ChannelTransport",
     module = "monarch._rust_bindings.monarch_hyperactor.channel",
-    eq
+    eq,
+    from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum PyChannelTransport {
@@ -101,7 +110,8 @@ impl TryFrom<ChannelTransport> for PyChannelTransport {
 /// Python binding for [`hyperactor::channel::BindSpec`]
 #[pyclass(
     name = "BindSpec",
-    module = "monarch._rust_bindings.monarch_hyperactor.channel"
+    module = "monarch._rust_bindings.monarch_hyperactor.channel",
+    from_py_object
 )]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PyBindSpec {

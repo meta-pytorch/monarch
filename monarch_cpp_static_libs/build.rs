@@ -49,8 +49,8 @@ fn main() {
 fn get_or_clone_rdma_core(target_dir: &Path) {
     // Skip if already exists
     if target_dir.exists() {
-        println!(
-            "cargo:warning=rdma-core source already exists at {}",
+        eprintln!(
+            "rdma-core source already exists at {}",
             target_dir.display()
         );
         return;
@@ -60,14 +60,14 @@ fn get_or_clone_rdma_core(target_dir: &Path) {
     println!("cargo:rerun-if-env-changed=MONARCH_RDMA_CORE_SRC");
     if let Ok(src_path) = std::env::var("MONARCH_RDMA_CORE_SRC") {
         let src_dir = PathBuf::from(src_path);
-        println!(
-            "cargo:warning=Using rdma-core source from MONARCH_RDMA_CORE_SRC: {}",
+        eprintln!(
+            "Using rdma-core source from MONARCH_RDMA_CORE_SRC: {}",
             src_dir.display()
         );
         copy_dir(&src_dir, target_dir);
     } else {
-        println!(
-            "cargo:warning=MONARCH_RDMA_CORE_SRC not set, cloning from {} (commit {})",
+        eprintln!(
+            "MONARCH_RDMA_CORE_SRC not set, cloning from {} (commit {})",
             RDMA_CORE_REPO, RDMA_CORE_TAG
         );
         clone_rdma_core(target_dir);
@@ -102,26 +102,16 @@ fn clone_rdma_core(target_dir: &Path) {
         panic!("Failed to checkout rdma-core commit {}", RDMA_CORE_TAG);
     }
 
-    println!(
-        "cargo:warning=Successfully cloned rdma-core at commit {}",
-        RDMA_CORE_TAG
-    );
+    eprintln!("Successfully cloned rdma-core at commit {}", RDMA_CORE_TAG);
 }
 
 fn copy_dir(src_dir: &Path, target_dir: &Path) {
     if target_dir.exists() {
-        println!(
-            "cargo:warning=Directory already exists at {}",
-            target_dir.display()
-        );
+        eprintln!("Directory already exists at {}", target_dir.display());
         return;
     }
 
-    println!(
-        "cargo:warning=Copying {} to {}",
-        src_dir.display(),
-        target_dir.display()
-    );
+    eprintln!("Copying {} to {}", src_dir.display(), target_dir.display());
 
     let status = Command::new("cp")
         .args([
@@ -150,12 +140,12 @@ fn detect_ninja() -> Option<&'static str> {
         if let Ok(output) = Command::new(cmd).arg("--version").output() {
             if output.status.success() {
                 let version = String::from_utf8_lossy(&output.stdout);
-                println!("cargo:warning=Found {} version: {}", cmd, version.trim());
+                eprintln!("Found {} version: {}", cmd, version.trim());
                 return Some(cmd);
             }
         }
     }
-    println!("cargo:warning=ninja not found, will use make (cmake Makefile generator)");
+    eprintln!("ninja not found, will use make (cmake Makefile generator)");
     None
 }
 
@@ -164,14 +154,14 @@ fn build_rdma_core(rdma_core_dir: &Path) -> PathBuf {
 
     // Check if already built
     if build_dir.join("lib/statics/libibverbs.a").exists() {
-        println!("cargo:warning=rdma-core already built");
+        eprintln!("rdma-core already built");
         return build_dir;
     }
 
     std::fs::create_dir_all(&build_dir).expect("Failed to create rdma-core build directory");
 
-    println!("cargo:warning=Building rdma-core...");
-    println!("cargo:warning=Architecture: {}", std::env::consts::ARCH);
+    eprintln!("Building rdma-core...");
+    eprintln!("Architecture: {}", std::env::consts::ARCH);
 
     // Detect cmake command
     let cmake = if Command::new("cmake3").arg("--version").status().is_ok() {
@@ -229,7 +219,7 @@ fn build_rdma_core(rdma_core_dir: &Path) -> PathBuf {
             || line.contains("mlx5")
             || line.contains("efa")
         {
-            println!("cargo:warning=cmake: {}", line);
+            eprintln!("cmake: {}", line);
         }
     }
 
@@ -317,7 +307,7 @@ fn build_rdma_core(rdma_core_dir: &Path) -> PathBuf {
         }
     }
 
-    println!("cargo:warning=rdma-core build complete");
+    eprintln!("rdma-core build complete");
     build_dir
 }
 

@@ -14,6 +14,14 @@
 // enum itself doesn't propagate into derive-macro-generated code, so
 // the suppression must be at module scope.
 #![allow(unused_assignments)]
+// `#[pyclass(from_py_object)]` has no Copy path: PyO3 generates
+// `Clone::clone(&*guard)` even for `StreamRef`, `Ref`, and
+// `StreamCreationMode`. Those impls are sibling items, so an `expect` on
+// the types themselves can't reach them.
+#![expect(
+    clippy::clone_on_copy,
+    reason = "PyO3's generated FromPyObject impls clone Copy types StreamRef, Ref, and StreamCreationMode"
+)]
 
 use std::collections::HashMap;
 use std::fmt;
@@ -69,7 +77,8 @@ use crate::wire_value::WireValue;
 )]
 #[pyo3::pyclass(
     frozen,
-    module = "monarch._rust_bindings.monarch_extension.tensor_worker"
+    module = "monarch._rust_bindings.monarch_extension.tensor_worker",
+    from_py_object
 )]
 pub struct StreamRef {
     #[pyo3(get)]
@@ -124,7 +133,8 @@ impl StreamRef {
 )]
 #[pyo3::pyclass(
     frozen,
-    module = "monarch._rust_bindings.monarch_extension.tensor_worker"
+    module = "monarch._rust_bindings.monarch_extension.tensor_worker",
+    from_py_object
 )]
 pub struct Ref {
     #[pyo3(get)]
@@ -206,7 +216,8 @@ impl Display for Ref {
 #[derive(PartialEq, Serialize, Deserialize, Debug, Clone)]
 #[pyo3::pyclass(
     frozen,
-    module = "monarch._rust_bindings.monarch_extension.tensor_worker"
+    module = "monarch._rust_bindings.monarch_extension.tensor_worker",
+    from_py_object
 )]
 pub struct FunctionPath {
     #[pyo3(get)]
@@ -273,7 +284,8 @@ impl FunctionPath {
 #[derive(PartialEq, Serialize, Deserialize, Debug, Clone, From)]
 #[pyo3::pyclass(
     frozen,
-    module = "monarch._rust_bindings.monarch_extension.tensor_worker"
+    module = "monarch._rust_bindings.monarch_extension.tensor_worker",
+    from_py_object
 )]
 pub struct Cloudpickle {
     #[serde(with = "serde_bytes")]
@@ -480,7 +492,8 @@ pub enum Reduction {
 #[pyo3::pyclass(
     frozen,
     name = "TensorFactory",
-    module = "monarch._rust_bindings.monarch_extension.tensor_worker"
+    module = "monarch._rust_bindings.monarch_extension.tensor_worker",
+    from_py_object
 )]
 pub struct Factory {
     pub size: Vec<i64>,
@@ -549,7 +562,8 @@ impl Factory {
 #[pyo3::pyclass(
     module = "monarch._rust_bindings.monarch_extension.tensor_worker",
     eq,
-    eq_int
+    eq_int,
+    from_py_object
 )]
 pub enum StreamCreationMode {
     /// Use the default stream for the current device.
