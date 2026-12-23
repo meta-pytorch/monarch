@@ -13,10 +13,13 @@
 //! duplex mode (single connection, both directions).
 //!
 //! Usage:
+//!
+//! ```text
 //!   (no args)                        run locally (subprocesses for TCP, in-process otherwise)
 //!   --duplex                         run using duplex channels (in-process)
 //!   --server [--transport tcp]       run as echo server
 //!   --client <ADDR>                  run as client connecting to ADDR (e.g. tcp:[::1]:5555)
+//! ```
 
 use std::io::Write;
 use std::net::IpAddr;
@@ -65,7 +68,7 @@ struct Cli {
     #[arg(long)]
     server: bool,
 
-    /// Run as client connecting to the given channel address (e.g. "tcp:[::1]:5555").
+    /// Run as client connecting to the given channel address (e.g. `tcp:[::1]:5555`).
     #[arg(long)]
     client: Option<ChannelAddr>,
 

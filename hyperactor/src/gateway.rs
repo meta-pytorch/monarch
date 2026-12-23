@@ -260,7 +260,7 @@ const _: fn() = || {
     assert::<GatewayState>();
 };
 
-/// Handle returned by [`Gateway::attach_proc`] that detaches the proc
+/// Handle returned by `Gateway::attach_proc` that detaches the proc
 /// (removing its local-delivery registration) when dropped. This is the
 /// sole remover of the entry; it runs from `ProcState::drop`, so by the
 /// time it fires the proc's [`WeakProc`] no longer upgrades. Drop is a
@@ -268,7 +268,7 @@ const _: fn() = || {
 ///
 /// Removal is identity-guarded: it removes the entry only if the slot
 /// still holds *this* proc's registration. If a same-id proc was rebuilt
-/// after ours died, [`Gateway::attach_proc`] replaced our dead entry
+/// after ours died, `Gateway::attach_proc` replaced our dead entry
 /// with the new proc's, so the slot is no longer ours — we leave it
 /// untouched rather than evict the successor's live registration.
 #[must_use = "dropping the AttachedProcGuard immediately detaches the proc"]
@@ -650,8 +650,8 @@ impl Gateway {
     /// envelope traffic and gateway-attach handshakes from peers.
     ///
     /// The first message distinguishes attachment setup from ordinary traffic.
-    /// An [`AttachRequest`] installs or replaces the slot and receives an
-    /// [`AttachAck::Accepted`] with `default_location.append_via(key)`.
+    /// An `AttachRequest` installs or replaces the slot and receives an
+    /// `AttachAck::Accepted` with `default_location.append_via(key)`.
     /// Subsequent messages use the same cursor routing as ordinary ingress.
     ///
     /// Returns a [`GatewayServeHandle`] of kind `ServeDuplex`. The
@@ -660,7 +660,7 @@ impl Gateway {
     /// Errors if `addr`'s transport cannot carry the duplex protocol
     /// (e.g. local transport). Callers that may be handed a non-duplex
     /// address should branch on
-    /// [`ChannelTransport::supports_duplex`] and use [`serve`] instead.
+    /// [`ChannelTransport::supports_duplex`] and use [`serve`](Self::serve) instead.
     pub fn serve_duplex(&self, addr: ChannelAddr) -> Result<GatewayServeHandle, ChannelError> {
         self.serve_duplex_with_listener(addr, None, control::EndpointOwner::default())
     }
@@ -741,7 +741,7 @@ impl Gateway {
     /// the link layer by [`channel::serve_mux`].
     ///
     /// Simplex traffic is served straight into this gateway; duplex
-    /// connections run the *same* [`AttachWire`] accept path as
+    /// connections run the *same* `AttachWire` accept path as
     /// [`serve_duplex`](Self::serve_duplex) — i.e. there is a single
     /// attach protocol regardless of whether a frontend is muxed or a
     /// plain duplex endpoint. Requires a net transport (`serve_mux`
@@ -1124,7 +1124,7 @@ impl fmt::Debug for Gateway {
 /// [`Gateway::serve_duplex`], [`Gateway::serve_with_listener`], and
 /// [`Gateway::serve_via`].
 ///
-/// The same type covers all three flavors; the internal [`HandleKind`]
+/// The same type covers all three flavors; the internal `HandleKind`
 /// carries flavor-specific teardown state. Shutdown is two steps:
 /// [`stop`](Self::stop) signals the server and runs the flavor-specific
 /// cleanup, and [`join`](Self::join) awaits teardown. They are
@@ -1205,7 +1205,7 @@ impl GatewayServeHandle {
     /// Wrap an externally-produced [`MailboxServerHandle`] — e.g. a
     /// host's muxed frontend accept loop driven outside the gateway —
     /// as a gateway serve handle. Registers `addr` as an active serve
-    /// location (via [`add_server`](Gateway::add_server)) so the gateway
+    /// location (via `Gateway::add_server`) so the gateway
     /// delivers traffic addressed to the frontend in-process instead of
     /// dialing it, and advertises it as the default location — mirroring
     /// [`Gateway::serve_with_listener`]. The active-serve entry is removed

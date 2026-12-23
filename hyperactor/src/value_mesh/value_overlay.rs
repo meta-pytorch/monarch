@@ -66,10 +66,10 @@ impl fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 /// A sparse overlay of rank ranges and values, used to assemble or
-/// patch a [`ValueMesh`] without materializing per-rank data.
+/// patch a [`ValueMesh`](super::ValueMesh) without materializing per-rank data.
 ///
 /// Unlike `ValueMesh`, which always represents a complete, gap-free
-/// mapping over a [`Region`], a `ValueOverlay` is intentionally
+/// mapping over a [`Region`](ndslice::Region), a `ValueOverlay` is intentionally
 /// partial: it may describe only the ranks that have changed. This
 /// allows callers to build and merge small, incremental updates
 /// efficiently, while preserving the `ValueMesh` invariants after

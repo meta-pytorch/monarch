@@ -54,7 +54,7 @@ pub struct ActorRef<A: Referable> {
 }
 
 impl<A: Referable> ActorRef<A> {
-    /// Get the remote port for message type [`M`] for the referenced actor.
+    /// Get the remote port for message type `M` for the referenced actor.
     pub fn port<M: RemoteMessage>(&self) -> PortRef<M>
     where
         A: RemoteHandles<M>,
@@ -408,7 +408,7 @@ impl<M: RemoteMessage> PortRef<M> {
     }
 
     /// Post a serialized message to this port, provided a sending capability, such as
-    /// [`crate::actor::Instance`].
+    /// [`crate::Instance`].
     pub fn post_serialized(
         &self,
         cx: &impl context::Actor,
@@ -618,7 +618,7 @@ impl<M: RemoteMessage> IdleFlushPortRef<M> {
     }
 
     /// Post a serialized message to this port, provided a sending capability, such as
-    /// [`crate::actor::Instance`].
+    /// [`crate::Instance`].
     pub fn post_serialized(
         &self,
         cx: &impl context::Actor,
@@ -708,7 +708,7 @@ impl<M: RemoteMessage> Clone for IdleFlushPortRef<M> {
     }
 }
 
-/// A remote reference to a [`OncePort`]. References are serializable
+/// A remote reference to a `OncePort`. References are serializable
 /// and may be passed to remote actors, which can then use it to send
 /// a message to this port.
 #[derive(Debug, PartialEq)]

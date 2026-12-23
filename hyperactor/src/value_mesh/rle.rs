@@ -45,7 +45,7 @@ use std::ops::Range;
 ///   `same`) values encountered while scanning left-to-right
 ///
 /// # Examples
-/// ```
+/// ```text
 /// // values: [A, A, B, B, B, A]
 /// // table:  [A, B, A]
 /// // runs:   [(0..2, 0), (2..5, 1), (5..6, 2)]
@@ -134,7 +134,7 @@ where
 /// unsorted or overlapping ranges results in unspecified behavior.
 ///
 /// # Example
-/// ```
+/// ```text
 /// // Input runs (already sorted & non-overlapping):
 /// // [(0..2, A), (2..5, A), (5..6, B), (8..10, A)]
 /// // After coalescing equal-adjacent:

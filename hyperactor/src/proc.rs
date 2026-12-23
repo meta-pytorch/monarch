@@ -11,7 +11,7 @@
 //! It owns actor lifecycle (spawn, run, terminate), delivers messages
 //! to its local actors, and hosts supervision state. A proc is not a
 //! network endpoint by itself: it reaches—and is reached by—other procs
-//! through a [`Gateway`](crate::gateway::Gateway), its connectivity
+//! through a [`Gateway`], its connectivity
 //! boundary (see [`Proc::gateway`]). Outbound messages for remote
 //! destinations flow through that gateway, which delivers locally,
 //! forwards to a known peer, or routes onward. A host attaches all of
@@ -1561,7 +1561,7 @@ impl Proc {
 
     /// Create a lightweight client instance (no actor loop, no
     /// introspect task).  This is safe to call outside a Tokio
-    /// runtime — unlike [`actor_instance`], it never calls
+    /// runtime — unlike [`actor_instance`](Self::actor_instance), it never calls
     /// `tokio::spawn`.
     pub fn client(&self, label: &str) -> Client {
         let actor_id = self.allocate_client_id(label);
@@ -2776,7 +2776,7 @@ impl<A: Actor> Drop for InstanceState<A> {
     }
 }
 
-/// Receivers created by [`Instance::new`] that must be threaded to
+/// Receivers created by `Instance::new` that must be threaded to
 /// their respective consumers (actor loop, introspect task, etc.).
 ///
 /// # Invariant
@@ -4416,7 +4416,7 @@ where
 }
 
 impl Instance<()> {
-    /// See [Mailbox::bind_handler_port] for details.
+    /// See `Mailbox::bind_handler_port` for details.
     pub fn bind_handler_port<M: RemoteMessage>(&self) -> (PortHandle<M>, PortReceiver<M>) {
         assert!(
             self.actor_task_handle().is_none(),
