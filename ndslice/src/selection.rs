@@ -10,9 +10,12 @@
 //! in a multidimensional space.
 //!
 //! A `Selection` describes constraints across dimensions of an
-//! `ndslice::Slice`. Variants like [`All`], [`First`], and [`Range`]
-//! operate dimensionally, while [`Intersection`] and [`Union`] allow
-//! for logical composition of selections.
+//! `ndslice::Slice`. Variants like [`All`](crate::Selection::All),
+//! [`First`](crate::Selection::First), and
+//! [`Range`](crate::Selection::Range) operate dimensionally, while
+//! [`Intersection`](crate::Selection::Intersection) and
+//! [`Union`](crate::Selection::Union) allow for logical composition
+//! of selections.
 //!
 //! ## Example
 //!
@@ -73,7 +76,8 @@
 
 /// A parser for selection expressions in a compact textual syntax.
 ///
-/// See [`selection::parse`] for syntax details and examples.
+/// See [`selection::parse`](crate::selection::parse) for syntax
+/// details and examples.
 pub mod parse;
 
 /// Formatting utilities for `Selection` expressions.
@@ -86,7 +90,7 @@ pub mod parse;
 pub mod pretty;
 
 /// A `TokenStream` to [`Selection`] parser. Used at compile time in
-/// [`sel!]`. See [`selection::parse`] for syntax details and
+/// [`sel!]`. See [`selection::parse`](crate::selection::parse) for syntax details and
 /// examples.
 pub mod token_parser;
 

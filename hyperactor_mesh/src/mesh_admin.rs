@@ -256,7 +256,8 @@
 //! ## Client host invariants (CH-*)
 //!
 //! Let **A** denote the aggregated host set (the union of hosts
-//! from all meshes passed to [`host_mesh::spawn_admin`],
+//! from all meshes passed to
+//! [`host_mesh::spawn_admin`](crate::host_mesh::spawn_admin),
 //! deduplicated by `HostAgent` `ActorId` — see SA-3), and let
 //! **C** denote the process-global singleton client host mesh in
 //! the caller process (whose local proc hosts the root client
@@ -288,7 +289,9 @@
 //!   `register_client_host()` from Python's `bootstrap_host()`).
 //!   Aggregation logic must not branch on which source provided C.
 //!
-//! **Mechanism:** [`host_mesh::spawn_admin`] aggregates hosts from
+//! **Mechanism:**
+//! [`host_mesh::spawn_admin`](crate::host_mesh::spawn_admin)
+//! aggregates hosts from
 //! all input meshes (SA-3), reads C from the caller process (via
 //! `try_this_host()`), merges it with the aggregated set (SA-6),
 //! deduplicates by `HostAgent` `ActorId`, and spawns the
@@ -298,7 +301,8 @@
 //!
 //! ## Spawn/aggregation invariants (SA-*)
 //!
-//! [`host_mesh::spawn_admin`] aggregates hosts from one or more
+//! [`host_mesh::spawn_admin`](crate::host_mesh::spawn_admin)
+//! aggregates hosts from one or more
 //! meshes into a single admin host set.
 //!
 //! - **SA-1 (non-empty mesh set):** The input must yield at least

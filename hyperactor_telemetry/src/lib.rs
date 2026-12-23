@@ -348,7 +348,7 @@ pub struct MeshEvent {
     pub id: u64,
     /// Timestamp when the mesh was created
     pub timestamp: SystemTime,
-    /// Mesh class (e.g., "Proc", "Host", "Python<SomeUserDefinedActor>")
+    /// Mesh class (e.g., "Proc", "Host", "`Python<SomeUserDefinedActor>`")
     pub class: String,
     /// User-provided name for this mesh
     pub given_name: String,
@@ -402,11 +402,11 @@ pub struct SentMessageEvent {
     /// Hash of the target actor mesh's `(ProcMeshId, ActorMeshId)`.
     pub actor_mesh_id: u64,
     /// The view (slice) of the actor mesh that was targeted, serialized from
-    /// [`ndslice::Region`]. For full-mesh sends (call, broadcast) this covers
+    /// `ndslice::Region`. For full-mesh sends (call, broadcast) this covers
     /// all dimensions; for sliced sends (call_one) collapsed dimensions are
     /// absent; for choose this is a scalar (0-dim) Region.
     pub view_json: String,
-    /// The shape of the view, serialized from [`ndslice::Shape`] (converted
+    /// The shape of the view, serialized from `ndslice::Shape` (converted
     /// from the view Region via `Region::into::<Shape>`).
     pub shape_json: String,
 }

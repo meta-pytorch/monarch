@@ -13,7 +13,7 @@
 //!   the transition; acquiring another lock risks deadlock.
 //!
 //! Connection setup and resource lifetime have their own RCH-* registry in
-//! [`reachability`]; tags here identify the manager's part of that contract.
+//! `reachability`; tags here identify the manager's part of that contract.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -254,11 +254,13 @@ pub async fn halt<R>() -> R {
 /// A handle that waits for a host to finish shutting down.
 ///
 /// Obtained from [`host`] or [`host_for_attach`]. Awaiting
-/// [`HostShutdownHandle::stop_and_join`] blocks until the [`ShutdownHost`]
+/// [`HostShutdownHandle::stop_and_join`] blocks until the
+/// [`ShutdownHost`](crate::host_mesh::host_agent::ShutdownHost)
 /// handler sends back the client transport handles, stops and joins them,
 /// and (if `exit_on_shutdown`) calls `process::exit`.
 ///
-/// Note: [`DrainHost`] does **not** trigger this handle — a drained host
+/// Note: [`DrainHost`](crate::host_mesh::host_agent::DrainHost)
+/// does **not** trigger this handle — a drained host
 /// keeps its mailbox server (and Unix socket) alive so new clients can
 /// reconnect to the same address.
 pub struct HostShutdownHandle {
@@ -321,7 +323,7 @@ impl DrainedHostShutdown {
 ///
 /// The caller passes the [`Gateway`] in — typically [`Gateway::new`],
 /// but it may have been pre-configured (e.g., via
-/// [`Gateway::serve_via`] or [`Gateway::attach`] to connect to
+/// [`Gateway::serve_via`] or `Gateway::attach` to connect to
 /// another gateway) before this call. Host construction serves the
 /// gateway's backend and frontend endpoints, so the host's
 /// `system_proc`, `local_proc`, `HostAgent`, and handler ports
@@ -874,8 +876,8 @@ fn install_parent_exit_watch() -> io::Result<()> {
 /// Represents the lifecycle state of a **proc as hosted in an OS
 /// process** managed by `BootstrapProcManager`.
 ///
-/// Note: This type is deliberately distinct from [`ProcState`] and
-/// [`ProcStopReason`] (see `alloc.rs`). Those types model allocator
+/// Note: This type is deliberately distinct from `ProcState` and
+/// `ProcStopReason` (see `alloc.rs`). Those types model allocator
 /// *events* - e.g. "a proc was Created/Running/Stopped" - and are
 /// consumed from an event stream during allocation. By contrast,
 /// [`ProcStatus`] is a **live, queryable view**: it reflects the
@@ -1028,13 +1030,14 @@ impl std::error::Error for ReadyError {}
 ///   (await terminal) and, later, `terminate()` / `kill()`.
 ///
 /// Notes:
-/// - Manager-level cleanup happens in [`BootstrapProcManager::drop`]:
+/// - Manager-level cleanup happens in
+///   [`BootstrapProcManager::drop`](Drop::drop):
 ///   it SIGKILLs any still-recorded PIDs; we do not rely on
 ///   `Child::kill_on_drop`.
 ///
 /// Relationship to types:
 /// - [`ProcStatus`]: live status surface, updated by this handle.
-/// - [`ProcState`]/[`ProcStopReason`] (in `alloc.rs`):
+/// - `ProcState`/`ProcStopReason` (in `alloc.rs`):
 ///   allocator-facing, historical event log; not directly updated by
 ///   this type.
 #[derive(Clone)]
@@ -2447,7 +2450,7 @@ impl ProcManager for BootstrapProcManager {
 
     /// Launch a proc through the configured launcher and track its lifecycle.
     ///
-    /// Uses [`Self::prepare_connections`] to prepare communication with
+    /// Uses `Self::prepare_connections` to prepare communication with
     /// the proc. Puts the proc's addresses in a [`Bootstrap::Proc`] payload
     /// and passes it, the bootstrap command, and launch options to
     /// [`ProcLauncher::launch`]. The launcher starts the process or VM.

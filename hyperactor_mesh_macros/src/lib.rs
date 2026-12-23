@@ -14,8 +14,10 @@ extern crate proc_macro;
 use proc_macro::TokenStream;
 use quote::quote;
 
-/// Parse a compact selection expression into a [`Selection`]. See
-/// [`selection::parse`] for syntax documentation.
+/// Parse a compact selection expression into a
+/// [`Selection`](ndslice::Selection). See
+/// [`selection::parse`](ndslice::selection::parse) for syntax
+/// documentation.
 #[proc_macro]
 pub fn sel(input: TokenStream) -> TokenStream {
     match ndslice::selection::token_parser::parse_tokens(input.into()) {

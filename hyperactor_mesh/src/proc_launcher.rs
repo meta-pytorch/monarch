@@ -22,7 +22,8 @@
 //!
 //! - **Readiness is callback-driven.** A proc is considered *ready*
 //!   only when it signals readiness via the existing bootstrap
-//!   callback (`callback_addr`) in the [`Bootstrap`] payload.
+//!   callback (`callback_addr`) in the
+//!   [`Bootstrap`](crate::bootstrap::Bootstrap) payload.
 //!   Launchers do not determine readiness.
 //! - **Terminal status is channel-driven.** `launch` returns a
 //!   [`LaunchResult`] whose `exit_rx` resolves exactly once with a
@@ -288,7 +289,7 @@ pub struct LaunchOptions {
 /// variable.
 ///
 /// This string is intended for operators (not for stable identity).
-/// We populate [`PROCESS_NAME_ENV`] with it so the launched proc can
+/// We populate `PROCESS_NAME_ENV` with it so the launched proc can
 /// include a friendly identifier in logs, crash reports, etc.
 ///
 /// Format:

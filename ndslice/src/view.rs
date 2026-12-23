@@ -216,8 +216,8 @@ impl Extent {
     ///
     /// Returns:
     /// - [`PointError::DimMismatch`] if `coords.len() != self.len()`.
-    /// - [`PointError::OutOfRangeIndex`] if any coordinate `coords[i]
-    ///   >= self.sizes()[i]`.
+    /// - [`PointError::OutOfRangeIndex`] if any coordinate
+    ///   `coords[i] >= self.sizes()[i]`.
     ///
     /// # Examples
     ///
@@ -1420,7 +1420,7 @@ pub enum RegionParseError {
 }
 
 /// Parses a `Region` from the textual form emitted by
-/// [`Display`](Self::fmt).
+/// [`Display`](std::fmt::Display).
 ///
 /// The accepted syntax and quoting rules are exactly those documented
 /// on `Display`: comma-separated `label=size/stride` pairs with an

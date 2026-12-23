@@ -16,8 +16,8 @@
 //! same as those described in the [`parse`] module. See that module
 //! for full documentation of the syntax and semantics.
 //!
-//! See [`parse_tokens`] for the entry point, and
-//! [`selection_to_tokens`] for the inverse.
+//! See [`parse_tokens`](crate::selection::token_parser::parse_tokens) for the entry point, and
+//! [`selection_to_tokens`](crate::selection::token_parser::selection_to_tokens) for the inverse.
 
 use std::iter::Peekable;
 

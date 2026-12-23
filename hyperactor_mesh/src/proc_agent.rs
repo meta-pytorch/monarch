@@ -282,7 +282,8 @@ enum ProcState {
     ShuttingDown,
 }
 
-/// A mesh agent is responsible for managing procs in a [`ProcMesh`].
+/// A mesh agent is responsible for managing procs in a
+/// [`ProcMesh`](crate::proc_mesh::ProcMesh).
 ///
 /// ## Supervision event ingestion (remote)
 ///
