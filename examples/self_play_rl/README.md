@@ -162,6 +162,25 @@ Checkpoint payloads, serialization, filesystem layout, and lookup.
 strict on-disk schema: loading rejects unknown, missing, or mistyped fields.
 Live weight distribution belongs to `model_weights/`, not this library.
 
+### `model_weights/`: live weight publication
+
+Versioned model snapshots exported through Monarch RDMA. `ModelWeightExporter`
+owns two persistent weight slots, and `ModelWeightCatalog` carries their stable
+buffer handles to consumers. Publications pass only the source ID and version;
+the version selects the slot. `ModelWeightReader` owns installed handles and the
+latest announcement, and copies a slot into a new local model. One lock prevents
+publication acknowledgements from returning during that copy.
+
+Publications carry only the source ID and version, not configuration;
+consumers select settings from the version.
+
+Each publication acknowledgement waits for active older reads and promises
+not to start another read of an older version. The learner calls
+`ModelWeightExporter.acknowledge(version)` when every reader has
+acknowledged, and `stage` refuses the next version until then. Pinned games
+keep local models; they do not retain remote slots. Unlike file checkpoint
+storage, this transport component requires Monarch RDMA.
+
 ### `validation/`: field constraints
 
 Validation helpers used by multiple components.
