@@ -42,6 +42,7 @@ use opentelemetry_sdk::logs::BatchLogProcessor;
 use opentelemetry_sdk::logs::SdkLogger;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
+use opentelemetry_sdk::resource::ResourceBuilder;
 use opentelemetry_sdk::trace::SdkTracer;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::level_filters::LevelFilter;
@@ -117,6 +118,10 @@ fn with_destination<B: WithExportConfig>(builder: B, destination: Destination) -
 
 /// Resource attached to every OTLP signal.
 pub(crate) fn resource() -> Resource {
+    resource_builder().build()
+}
+
+fn resource_builder() -> ResourceBuilder {
     let mut builder = Resource::builder()
         .with_service_name(SERVICE_NAME)
         .with_attribute(KeyValue::new("execution_id", crate::env::execution_id()))
@@ -132,7 +137,7 @@ pub(crate) fn resource() -> Resource {
     {
         builder = builder.with_attributes(crate::meta::otlp::resource_attributes());
     }
-    builder.build()
+    builder
 }
 
 /// Build an OTLP metric exporter when an endpoint is configured.
@@ -155,6 +160,37 @@ pub(crate) fn otlp_metric_exporter() -> Option<impl PushMetricExporter> {
 
 fn log_targets() -> Targets {
     crate::config::get_tracing_targets().with_target("execution", LevelFilter::INFO)
+}
+
+/// Usage records: the `execution` target, which carries `logging_initialized`.
+#[cfg(all(fbcode_build, target_os = "linux"))]
+fn usage_log_targets() -> Targets {
+    Targets::new().with_target("execution", LevelFilter::INFO)
+}
+
+/// A log sink to build: the resource its records carry, which selects their
+/// destination, and the events it exports.
+struct LogSinkSpec {
+    resource: Resource,
+    targets: Targets,
+}
+
+/// The main log sink, plus a usage sink when the main sink's resource routes
+/// logs away from where usage records are expected (Meta builds only).
+fn log_sink_specs() -> Vec<LogSinkSpec> {
+    let main = LogSinkSpec {
+        resource: resource(),
+        targets: log_targets(),
+    };
+    #[cfg(all(fbcode_build, target_os = "linux"))]
+    if let Some(route) = crate::meta::otlp::usage_logs_route() {
+        let usage = LogSinkSpec {
+            resource: resource_builder().with_attribute(route).build(),
+            targets: usage_log_targets(),
+        };
+        return vec![main, usage];
+    }
+    vec![main]
 }
 
 fn level_to_severity(level: &tracing::Level) -> Severity {
@@ -221,13 +257,13 @@ struct OtlpLogSink {
 }
 
 impl OtlpLogSink {
-    fn new(provider: SdkLoggerProvider, spans: OpenSpans) -> Self {
+    fn new(provider: SdkLoggerProvider, targets: Targets, spans: OpenSpans) -> Self {
         let logger = provider.logger("monarch");
 
         Self {
             provider,
             logger,
-            targets: log_targets(),
+            targets,
             spans,
         }
     }
@@ -341,7 +377,7 @@ impl TraceEventSink for OtlpLogSink {
     }
 }
 
-fn otlp_log_sink(spans: OpenSpans) -> Option<Box<dyn TraceEventSink>> {
+fn otlp_log_sink(spec: LogSinkSpec, spans: OpenSpans) -> Option<Box<dyn TraceEventSink>> {
     let destination = destination(OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, "v1/logs")?;
     match with_destination(
         opentelemetry_otlp::LogExporter::builder().with_http(),
@@ -352,8 +388,9 @@ fn otlp_log_sink(spans: OpenSpans) -> Option<Box<dyn TraceEventSink>> {
         Ok(exporter) => Some(Box::new(OtlpLogSink::new(
             SdkLoggerProvider::builder()
                 .with_log_processor(BatchLogProcessor::builder(exporter).build())
-                .with_resource(resource())
+                .with_resource(spec.resource)
                 .build(),
+            spec.targets,
             spans,
         ))),
         Err(e) => {
@@ -488,10 +525,12 @@ fn otlp_span_sink(spans: OpenSpans) -> Option<Box<dyn TraceEventSink>> {
 /// share the open spans so log records carry their enclosing span's context.
 pub(crate) fn otlp_sinks() -> Vec<Box<dyn TraceEventSink>> {
     let spans = OpenSpans::default();
-    [otlp_log_sink(spans.clone()), otlp_span_sink(spans)]
+    let mut sinks: Vec<_> = log_sink_specs()
         .into_iter()
-        .flatten()
-        .collect()
+        .filter_map(|spec| otlp_log_sink(spec, spans.clone()))
+        .collect();
+    sinks.extend(otlp_span_sink(spans));
+    sinks
 }
 
 #[cfg(test)]
@@ -516,6 +555,7 @@ mod tests {
     #[derive(Clone, Debug, Default)]
     struct RecordingLogExporter {
         records: Arc<Mutex<Vec<SdkLogRecord>>>,
+        resource: Arc<Mutex<Option<Resource>>>,
     }
 
     impl LogExporter for RecordingLogExporter {
@@ -526,15 +566,34 @@ mod tests {
                 .extend(batch.iter().map(|(record, _)| record.clone()));
             Ok(())
         }
+
+        fn set_resource(&mut self, resource: &Resource) {
+            *self.resource.lock().unwrap() = Some(resource.clone());
+        }
     }
 
     fn recording_log_sink(spans: OpenSpans) -> (OtlpLogSink, Arc<Mutex<Vec<SdkLogRecord>>>) {
+        let (sink, exporter) = recording_log_sink_for(
+            LogSinkSpec {
+                resource: Resource::builder_empty().build(),
+                targets: log_targets(),
+            },
+            spans,
+        );
+        (sink, exporter.records)
+    }
+
+    fn recording_log_sink_for(
+        spec: LogSinkSpec,
+        spans: OpenSpans,
+    ) -> (OtlpLogSink, RecordingLogExporter) {
         let exporter = RecordingLogExporter::default();
-        let records = Arc::clone(&exporter.records);
+        let recorded = exporter.clone();
         let provider = SdkLoggerProvider::builder()
             .with_log_processor(SimpleLogProcessor::new(exporter))
+            .with_resource(spec.resource)
             .build();
-        (OtlpLogSink::new(provider, spans), records)
+        (OtlpLogSink::new(provider, spec.targets, spans), recorded)
     }
 
     #[derive(Clone, Debug, Default)]
@@ -909,5 +968,92 @@ mod tests {
     #[test]
     fn log_targets_enable_execution() {
         assert!(log_targets().would_enable("execution", &tracing::Level::INFO));
+    }
+
+    #[cfg(all(fbcode_build, target_os = "linux"))]
+    #[test]
+    fn usage_log_targets_enable_execution_only() {
+        let targets = usage_log_targets();
+        assert!(targets.would_enable("execution", &tracing::Level::INFO));
+        for target in [
+            "monarch_hyperactor::telemetry",
+            "hyperactor::proc",
+            "log_events",
+        ] {
+            assert!(
+                !targets.would_enable(target, &tracing::Level::ERROR),
+                "{target} is not a usage record"
+            );
+        }
+    }
+
+    #[test]
+    fn default_logs_table_builds_one_log_sink() {
+        let _lock = hyperactor_config::global::lock();
+        assert_eq!(log_sink_specs().len(), 1);
+    }
+
+    /// Runs real tracing events through the dispatcher into recording sinks
+    /// built from `log_sink_specs()`, as `otlp_sinks()` builds them.
+    #[cfg(all(fbcode_build, target_os = "linux"))]
+    #[test]
+    fn custom_logs_table_copies_usage_to_default_table() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let lock = hyperactor_config::global::lock();
+        let _guard = lock.override_key(
+            crate::meta::otlp::OTEL_LOGS_SCUBA_TABLE,
+            "my_logs".to_string(),
+        );
+
+        let spans = OpenSpans::default();
+        let (sinks, exporters): (Vec<_>, Vec<_>) = log_sink_specs()
+            .into_iter()
+            .map(|spec| {
+                let (sink, exporter) = recording_log_sink_for(spec, spans.clone());
+                (Box::new(sink) as Box<dyn TraceEventSink>, exporter)
+            })
+            .unzip();
+        let dispatcher = crate::trace_dispatcher::TraceEventDispatcher::new(sinks);
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(dispatcher), || {
+            tracing::info!(target: "execution", process_name = "client", "logging_initialized");
+            tracing::info!(target: "user_code", "hello");
+        });
+
+        let [main, usage] = exporters.as_slice() else {
+            panic!("expected main and usage log sinks, got {}", exporters.len());
+        };
+        let table = |exporter: &RecordingLogExporter| {
+            exporter
+                .resource
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|r| r.get(&opentelemetry::Key::from_static_str("fb.logs.scuba.table")))
+                .map(|v| v.as_str().into_owned())
+        };
+        let bodies = |exporter: &RecordingLogExporter| -> Vec<AnyValue> {
+            exporter
+                .records
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|record| record.body().cloned())
+                .collect()
+        };
+        let text = |s: &str| AnyValue::from(s.to_string());
+
+        assert_eq!(table(main).as_deref(), Some("my_logs"));
+        assert_eq!(
+            bodies(main),
+            vec![text("logging_initialized"), text("hello")],
+            "the main sink exports every log"
+        );
+        assert_eq!(table(usage).as_deref(), Some("monarch_otel_logs"));
+        assert_eq!(
+            bodies(usage),
+            vec![text("logging_initialized")],
+            "the usage sink exports only usage records"
+        );
     }
 }
