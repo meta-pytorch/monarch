@@ -203,9 +203,9 @@ pub(super) struct QpKey {
 // locally, which creates a fresh pair the same way.
 
 /// A NIC-backend queue pair: the unit of RDMA communication between two
-/// endpoints, and the operations a [`QueuePairActor`] performs on it. Each
-/// [`IbvDomainImpl`] names its concrete queue-pair type via
-/// [`IbvDomainImpl::QueuePair`](super::domain::IbvDomainImpl::QueuePair) and builds
+/// endpoints, and the operations a `QueuePairActor` performs on it. Each
+/// `IbvDomainImpl` names its concrete queue-pair type via
+/// `IbvDomainImpl::QueuePair` and builds
 /// it through [`Self::new`].
 pub trait IbvQueuePair: std::fmt::Debug + Send + Sync + 'static + Sized {
     /// Creates a queue pair against `domain` in the RESET state, reporting its
@@ -242,7 +242,7 @@ pub trait IbvQueuePair: std::fmt::Debug + Send + Sync + 'static + Sized {
 
     /// Largest transfer this QP issues as a single work request; [`Self::put`]
     /// and [`Self::get`] split anything larger into that many WRs. The owning
-    /// [`QueuePairActor`] budgets send-queue credits against this value, so an
+    /// `QueuePairActor` budgets send-queue credits against this value, so an
     /// implementation that chunks more finely must report it here or it will
     /// over-commit the send queue.
     fn max_msg_size(&self) -> usize {
@@ -469,10 +469,10 @@ pub(super) unsafe fn connect(
 /// An RDMA reliable-connected (RC) queue pair built on plain ibverbs
 /// (`ibv_post_send`), independent of any device-specific verbs.
 ///
-/// Single-owner: it owns the [`IbvQp`] — which in turn owns its two completion
+/// Single-owner: it owns the `IbvQp` — which in turn owns its two completion
 /// queues and the protection domain — and destroys them on drop, so the type is
 /// intentionally `!Clone`. The device context and completion queues are reached
-/// through the [`IbvQp`].
+/// through the `IbvQp`.
 #[derive(Debug)]
 pub struct RCQueuePair {
     qp: IbvQp,

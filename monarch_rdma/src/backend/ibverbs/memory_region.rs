@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Registered memory regions returned by [`IbvDomainImpl::register_mr`].
+//! Registered memory regions returned by `IbvDomainImpl::register_mr`.
 //!
 //! [`IbvMemoryRegionView`] is the cheap, cloneable handle this process addresses
 //! its own registered memory through: the keys and addresses for a slice of
@@ -16,8 +16,6 @@
 //!
 //! [`IbvRemoteMemoryRegionView`] is what a peer gets instead: the same region
 //! reduced to what the wire can carry and the far side can use.
-//!
-//! [`IbvDomainImpl::register_mr`]: super::domain::IbvDomainImpl::register_mr
 
 use std::sync::Arc;
 

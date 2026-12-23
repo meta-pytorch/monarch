@@ -12,7 +12,7 @@
 //! - [`register_snapshot_schemas`] pre-registers empty snapshot
 //!   tables so the `QueryEngine` discovers them at setup time.
 //! - [`start_periodic_snapshots`] spawns a
-//!   [`SnapshotCaptureActor`](crate::service::SnapshotCaptureActor)
+//!   [`SnapshotCaptureActor`]
 //!   on the given proc.
 //!
 //! # Snapshot integration invariants (SI-*)

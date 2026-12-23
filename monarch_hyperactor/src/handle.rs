@@ -8,7 +8,7 @@
 
 //! `Handle`: an observe-only handle to a background operation.
 //!
-//! A `Handle` observes one operation through a shared [`Core`]. The operation's
+//! A `Handle` observes one operation through a shared `Core`. The operation's
 //! producer supplies a Python outcome or a successful reply still pickled, and every
 //! observer reads it: synchronously via `get()`, on an `asyncio` loop via
 //! `as_asyncio()`/`await`, or without blocking via `poll()`. A published result
@@ -128,7 +128,7 @@
 //!   observers have all gone logs an error result instead, with the producer's
 //!   own copy of the creation traceback when one was captured.
 //!   Dropping the Handle does not cancel the producer (HDL-4).
-//!   `call()`, `call_one()` and `choose()` use [`PyHandle::spawn_raw`], which
+//!   `call()`, `call_one()` and `choose()` use `PyHandle::spawn_raw`, which
 //!   retains the supplied creation traceback, publishes successful bytes and
 //!   leaves reconstruction to an observer; errors keep the same logging path.
 //!   [`PyHandle::wait_completion`] is the matching observer: it projects the

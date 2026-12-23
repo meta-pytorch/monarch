@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! EFA domain strategy for [`IbvDomainImpl`].
+//! EFA domain strategy for `IbvDomainImpl`.
 
 use super::domain::IbvDomainImpl;
 use super::efa_queue_pair::EfaQueuePair;
@@ -14,7 +14,7 @@ use super::primitives::IbvConfig;
 use super::primitives::IbvContext;
 use super::primitives::IbvDeviceInfo;
 
-/// EFA [`IbvDomainImpl`]. Uses the default host/dmabuf MR registration;
+/// EFA `IbvDomainImpl`. Uses the default host/dmabuf MR registration;
 /// EFA has no device-specific memory-key binding to add.
 #[derive(Debug)]
 pub struct EfaDomain;

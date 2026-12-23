@@ -189,7 +189,7 @@ impl MemoryLocation {
     /// Where the memory at `addr` lives.
     ///
     /// A device pointer resolves to the CUDA ordinal that owns it. Host memory
-    /// is [`Self::Cpu(None)`]: the NUMA node backing the allocation is not
+    /// is [`Self::Cpu(None)`](Self::Cpu): the NUMA node backing the allocation is not
     /// resolved.
     ///
     /// Errors when `addr` is device memory whose owning ordinal cannot be

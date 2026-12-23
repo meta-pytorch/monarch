@@ -750,7 +750,7 @@ impl DatabaseScanner {
 
     /// Write pending telemetry and close the persist log, if enabled.
     ///
-    /// Waits up to [`PERSIST_CLOSE_TIMEOUT`]. Later calls return immediately.
+    /// Waits up to `PERSIST_CLOSE_TIMEOUT`. Later calls return immediately.
     pub fn close_persist(&self) {
         if let Some(exporter) = &self.store.exporter {
             exporter.close(PERSIST_CLOSE_TIMEOUT);

@@ -8,8 +8,8 @@
 
 //! Serde codec for multipart messages.
 //!
-//! Using [`serialize`] / [`deserialize`], fields typed [`Part`] are extracted
-//! from the main payload and appended to a list of `parts`. Each part is backed by
+//! Using [`serialize_bincode`] / [`deserialize_bincode`], fields typed [`Part`] are
+//! extracted from the main payload and appended to a list of `parts`. Each part is backed by
 //! [`Vec<bytes::Bytes>`] for cheap, zero-copy sharing.
 //!
 //! On decode, the body and its parts are reassembled into the original value
@@ -21,9 +21,9 @@
 //!
 //! Implementation note: this crate uses Rust's min_specialization feature to enable
 //! the use of [`Part`]s with any Serde serializer or deserializer. This feature
-//! is fairly restrictive, and thus the API offered by [`serialize`] / [`deserialize`]
-//! is not customizable. If customization is needed, you need to add specialization
-//! implementations for these codecs. See [`part::PartSerializer`] and [`part::PartDeserializer`]
+//! is fairly restrictive, and thus the API offered by [`serialize_bincode`] /
+//! [`deserialize_bincode`] is not customizable. If customization is needed, you need to add specialization
+//! implementations for these codecs. See `part::PartSerializer` and `part::PartDeserializer`
 //! for details.
 
 #![feature(min_specialization)]

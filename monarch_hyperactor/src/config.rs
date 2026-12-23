@@ -84,7 +84,7 @@ impl From<PyEncoding> for wirevalue::Encoding {
     }
 }
 
-/// Python wrapper for Range<u16>, using Python's slice type.
+/// Python wrapper for `Range<u16>`, using Python's slice type.
 ///
 /// This type bridges between Python's `slice` and Rust's
 /// `std::ops::Range<u16>`.

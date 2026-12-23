@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! EFA backend for [`IbvDevice`].
+//! EFA backend for `IbvDevice`.
 
 use std::sync::Arc;
 

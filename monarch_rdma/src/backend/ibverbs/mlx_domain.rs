@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Mellanox (mlx5) domain strategy for [`IbvDomainImpl`].
+//! Mellanox (mlx5) domain strategy for `IbvDomainImpl`.
 //!
 //! Host memory uses per-allocation registration by default and may use one
 //! implicit-ODP MR per domain when configured. On an mlx5dv-capable device,
@@ -15,11 +15,11 @@
 //! uses dmabuf registration.
 //!
 //! The segment scanning + binding bookkeeping lives here in Rust. Resource
-//! creation goes through [`MlxDomainOps`] so the (intricate) scan/bind logic
+//! creation goes through `MlxDomainOps` so the (intricate) scan/bind logic
 //! can be unit-tested against a mock; the production implementation
-//! ([`ProdMlxDomainOps`]) delegates to the real functions and the
+//! (`ProdMlxDomainOps`) delegates to the real functions and the
 //! [`rdmaxcel_sys::rdmaxcel_create_devx_mr_list`] shim. Teardown is the `Drop`
-//! of the owning RAII wrappers ([`Mlx5DevxMr`], [`Mlx5DevxMkey`]), correct by
+//! of the owning RAII wrappers (`Mlx5DevxMr`, `Mlx5DevxMkey`), correct by
 //! construction.
 
 use std::collections::HashMap;
@@ -133,7 +133,7 @@ pub struct ScannedSegment {
 }
 
 /// Enumerates the currently-live CUDA segments. An `Arc` (not `Box`) so
-/// [`scan_cuda_segments`] can clone it out and drop the registry lock before
+/// `scan_cuda_segments` can clone it out and drop the registry lock before
 /// invoking it — see that function.
 pub type CudaSegmentScanner = Arc<dyn Fn() -> Vec<ScannedSegment> + Send + Sync>;
 
@@ -824,7 +824,7 @@ unsafe fn register_range(
 // MlxDomain
 // ===========================================================================
 
-/// Mellanox [`IbvDomainImpl`].
+/// Mellanox `IbvDomainImpl`.
 pub struct MlxDomain {
     ops: Arc<dyn MlxDomainOps>,
     mlx5dv_enabled: bool,
