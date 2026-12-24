@@ -7,7 +7,7 @@
  */
 
 //! This module defines a test actor. It is defined in a separate module
-//! (outside of [`crate::testing`]) to ensure that it is compiled into
+//! (outside of `crate::testing`) to ensure that it is compiled into
 //! the bootstrap binary, which is not built in test mode (and anyway, test mode
 //! does not work across crate boundaries)
 

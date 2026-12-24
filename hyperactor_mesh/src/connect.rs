@@ -18,7 +18,7 @@
 //! - [`ActorConnection`]: A duplex connection that implements both `AsyncRead` and `AsyncWrite`
 //! - [`OwnedReadHalf`] and [`OwnedWriteHalf`]: Split halves for independent reading and writing
 //! - [`Connect`] message for establishing connections
-//! - Helper functions [`connect`] and [`accept`] for client and server usage
+//! - Helper functions `connect` and [`accept`] for client and server usage
 //!
 //! # Usage Patterns
 //!

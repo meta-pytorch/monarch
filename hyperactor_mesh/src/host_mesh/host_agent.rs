@@ -617,7 +617,8 @@ impl fmt::Debug for DrainWorker {
         RendezvousRequest,
     ]
 )]
-/// A mesh agent is responsible for managing a host in a [`HostMesh`],
+/// A mesh agent is responsible for managing a host in a
+/// [`HostMesh`](crate::host_mesh::HostMesh),
 /// through the resource behaviors defined in [`crate::resource`].
 ///
 /// The agent also runs the rendezvous for [`HostAttachProtocol`], open

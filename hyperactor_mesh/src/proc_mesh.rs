@@ -791,7 +791,7 @@ impl ProcMeshRef {
     /// does not roll back the other ranks.
     ///
     /// Services are owned by their proc, not by the caller: each proc's
-    /// [`ServiceRegistry`](crate::service_registry::ServiceRegistry) creates
+    /// [`ServiceRegistry`] creates
     /// its services as local children and replies once they have finished
     /// `init()`. The returned [`ActorMeshRef`] is a non-owning cast/address
     /// surface: it cannot stop the services, stopping the caller does not
@@ -958,9 +958,10 @@ impl ProcMeshRef {
     }
 
     /// Spawn an actor on all procs in this mesh under the given
-    /// [`ActorMeshId`](crate::mesh_id::ActorMeshId), returning a new `ActorMesh`.
+    /// [`ActorMeshId`], returning a new `ActorMesh`.
     ///
-    /// This is the underlying implementation used by [`spawn`]; it
+    /// This is the underlying implementation used by
+    /// [`spawn`](Self::spawn); it
     /// differs only in that the actor mesh id is passed explicitly
     /// rather than as a `&str`.
     /// System actor meshes with instance ids also follow [`USE_DIRECT_SPAWN`];

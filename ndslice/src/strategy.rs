@@ -12,7 +12,9 @@
 //! randomized selection expressions for testing evaluation, routing,
 //! and normalization logic.
 //!
-//! The main entry point is [`gen_selection(depth)`], which generates
+//! The main entry point is
+//! [`gen_selection(depth)`](crate::strategy::gen_selection), which
+//! generates
 //! a structurally diverse [`Selection`] of bounded depth, supporting
 //! the `True`, `Range`, `All`, `Union`, and `Intersection`
 //! constructors.

@@ -532,7 +532,7 @@ impl HostMesh {
         Self::local_with_bootstrap(BootstrapCommand::current()?).await
     }
 
-    /// Same as [`local`], but the caller supplies the
+    /// Same as [`local`](Self::local), but the caller supplies the
     /// `BootstrapCommand` instead of deriving it from the current
     /// process.
     ///
@@ -587,7 +587,8 @@ impl HostMesh {
     /// Create a local in-process host mesh where all procs run in the
     /// current OS process.
     ///
-    /// Unlike [`local`] which spawns child processes for each proc,
+    /// Unlike [`local`](Self::local) which spawns child processes
+    /// for each proc,
     /// this method uses [`LocalProcManager`] to run everything
     /// in-process. This makes all actors visible in the admin tree
     /// (useful for debugging with the TUI).

@@ -13,7 +13,7 @@ use quote::quote;
 use syn::DeriveInput;
 use syn::parse_macro_input;
 
-/// Derive the [`hyperactor_config::attrs::AttrValue`] trait for a struct or enum.
+/// Derive the `hyperactor_config::attrs::AttrValue` trait for a struct or enum.
 ///
 /// This macro generates an implementation that uses the type's `ToString` and `FromStr`
 /// implementations for the `display` and `parse` methods respectively.

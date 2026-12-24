@@ -39,7 +39,8 @@ impl Handler<EmptyMessage> for EmptyActor {
 /// the current process using `Local` channel transport.
 ///
 /// This is similar to [`HostMesh::local_in_process`] but supports
-/// multiple hosts. All hosts use [`LocalProcManager`] with
+/// multiple hosts. All hosts use
+/// [`LocalProcManager`](crate::host::LocalProcManager) with
 /// [`ChannelTransport::Local`], so there is no IPC overhead.
 ///
 /// # Examples
