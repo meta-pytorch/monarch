@@ -411,19 +411,46 @@ def test_copyplan_rebinds_epoch_scratch_source():
 
     template = torch.zeros(1024, dtype=torch.uint8, device="cuda")
     actual = (
-        torch.arange(1024, dtype=torch.int32, device="cuda")
+        torch.arange(1025, dtype=torch.int32, device="cuda")
         .remainder(251)
-        .to(torch.uint8)
+        .to(torch.uint8)[1:]
     )
     dst = torch.zeros_like(actual)
     plan = CopyPlan(
         [(dst, template)],
         source_region=(template.data_ptr(), template.numel()),
     )
+    assert plan._flat_groups[0][-1] is False  # Rebasing can change alignment.
     plan.rebase_sources(actual.data_ptr())
     plan.run()
     torch.cuda.synchronize()
     assert torch.equal(dst, actual)
+
+
+@pytest.mark.parametrize(
+    "src_shift, dst_shift, length, block, aligned",
+    [
+        (0, 0, 2056, 1024, True),  # multi-tile copy with a partial last tile
+        (1, 0, 2056, 1024, False),
+        (0, 1, 2056, 1024, False),
+        (0, 0, 2057, 1024, False),
+        (0, 0, 2056, 4, False),
+    ],
+)
+def test_copyplan_flat_alignment(src_shift, dst_shift, length, block, aligned):
+    from wbridge.utils.data import CopyPlan
+
+    # The template and the actual override have opposite alignment.
+    src = torch.randn(length + 1, device="cuda", dtype=torch.bfloat16)
+    actual = src[src_shift : src_shift + length]
+    template = torch.zeros_like(src)[1 - src_shift :][:length]
+    storage = torch.full_like(src, 42)
+    dst = storage[dst_shift : dst_shift + length]
+    plan = CopyPlan([(dst, template)], block=block, source_ptrs=[actual.data_ptr()])
+    assert plan._flat_groups[0][-1] is aligned
+    plan.run()
+    assert torch.equal(dst, actual)
+    assert storage[0 if dst_shift else -1] == 42
 
 
 if __name__ == "__main__":
