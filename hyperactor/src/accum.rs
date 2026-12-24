@@ -42,7 +42,7 @@ pub trait Accumulator {
 /// Serializable information needed to build a comm reducer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, typeuri::Named)]
 pub struct ReducerSpec {
-    /// The typehash of the underlying [Self::Reducer] type.
+    /// The typehash of the underlying [`CommReducer`] type.
     pub typehash: u64,
     /// The parameters used to build the reducer.
     pub builder_params: Option<wirevalue::Any>,

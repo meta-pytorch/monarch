@@ -28,10 +28,10 @@
 //! ordered delivery preserves the meaning of "no newer generation arrived before
 //! this deadline."
 //!
-//! The worker uses two internal self messages. [`SendKeepalive`] advances the
-//! stream after `interval` if its generation is still current. [`AckDeadline`]
+//! The worker uses two internal self messages. `SendKeepalive` advances the
+//! stream after `interval` if its generation is still current. `AckDeadline`
 //! checks whether the corresponding generation was acknowledged. The supervisor
-//! uses [`Deadline`] to check whether a newer generation arrived.
+//! uses `Deadline` to check whether a newer generation arrived.
 //!
 //! Each side splits its `timeout` into a deadline, three quarters of it, and a
 //! grace period. An expired deadline fails the link only if the grace period,
@@ -304,10 +304,10 @@ wirevalue::register_type!(AckDeadline);
 ///
 /// `KeepaliveWorker` owns the generation sequence and handles supervisor
 /// [`KeepaliveAck`] messages directly. On startup, the worker sends generation
-/// 1 and schedules [`SendKeepalive`] and [`AckDeadline`] for that generation.
-/// Each live [`SendKeepalive`] advances to the next generation, sends a new
+/// 1 and schedules `SendKeepalive` and `AckDeadline` for that generation.
+/// Each live `SendKeepalive` advances to the next generation, sends a new
 /// [`Keepalive`], and schedules the next pair of timers. Each [`KeepaliveAck`]
-/// records progress. An [`AckDeadline`] and its grace period together prove
+/// records progress. An `AckDeadline` and its grace period together prove
 /// that the matching generation failed to receive an acknowledgment before
 /// `timeout`, unless a same-or-newer acknowledgment has been recorded.
 #[derive(Debug)]
@@ -419,7 +419,7 @@ impl KeepaliveWorker {
 ///
 /// `KeepaliveSupervisor` records the maximum keepalive generation it has
 /// accepted and acknowledges every [`Keepalive`] with the same generation. Each
-/// accepted keepalive schedules a [`Deadline`] for the current generation. A
+/// accepted keepalive schedules a `Deadline` for the current generation. A
 /// deadline is active only while its generation remains current; if a newer
 /// keepalive has arrived, the deadline is stale.
 #[derive(Debug)]

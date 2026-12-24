@@ -68,7 +68,7 @@ pub struct SpawnableActor {
     pub name: &'static LazyLock<&'static str>,
 
     /// Type-erased root spawn function. This is the type's
-    /// [`RemoteSpawn::gspawn_root_bind`]. The `ActorEnvironment` is passed to
+    /// [`RemoteSpawn::gspawn_root_bind`](crate::actor::RemoteSpawn::gspawn_root_bind). The `ActorEnvironment` is passed to
     /// the constructor and stored unchanged on the new instance.
     pub gspawn_root_bind: fn(
         &Proc,
@@ -80,7 +80,7 @@ pub struct SpawnableActor {
     >,
 
     /// Type-erased child spawn function. This is the type's
-    /// [`RemoteSpawn::gspawn_child`]. The `ActorEnvironment` is passed to the
+    /// [`RemoteSpawn::gspawn_child`](crate::actor::RemoteSpawn::gspawn_child). The `ActorEnvironment` is passed to the
     /// constructor and stored unchanged on the new instance.
     pub gspawn_child:
         fn(

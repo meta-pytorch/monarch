@@ -511,8 +511,8 @@ pub const CAST_ACTOR_NAME: &str = "cast";
 /// System actor that establishes casting domains.
 ///
 /// One CastActor lives on every proc (well-known name [`CAST_ACTOR_NAME`]).
-/// It installs and propagates [`CreateCastDomain`]. After a domain is set up,
-/// the CastActor stores tile-local execution state in [`CastTree`] for
+/// It installs and propagates `CreateCastDomain`. After a domain is set up,
+/// the CastActor stores tile-local execution state in `CastTree` for
 /// subsequent multicast routing.
 #[derive(Debug, Default)]
 #[hyperactor::export(

@@ -124,7 +124,7 @@ pub enum Status {
     /// One of the group's tasks has failed, and
     /// the remaining tasks have been canceled.
     Failed,
-    /// The group was aborted by calling [`Group::abort`],
+    /// The group was aborted by calling [`Handle::abort`],
     /// and any running tasks have been canceled.
     Aborted,
 }
