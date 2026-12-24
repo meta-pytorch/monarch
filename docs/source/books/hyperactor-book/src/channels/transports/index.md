@@ -13,4 +13,4 @@ Available transports:
 - [Unix](unix.md) — Unix domain sockets
 - [MetaTLS](metatls.md) — TCP wrapped in TLS
 
-_see also_: [tx/rx api](../channels/tx_rx.md), [frames](../channels/frames.md)
+_see also_: [tx/rx api](../tx_rx.md), [frames](../frames.md)

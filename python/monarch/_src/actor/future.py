@@ -151,28 +151,26 @@ class Future(Generic[R]):
         Inside running asyncio code, `get()` runs the body the same way on a short-lived helper thread and waits for it;
         inside a body that a `get()` is driving, it raises `WouldBlockRuntime`.
 
-        examples:
+        Examples:
 
-        This is not recommended because `fut.get()` blocks the event loop and might lead to issues explained above.
-        ```
-        def inner_func(fut):
-            result = fut.get()
-            # ...
+        This is not recommended because `fut.get()` blocks the event loop and might lead to issues explained above::
 
-        async def out_func(fut):
-            inner_func(fut)
-        ```
+            def inner_func(fut):
+                result = fut.get()
+                # ...
 
-        This is okay because everything is running synchronously.
-        ```
-        def inner_func(fut):
-            result = fut.get()
-            # ...
+            async def out_func(fut):
+                inner_func(fut)
 
-        def main():
-            # ...
-            inner_func(fut)
-        ```
+        This is okay because everything is running synchronously::
+
+            def inner_func(fut):
+                result = fut.get()
+                # ...
+
+            def main():
+                # ...
+                inner_func(fut)
         """
         in_asyncio = asyncio._get_running_loop() is not None
         in_tokio = _is_in_tokio_runtime()

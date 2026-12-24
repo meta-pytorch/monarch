@@ -5,7 +5,7 @@ Ports are the basic units of typed message delivery within a mailbox. Each port 
 - a `PortHandle<M>`, used to send messages of type `M`, and
 - a `PortReceiver<M>`, used to receive those messages asynchronously.
 
-Variants like `OncePortHandle` and `OncePortReceiver` support one-shot communication. All ports are associated with a unique `PortId` within an actor, and may be wrapped in a [`PortRef<M>`](#portref) for safe external use.
+Variants like `OncePortHandle` and `OncePortReceiver` support one-shot communication. All ports are associated with a unique `PortId` within an actor, and may be wrapped in a [`PortRef<M>`](#portref-idleflushportref-and-onceportref) for safe external use.
 
 This section defines the structure, behavior, and usage of ports.
 
@@ -76,7 +76,7 @@ impl<M: RemoteMessage> PortHandle<M> {
     pub fn bind(&self) -> PortRef<M>;
 }
 ```
-This registers the port in the owning `Mailbox` and returns a `PortRef<M>`. Binding is lazy and idempotent. For a detailed explanation of port binding, see [Mailbox](./mailbox.md#port-binding).
+This registers the port in the owning `Mailbox` and returns a `PortRef<M>`. Binding is lazy and idempotent. For a detailed explanation of port binding, see [Mailbox](./mailbox.md#binding-ports).
 
 ## PortLocation
 

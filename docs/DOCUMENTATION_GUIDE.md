@@ -240,6 +240,10 @@ Buck and setuptools package the Markdown files automatically.
    - [Introduction](introduction.md)
    - [New Chapter](new_chapter.md)
    ```
+   The summary is the only table of contents you edit. `docs/source/conf.py`
+   derives the Sphinx `toctree`s from its nesting, so don't add MyST
+   `toctree` fences to chapters. A summary's first entry is the book's
+   landing page, and the other top-level entries hang from it.
 
 4. **Build the book**: Run `mdbook build` in the book directory to generate HTML.
 

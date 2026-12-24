@@ -4,7 +4,7 @@ The `behavior!` macro defines a type which represents an actor that handles a se
 Behaviors allows you to define and hand out **stable or restricted APIs** without tying clients
 to the full concrete actor type.
 
-### Defining a behavior
+## Defining a behavior
 
 A behavior groups together one or more message enums or structs:
 
@@ -43,7 +43,7 @@ The behavior can include any type of message:
 - Struct messages (e.g. `ClearList`, `GetItemCount<usize>`)
 - Generic messages, with concrete type parameters bound at the alias site.
 
-### Using a behavior
+## Using a behavior
 
 After spawning the real actor, re-type its id as the behavior:
 
@@ -78,7 +78,7 @@ shopping_api.clear_list(&client, "end of session".into()).await?;
 > In general, prefer higher-level APIs (such as `Proc` utilities) for
 > constructing behavior references, and use `attest` sparingly.
 
-### Generated code (excerpt)
+## Generated code (excerpt)
 
 Expanding the example above yields a zero-sized struct with trait impls:
 
@@ -108,7 +108,7 @@ impl hyperactor::actor::RemoteHandles<ClearList> for ShoppingApi {}
 impl hyperactor::actor::RemoteHandles<GetItemCount<usize>> for ShoppingApi {}
 ```
 
-### Capability slicing
+## Capability slicing
 
 If a message type is not listed in the behavior, trying to call it will fail at compile time:
 

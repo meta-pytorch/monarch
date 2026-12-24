@@ -21,7 +21,7 @@ Then it proves messages can go through, and shuts everything down.
 
 ---
 
-### 4.1 Spawn a proc on each host
+## 4.1 Spawn a proc on each host
 
 ```rust
 let proc_mesh = host_mesh
@@ -54,7 +54,7 @@ Because the test uses `Extent::unity()`, that just means "1 per host."
 
 ---
 
-### 4.2 Spawn actors into those procs
+## 4.2 Spawn actors into those procs
 
 Next line of the test:
 
@@ -73,7 +73,7 @@ No new OS processes here — this is inside the existing proc that the host just
 
 ---
 
-### 4.3 Prove messages flow
+## 4.3 Prove messages flow
 
 The test then opens a port on the **client** instance and broadcasts a message to the actor mesh:
 
@@ -100,7 +100,7 @@ That proves the whole stack we just built (client → allocated proc → host �
 
 ---
 
-### 4.4 Shutdown
+## 4.4 Shutdown
 
 Last part of the test:
 
@@ -116,7 +116,7 @@ sessions where you don't want to restart the server process.
 
 ---
 
-### 4.5 Recap of layers
+## 4.5 Recap of layers
 
 At this point the whole test looks like:
 

@@ -36,7 +36,7 @@ build/**
 docs/_build/**
 docs/build/**
 docs/**/generated/**
-*/sg_execution_times.rst
+**/sg_execution_times.rst
 
 .venv/**
 .vscode/**

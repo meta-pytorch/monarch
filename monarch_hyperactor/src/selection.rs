@@ -12,6 +12,11 @@ use pyo3::PyResult;
 use pyo3::prelude::*;
 use pyo3::types::PyType;
 
+/// Opaque representation of a selection expression, used to represent
+/// constraints over multidimensional shapes.
+///
+/// Construct via `from_string()` and use with mesh APIs to filter,
+/// evaluate, or route over structured topologies.
 #[pyclass(
     name = "Selection",
     module = "monarch._rust_bindings.monarch_hyperactor.selection",
@@ -43,7 +48,7 @@ impl PySelection {
 
     /// Parses a selection expression from a string.
     ///
-    /// This allows you to construct a `PySelection` using the
+    /// This allows you to construct a `Selection` using the
     /// selection algebra surface syntax, such as `"(*, 0:4, ?)"`.
     ///
     /// Raises:
@@ -51,7 +56,7 @@ impl PySelection {
     ///     expression.
     ///
     /// Example:
-    ///     PySelection.from_string("(*, 1:3, ?)") # subset of a mesh
+    ///     >>> Selection.from_string("(*, 1:3, ?)") # subset of a mesh
     #[classmethod]
     #[pyo3(name = "from_string")]
     pub fn parse(_cls: Bound<'_, PyType>, input: &str) -> PyResult<Self> {

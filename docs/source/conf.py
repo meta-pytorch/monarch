@@ -9,10 +9,13 @@
 # For the full list of built-in configuration values, see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
+import logging
 import os
+import re
 import sys
 
 import pytorch_sphinx_theme2
+from sphinx.util.logging import getLogger as _sphinx_logger
 
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
@@ -55,11 +58,27 @@ sphinx_gallery_conf = {
     "ignore_pattern": r"(__init__|train)\.py",  # Exclude __init__.py and supplementary files
     "plot_gallery": "False",
     "only_warn_on_example_error": "True",
+    # No example runs, so every time is zero and the pages cross-reference
+    # titles that unlisted examples may not have.
+    "write_computation_times": False,
 }
 
 
 templates_path = ["_templates"]
-exclude_patterns = []
+exclude_patterns = [
+    # mdBook scaffolding, not site pages. Each SUMMARY.md still drives the
+    # Sphinx toctrees; see add_book_toctree below.
+    "books/*/README.md",
+    "books/*/src/SUMMARY.md",
+    # Sphinx-Gallery copies these into the generated gallery indexes, so
+    # reading the sources too would publish every index twice.
+    "examples/README.rst",
+    "examples/*/README.rst",
+    # CI copies cargo doc's output here before running Sphinx. It's HTML to
+    # serve alongside the site, not source, and its bundled font license
+    # would otherwise become an orphaned page.
+    "target",
+]
 
 
 # -- Options for HTML output -------------------------------------------------
@@ -163,12 +182,6 @@ myst_enable_extensions = [
     "html_image",
 ]
 
-# Add the books directory to the Sphinx path
-books_path = os.path.abspath("../../books")
-
-# Configure Sphinx to include the books directory
-exclude_patterns = []  # Reset exclude_patterns to ensure books are included
-
 html_baseurl = "https://meta-pytorch.org/monarch/"
 
 sitemap_locales = [None]
@@ -179,7 +192,9 @@ sitemap_excludes = [
 sitemap_url_scheme = "{link}"
 
 
-html_extra_path = ["../../target/doc"]
+# CI runs cargo doc before Sphinx; a docs-only local build has no Rust
+# API HTML to copy, and Sphinx warns about a missing extra path.
+html_extra_path = ["../../target/doc"] if os.path.isdir("../../target/doc") else []
 html_static_path = ["_static"]
 
 # Configure MyST-Parser to find markdown files in the books directory
@@ -305,15 +320,13 @@ def truncate_index_file_at_raw_html(file_path):
                 truncate_index = i
                 break
 
+        # A missing block means the file was already truncated, which is
+        # the usual case for the build-finished pass below.
         if truncate_index is not None:
             truncated_lines = lines[:truncate_index]
             with open(file_path, "w") as file:
                 file.writelines(truncated_lines)
             print(f"File {file_path} truncated at line {truncate_index}.")
-        else:
-            print(
-                f"Target raw HTML block not found in {file_path}. No truncation done."
-            )
 
     except Exception as e:
         print(f"An error occurred while truncating the file: {e}")
@@ -355,8 +368,6 @@ def _cookbook_region_ranges(test_path):
     ``literalinclude`` ``start-after``/``end-before`` bounds so the linked lines
     are exactly the embedded snippet.
     """
-    import re
-
     ranges = {}
     pending = None
     with open(test_path, encoding="utf-8") as f:
@@ -378,8 +389,6 @@ def expand_cookbook_source_links(app, docname, source):
     Line numbers are computed from the marker positions at build time, so they
     cannot go stale as the test file changes.
     """
-    import re
-
     if "%%SRC:" not in source[0]:
         return
     test_path = os.path.abspath(
@@ -397,12 +406,83 @@ def expand_cookbook_source_links(app, docname, source):
     source[0] = re.sub(r"%%SRC:([\w-]+)%%", replace, source[0])
 
 
+_BOOKS = ("hyperactor-book", "hyperactor-mesh-book")
+# Greedy title: macro chapters are titled e.g. [`#[derive(Handler)]`](...).
+_SUMMARY_ENTRY = re.compile(r"^(\s*)-\s+\[.*\]\(([^)]+\.md)\)\s*$")
+
+
+def _book_children(srcdir):
+    """Map each book document to the children its ``SUMMARY.md`` nests under it.
+
+    mdBook reads the summary's list nesting as the book's table of contents,
+    while Sphinx only learns a document's place from a ``toctree``. Deriving
+    the toctrees here keeps the summary the one place either build is
+    edited, so a new chapter cannot reach mdBook and silently orphan on the
+    site, and the chapters themselves carry no MyST fences for mdBook to
+    render as code blocks. A summary's first entry is the book's landing
+    page; the other top-level entries hang from it.
+    """
+    children = {}
+    for book in _BOOKS:
+        summary = os.path.join(srcdir, "books", book, "src", "SUMMARY.md")
+        with open(summary, encoding="utf-8") as f:
+            entries = [
+                (len(match.group(1)), match.group(2))
+                for match in map(_SUMMARY_ENTRY.match, f)
+                if match
+            ]
+        docs = [
+            (
+                indent,
+                f"books/{book}/src/{os.path.normpath(path).removesuffix('.md')}",
+            )
+            for indent, path in entries
+        ]
+        # Indent widths vary within a summary, so nest by comparison with
+        # the open entries rather than by dividing by a fixed step.
+        stack = [(-1, docs[0][1])]
+        for indent, doc in docs[1:]:
+            while stack[-1][0] >= indent:
+                stack.pop()
+            children.setdefault(stack[-1][1], []).append(doc)
+            stack.append((indent, doc))
+    return children
+
+
+def add_book_toctree(children):
+    def handler(app, docname, source):
+        if docname in children:
+            entries = "\n".join(f"/{doc}" for doc in children[docname])
+            source[0] += f"\n\n```{{toctree}}\n:hidden:\n\n{entries}\n```\n"
+
+    return handler
+
+
+class _MockedObjectFilter(logging.Filter):
+    """Drop autodoc's mocked-object warning when this file asked for the mocks.
+
+    A build without Rust bindings mocks them on purpose, and any class the
+    Python package re-exports straight from Rust then looks mocked and
+    undocumented. CI builds the bindings, so it still sees the warning if a
+    real object ever loses its documentation.
+    """
+
+    def filter(self, record):
+        return not record.getMessage().startswith("A mocked object is detected:")
+
+
 def setup(app):
     # Connect to the builder-inited event, which runs at the beginning of the build process
     app.connect("builder-inited", truncate_gallery_index_file)
 
     # Expand cookbook source-link tokens using live marker line numbers
     app.connect("source-read", expand_cookbook_source_links)
+
+    # Give the mdBook chapters the toctrees their SUMMARY.md files describe
+    app.connect("source-read", add_book_toctree(_book_children(app.srcdir)))
+
+    if autodoc_mock_imports:
+        _sphinx_logger("sphinx.ext.autodoc").logger.addFilter(_MockedObjectFilter())
 
     # Also connect to the build-finished event as a backup
     app.connect(

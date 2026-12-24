@@ -81,7 +81,7 @@ Unhandled metadata-only reports remain fatal, including ``PortGone`` reports.
 .. automethod:: Actor._handle_undeliverable_message
 
 Failure Details
---------------
+---------------
 
 ``UndeliverableMessageEnvelope.root_delivery_failure()`` returns the original
 structured failure. ``kind`` identifies its category. The applicable reason
@@ -210,7 +210,9 @@ Use these functions to identify the actor associated with the currently executin
    :show-inheritance:
    :exclude-members: from_bytes
 
+.. The monarch page documents Extent too, and it owns the index entry.
 .. autoclass:: Extent
+   :no-index:
    :members:
    :undoc-members:
    :inherited-members:

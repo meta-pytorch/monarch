@@ -116,7 +116,7 @@ monarch.show(r, gpu=1)  # try
 
 # %%
 # Remote GPUs
-# ---------
+# -----------
 #
 # We can also connect to remote GPUs reserved from some scheduler
 

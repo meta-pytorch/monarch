@@ -29,7 +29,7 @@ group-relative advantages, no KL anchor, no PPO clipping, no format
 shaping. The point is to show how to wire a Monarch actor mesh for
 distributed RL on Kubernetes (two heterogeneous meshes, replay-buffer
 actor, scorer actor, RDMA weight sync, async rollout / train). For
-KL-anchored production GRPO see the :doc:`grpo_actor` sibling example.
+KL-anchored production GRPO see the :doc:`/generated/examples/grpo_actor` sibling example.
 
 Prerequisites
 -------------
@@ -131,7 +131,7 @@ replay-buffer actor, scorer actor, RDMA weight sync, async rollout /
 train).
 
 Running the example on GKE
--------------------
+--------------------------
 
 Follow the instructions in `Allocate network resources by using GKE managed DRANET <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/allocate-network-resources-dra>`_ to create a GKE cluster with RDMA enabled.
 **NOTE:** The gpus_per_generator must match the generator resource claim template device count in ``resource_claim_templates.yaml``.

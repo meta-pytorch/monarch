@@ -8,6 +8,7 @@
 
 """
 Demo: Actor Mocking for TorchForge GRPO Training
+================================================
 
 This example demonstrates how Monarch's patch_actor mechanism works with
 TorchForge's ForgeActor-based actors. The key insight is that patch_actor
