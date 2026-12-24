@@ -20,7 +20,7 @@ derive_more = { version = "2.1.1", features = ["full"] }
 libc = "0.2.192"
 pem = "4.0.1"
 quiche = { version = "0.30.1", features = ["custom-client-dcid"], default-features = false }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
 
 [dev-dependencies]

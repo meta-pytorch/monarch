@@ -11,7 +11,7 @@ license = "BSD-3-Clause"
 monarch_types = { version = "0.0.0", path = "../monarch_types" }
 pyo3 = { version = "0.28.3", features = ["anyhow", "multiple-pymethods", "py-clone"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [build-dependencies]
 build_utils = { version = "0.0.0", path = "../build_utils" }

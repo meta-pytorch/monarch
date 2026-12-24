@@ -15,6 +15,6 @@ chrysalis-core = { version = "0.0.0", path = "../chrysalis-core" }
 chrysalis-transport = { version = "0.0.0", path = "../chrysalis-transport" }
 libsql = { version = "0.10.0", features = ["core", "remote", "tls"], default-features = false }
 sha2 = "0.11.3"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
