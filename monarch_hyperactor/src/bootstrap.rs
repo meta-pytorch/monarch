@@ -389,7 +389,8 @@ pub fn attach_to_workers(
     module = "monarch._rust_bindings.monarch_hyperactor.bootstrap",
     frozen,
     eq,
-    hash
+    hash,
+    from_py_object
 )]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AttachFailure {
@@ -458,7 +459,8 @@ impl AttachFailure {
 #[pyclass(
     name = "AttachError",
     module = "monarch._rust_bindings.monarch_hyperactor.bootstrap",
-    extends = PyRuntimeError
+    extends = PyRuntimeError,
+    from_py_object
 )]
 #[derive(Clone, Debug)]
 pub struct AttachError {

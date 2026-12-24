@@ -188,10 +188,7 @@ pub fn hipify_sources(
     output_dir: &Path,
     manifest_dir: &str,
 ) -> Result<(), BuildError> {
-    println!(
-        "cargo:warning=Hipifying CUDA sources to {:?}...",
-        output_dir
-    );
+    eprintln!("Hipifying CUDA sources to {:?}...", output_dir);
 
     let source_files: Vec<PathBuf> = filenames
         .iter()
@@ -206,6 +203,6 @@ pub fn hipify_sources(
 
     run_hipify_torch(&project_root, &source_files, output_dir)?;
 
-    println!("cargo:warning=Hipification complete");
+    eprintln!("Hipification complete");
     Ok(())
 }

@@ -193,7 +193,8 @@ pub(crate) trait SupervisableActorMesh: ActorMeshProtocol + Supervisable {
 /// This just forwards to the rust trait that can implement these bindings
 #[pyclass(
     name = "PythonActorMesh",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 #[derive(Clone)]
 pub(crate) struct PythonActorMesh {
@@ -641,7 +642,8 @@ impl SupervisableActorMesh for AsyncActorMesh {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "PyActorMesh",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 pub(crate) struct PyActorMesh {
     mesh: ActorMesh<PythonActor>,
@@ -652,7 +654,8 @@ pub(crate) struct PyActorMesh {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "PyActorMeshRef",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 pub(crate) struct PyActorMeshRef {
     mesh: ActorMeshRef<PythonActor>,
@@ -661,7 +664,8 @@ pub(crate) struct PyActorMeshRef {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "PythonActorMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 pub(crate) enum PythonActorMeshImpl {
     Owned(PyActorMesh),

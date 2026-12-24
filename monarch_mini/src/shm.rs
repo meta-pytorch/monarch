@@ -336,7 +336,10 @@ async fn server_loop(
     freed: Arc<std::sync::atomic::AtomicU64>,
 ) {
     let server_fd = server_end.as_raw_fd();
-    let afd = match AsyncFd::with_interest(server_end, Interest::READABLE) {
+    // SAFETY: `server_end` owns a valid socket fd, and the `AsyncFd` takes
+    // ownership of it, so it stays open and unchanged for the `AsyncFd`'s
+    // lifetime; `server_fd` only names it while the `AsyncFd` is live.
+    let afd = match unsafe { AsyncFd::register_with_interest(server_end, Interest::READABLE) } {
         Ok(afd) => afd,
         Err(err) => {
             tracing::error!("shm server: registering dgram socket failed: {err}");
@@ -392,7 +395,9 @@ async fn watch_grant(
     if set_nonblocking(write_end.as_raw_fd()).is_err() {
         return;
     }
-    let afd = match AsyncFd::with_interest(write_end, Interest::WRITABLE) {
+    // SAFETY: `write_end` owns a valid pipe fd, and the `AsyncFd` takes
+    // ownership of it, so nothing closes or replaces it while registered.
+    let afd = match unsafe { AsyncFd::register_with_interest(write_end, Interest::WRITABLE) } {
         Ok(afd) => afd,
         Err(_) => return,
     };
@@ -450,9 +455,14 @@ async fn send_dgram_with_fd(dgram_fd: RawFd, data: &[u8], fd: RawFd) -> io::Resu
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                 // SAFETY: `dgram_fd` is a live socket owned elsewhere for the whole
                 // call; the transient `BorrowedFd`/`AsyncFd` only watch readiness
-                // and never close it.
-                let borrowed = unsafe { BorrowedFd::borrow_raw(dgram_fd) };
-                let afd = AsyncFd::with_interest(borrowed, Interest::WRITABLE)?;
+                // and never close it, so it stays open and unchanged while
+                // registered.
+                let afd = unsafe {
+                    AsyncFd::register_with_interest(
+                        BorrowedFd::borrow_raw(dgram_fd),
+                        Interest::WRITABLE,
+                    )?
+                };
                 let _ = afd.writable().await?;
             }
             Err(err) => return Err(err),
@@ -465,9 +475,11 @@ async fn send_dgram_with_fd(dgram_fd: RawFd, data: &[u8], fd: RawFd) -> io::Resu
 /// server dropped the write end without granting (an allocation error).
 async fn read_grant(read_fd: RawFd) -> io::Result<u64> {
     // SAFETY: `read_fd` is the live read end owned by the caller for the whole
-    // call; the `AsyncFd` watches readiness over a borrow and never closes it.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(read_fd) };
-    let afd = AsyncFd::with_interest(borrowed, Interest::READABLE)?;
+    // call; the `AsyncFd` watches readiness over a borrow and never closes it,
+    // so it stays open and unchanged while registered.
+    let afd = unsafe {
+        AsyncFd::register_with_interest(BorrowedFd::borrow_raw(read_fd), Interest::READABLE)?
+    };
     let mut buf = [0u8; 8];
     let mut filled = 0;
     while filled < buf.len() {

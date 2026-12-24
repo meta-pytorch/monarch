@@ -167,7 +167,8 @@ pub trait Supervisable: Send + Sync {
     name = "SupervisionError",
     module = "monarch._rust_bindings.monarch_hyperactor.supervision",
     extends = PyRuntimeError,
-    subclass
+    subclass,
+    from_py_object
 )]
 #[derive(Clone, Debug)]
 pub struct SupervisionError {
@@ -531,7 +532,8 @@ impl FailureClass {
 #[derive(Clone, Debug)]
 #[pyclass(
     name = "MeshFailure",
-    module = "monarch._rust_bindings.monarch_hyperactor.supervision"
+    module = "monarch._rust_bindings.monarch_hyperactor.supervision",
+    from_py_object
 )]
 pub struct PyMeshFailure {
     pub inner: MeshFailure,

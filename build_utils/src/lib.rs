@@ -371,13 +371,16 @@ pub struct CppStaticLibsConfig {
 impl CppStaticLibsConfig {
     /// Load configuration from DEP_* environment variables set by monarch_cpp_static_libs.
     ///
-    /// The monarch_cpp_static_libs crate must be listed as a build-dependency.
+    /// The calling crate must list monarch_cpp_static_libs as a normal
+    /// dependency, not a build-dependency: Cargo only passes a `links`
+    /// crate's `DEP_*` metadata to the build scripts of crates that depend
+    /// on it normally.
     pub fn from_env() -> Self {
         let rdma_include_dir = std::env::var("DEP_MONARCH_CPP_STATIC_LIBS_RDMA_INCLUDE_DIR")
-            .expect("DEP_MONARCH_CPP_STATIC_LIBS_RDMA_INCLUDE_DIR not set - add monarch_cpp_static_libs as build-dependency");
+            .expect("DEP_MONARCH_CPP_STATIC_LIBS_RDMA_INCLUDE_DIR not set - add monarch_cpp_static_libs as a normal dependency");
 
         let rdma_static_libraries = std::env::var("DEP_MONARCH_CPP_STATIC_LIBS_RDMA_STATIC_LIBRARIES")
-            .expect("DEP_MONARCH_CPP_STATIC_LIBS_RDMA_STATIC_LIBRARIES not set - add monarch_cpp_static_libs as build-dependency")
+            .expect("DEP_MONARCH_CPP_STATIC_LIBS_RDMA_STATIC_LIBRARIES not set - add monarch_cpp_static_libs as a normal dependency")
             .split(';')
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
@@ -413,7 +416,8 @@ impl CppStaticLibsConfig {
 /// Convenience function to set up rdma-core static linking.
 ///
 /// Returns the config with include paths, and emits all link directives.
-/// The monarch_cpp_static_libs crate must be listed as a build-dependency.
+/// The calling crate must list monarch_cpp_static_libs as a normal dependency;
+/// see [`CppStaticLibsConfig::from_env`].
 ///
 /// Example:
 /// ```ignore
@@ -440,13 +444,13 @@ pub fn detect_gpu_platform() -> (bool, String) {
             "rocm" => {
                 let rocm_home = rocm::validate_rocm_installation()
                     .expect("MONARCH_GPU_PLATFORM=rocm but ROCm installation not found");
-                println!("cargo:warning=Using ROCm from {} (explicit)", rocm_home);
+                eprintln!("Using ROCm from {} (explicit)", rocm_home);
                 return (true, rocm_home);
             }
             "cuda" => {
                 let cuda_home = validate_cuda_installation()
                     .expect("MONARCH_GPU_PLATFORM=cuda but CUDA installation not found");
-                println!("cargo:warning=Using CUDA from {} (explicit)", cuda_home);
+                eprintln!("Using CUDA from {} (explicit)", cuda_home);
                 return (false, cuda_home);
             }
             "none" => panic!(
@@ -467,12 +471,12 @@ pub fn detect_gpu_platform() -> (bool, String) {
     match (rocm_result.is_ok(), cuda_result.is_ok()) {
         (true, false) => {
             let rocm_home = rocm_result.unwrap();
-            println!("cargo:warning=Using ROCm from {}", rocm_home);
+            eprintln!("Using ROCm from {}", rocm_home);
             (true, rocm_home)
         }
         (false, true) => {
             let cuda_home = cuda_result.unwrap();
-            println!("cargo:warning=Using CUDA from {}", cuda_home);
+            eprintln!("Using CUDA from {}", cuda_home);
             (false, cuda_home)
         }
         (true, true) => {
