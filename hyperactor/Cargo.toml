@@ -41,7 +41,7 @@ clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 derivative = "2.2"
 dns-lookup = "4.0.2"
-enum-as-inner = "0.7.0"
+enum-as-inner = "1.0.0"
 erased-serde = "0.4.12"
 fastrand = "2.5.0"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
