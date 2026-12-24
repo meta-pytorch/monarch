@@ -8,19 +8,19 @@
 
 //! Backend-agnostic ibverbs device abstraction.
 //!
-//! [`IbvDevice`] owns the per-process state for a single opened RDMA
+//! `IbvDevice` owns the per-process state for a single opened RDMA
 //! device: an `Arc<IbvContext>`, an [`IbvConfig`], and a map of named
-//! [`IbvDomain`]s allocated against the device.
+//! `IbvDomain`s allocated against the device.
 //! Per-backend behavior — claiming a device as the backend's,
 //! allocating a domain, and seeding config defaults — is provided by
 //! an [`IbvDeviceImpl`].
 //!
 //! Each [`IbvDeviceImpl`] registers itself via the `inventory` crate
-//! (using [`register_ibv_device_impl!`]). At first access,
-//! [`DEVICE_NAMES_BY_IMPL`] walks the ibverbs device list once and
+//! (using [`crate::register_ibv_device_impl!`]). At first access,
+//! `DEVICE_NAMES_BY_IMPL` walks the ibverbs device list once and
 //! assigns each device to the first registered impl whose
 //! [`IbvDeviceImpl::is_instance`] claims it, caching the resulting
-//! `typename() → device-infos` map. [`IbvDevice::open`] consults this
+//! `typename() → device-infos` map. `IbvDevice::open` consults this
 //! map: it returns `None` when `name` is not advertised under
 //! `I::typename()`, and otherwise opens the device using the cached
 //! [`IbvDeviceInfo`].
@@ -42,11 +42,11 @@ use super::primitives::IbvContext;
 use super::primitives::IbvDeviceInfo;
 use super::primitives::query_device_info;
 
-/// Per-backend driver for [`IbvDevice`]. Concrete impls register
-/// themselves via [`register_ibv_device_impl!`].
+/// Per-backend driver for `IbvDevice`. Concrete impls register
+/// themselves via [`crate::register_ibv_device_impl!`].
 pub trait IbvDeviceImpl: Named + std::fmt::Debug + Send + Sync + 'static {
     /// The per-domain strategy used by this backend (how memory regions
-    /// are registered and queue pairs built against a PD). [`IbvDomain`] is
+    /// are registered and queue pairs built against a PD). `IbvDomain` is
     /// generic over this.
     type Domain: IbvDomainImpl;
 
@@ -57,7 +57,7 @@ pub trait IbvDeviceImpl: Named + std::fmt::Debug + Send + Sync + 'static {
 
     /// Returns `true` if `ctx` belongs to this backend. Called
     /// transiently, once per ibverbs device, while
-    /// [`DEVICE_NAMES_BY_IMPL`] is built.
+    /// `DEVICE_NAMES_BY_IMPL` is built.
     fn is_instance(ctx: Arc<IbvContext>) -> bool;
 
     /// Seeds an [`IbvConfig`] with backend-appropriate defaults
@@ -65,7 +65,7 @@ pub trait IbvDeviceImpl: Named + std::fmt::Debug + Send + Sync + 'static {
     fn apply_config_defaults(config: &mut IbvConfig);
 }
 
-/// Inventory entry submitted by [`register_ibv_device_impl!`] for
+/// Inventory entry submitted by [`crate::register_ibv_device_impl!`] for
 /// each concrete [`IbvDeviceImpl`]. Captures function pointers to
 /// the impl's `typename()`, `backend_name()`, and `is_instance()`,
 /// all erased of the concrete type.
@@ -114,7 +114,7 @@ macro_rules! register_ibv_device_impl {
 
 impl IbvDeviceImplRegistration {
     /// Construct a registration. Visible to the rest of the crate
-    /// so the [`register_ibv_device_impl!`] macro can call it from
+    /// so the [`crate::register_ibv_device_impl!`] macro can call it from
     /// sibling call sites.
     pub const fn new(
         typename: fn() -> &'static str,
@@ -426,7 +426,7 @@ impl<I: IbvDeviceImpl> IbvDevice<I> {
 }
 
 /// All RDMA devices on this host, across every registered backend
-/// impl. Reads the [`DEVICE_NAMES_BY_IMPL`] registry, built on first
+/// impl. Reads the `DEVICE_NAMES_BY_IMPL` registry, built on first
 /// access by a single walk of the ibverbs device list.
 ///
 /// A device claimed by no registered [`IbvDeviceImpl`] is omitted; in

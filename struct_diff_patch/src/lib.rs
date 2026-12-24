@@ -58,7 +58,7 @@ pub trait Diff: Sized {
     fn diff(&self, other: &Self) -> Self::Patch;
 }
 
-/// Option<T> patches simple values. `Some` represents setting the value;
+/// `Option<T>` patches simple values. `Some` represents setting the value;
 /// `None` means no new value should be set.
 impl<T> Patch<T> for Option<T> {
     fn apply(self, value: &mut T) -> Result<()> {

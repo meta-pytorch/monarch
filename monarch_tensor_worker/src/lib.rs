@@ -135,7 +135,7 @@ enum Recording {
 /// A PyTorch runtime instance, operating on a single accelerator device,
 /// controlled via hyperactor messaging.
 ///
-/// Generally this is a thin multiplexer over a set of [`Stream`]s that do the
+/// Generally this is a thin multiplexer over a set of [`StreamActor`]s that do the
 /// real work.
 ///
 /// See [`WorkerMessage`] for what it can do!

@@ -31,7 +31,7 @@
 //!   lookup.
 //! - **CV-6 (canonical boundary crossing):** Typed refs cross the SQL
 //!   boundary only via `.to_string()`. Times cross only via
-//!   [`to_micros`]. No ad-hoc formatting.
+//!   `to_micros`. No ad-hoc formatting.
 //! - **CV-7 (parent not materialized):** `convert_node` does not read
 //!   or persist `NodePayload.parent`. Parenthood in the snapshot
 //!   schema is represented only through [`ChildRow`] edges.

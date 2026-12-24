@@ -384,7 +384,7 @@ pub fn get_pci_address(device: &IbvDeviceInfo) -> Result<PCIAddress> {
 /// answer for the rest of the process.
 ///
 /// The NICs come back in lexicographic order by name, per
-/// [`compute_optimal_ibv_devices`]; the cache hands back the same order.
+/// `compute_optimal_ibv_devices`; the cache hands back the same order.
 /// Callers rely on it to agree with their peers on which of several tied NICs to
 /// use without exchanging anything.
 pub fn select_optimal_ibv_devices<I: IbvDeviceImpl>(

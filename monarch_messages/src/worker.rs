@@ -698,7 +698,7 @@ pub enum WorkerMessage {
     /// the worker.
     CommandGroup(Vec<WorkerMessage>),
 
-    /// Create a [`Stream`] on the worker wih the provided id. Commands will be
+    /// Create a `Stream` on the worker wih the provided id. Commands will be
     /// generally be scheduled onto streams to run; different streams can
     /// execute concurrently with one another.
     CreateStream {
@@ -708,7 +708,7 @@ pub enum WorkerMessage {
         stream_creation: StreamCreationMode,
     },
 
-    /// Create a [`DeviceMesh`] on the worker, which can be used to schedule
+    /// Create a `DeviceMesh` on the worker, which can be used to schedule
     /// efficient inter-worker communication.
     CreateDeviceMesh {
         result: Ref,
@@ -762,7 +762,7 @@ pub enum WorkerMessage {
     /// Delete these refs from the worker state.
     DeleteRefs(Vec<Ref>),
 
-    /// A [`ControllerMessage::Status`] will be send to the controller
+    /// A [`crate::controller::ControllerMessage::Status`] will be send to the controller
     /// when all streams have processed all the message sent before this one.
     RequestStatus {
         seq: Seq,

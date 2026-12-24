@@ -187,7 +187,7 @@ pub enum ControllerMessage {
     /// Send a message to the workers mapping to the ranks provided in the
     /// given slice. The message is serialized bytes with the underlying datatype being
     /// [`crate::worker::WorkerMessage`] and serialization has been done in a hyperactor
-    /// compatible way i.e. using [`bincode`]. These bytes will be forwarded to
+    /// compatible way i.e. using `bincode`. These bytes will be forwarded to
     /// the workers as is. This helps provide isolation between the controller and the
     /// workers and avoids the need to pay the cost to deserialize pytrees in the controller.
     Send {

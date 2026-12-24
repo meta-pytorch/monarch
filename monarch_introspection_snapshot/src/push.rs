@@ -24,7 +24,7 @@
 //! - **PS-4 (empty-table queryability):** Empty row families still
 //!   become registered, queryable tables through
 //!   [`TableStore::table_provider()`].
-//! - **PS-5 (snapshot anchor):** The [`SnapshotRow`] is always
+//! - **PS-5 (snapshot anchor):** The [`crate::schema::SnapshotRow`] is always
 //!   persisted to `snapshots`, including when all per-node vectors
 //!   are empty.
 //! - **PS-6 (query handoff):** After push, all registered tables can

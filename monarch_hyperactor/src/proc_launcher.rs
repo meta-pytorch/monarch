@@ -16,7 +16,7 @@
 //! reusing the existing lifecycle management in
 //! `BootstrapProcManager`.
 //!
-//! [`install_proc_launcher`] installs such a launcher on every host of a
+//! `install_proc_launcher` installs such a launcher on every host of a
 //! mesh through a [`ProcLauncherInstaller`] on each host's system proc.
 
 use std::collections::HashSet;
@@ -572,7 +572,7 @@ use py::import_cloudpickle;
 /// `monarch._src.actor.proc_launcher`, and is responsible for
 /// actually spawning and controlling OS processes (Docker, VMs,
 /// etc.). Rust retains the *lifecycle wiring* expected by
-/// [`BootstrapProcManager`]: it initiates launch/terminate/kill
+/// [`hyperactor_mesh::bootstrap::BootstrapProcManager`]: it initiates launch/terminate/kill
 /// requests and exposes an [`oneshot::Receiver`] (`exit_rx`) that
 /// resolves when the spawner reports exit.
 ///

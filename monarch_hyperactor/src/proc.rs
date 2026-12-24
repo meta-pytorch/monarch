@@ -455,7 +455,7 @@ enum InstanceStatus {
     Stopped,
 }
 
-/// Wrapper around a [`Any`] that allows returning it to python and
+/// Wrapper around a [`wirevalue::Any`] that allows returning it to python and
 /// passed to python based detached actors to send to other actors.
 #[pyclass(
     frozen,

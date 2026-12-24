@@ -39,7 +39,7 @@ pub enum TreeSpec {
 
 /// A Rust wrapper around A PyTorch pytree, which can be serialized and sent
 /// across the wire.
-/// https://github.com/pytorch/pytorch/blob/main/torch/utils/_pytree.py
+/// <https://github.com/pytorch/pytorch/blob/main/torch/utils/_pytree.py>
 // NOTE: We have runtime deps on torch's pytree module and `pickle`, which the
 // user must ensure is available.
 #[derive(Clone, Debug, Serialize, Deserialize, Named)]
