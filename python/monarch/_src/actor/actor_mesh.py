@@ -87,6 +87,7 @@ from monarch._rust_bindings.monarch_hyperactor.shape import (
 from monarch._rust_bindings.monarch_hyperactor.supervision import MeshFailure
 from monarch._src.actor import config
 from monarch._src.actor.debugger.pdb_wrapper import PdbWrapper
+from monarch._src.actor import pass_by_reference
 from monarch._src.actor.endpoint import (
     Endpoint,
     EndpointProperty,
@@ -996,11 +997,28 @@ def _create_endpoint_message(
         PythonMessage ready to be sent to the actor mesh
     """
     _check_endpoint_arguments(method_name, signature, args, kwargs)
-    pickling_state = pickle(
-        (args, kwargs),
-        allow_tensor_engine_references=True,
-        allow_mesh_references=True,
-    )
+    referenced = None
+    if pass_by_reference.signature_passes_by_reference(signature):
+        referenced = pass_by_reference.reference_arguments(
+            signature, args, kwargs, proc_mesh
+        )
+    if referenced is not None:
+        args, kwargs, tokens = referenced
+        try:
+            pickling_state = pickle(
+                (args, kwargs),
+                allow_tensor_engine_references=True,
+                allow_mesh_references=True,
+            )
+        except BaseException:
+            pass_by_reference._release(tokens)
+            raise
+    else:
+        pickling_state = pickle(
+            (args, kwargs),
+            allow_tensor_engine_references=True,
+            allow_mesh_references=True,
+        )
     objects = pickling_state.tensor_engine_references()
     if not objects:
         # `PythonMessageKind.CallMethod` is a pyo3 complex-enum variant; both type
@@ -1867,6 +1885,7 @@ class _Actor:
             finally:
                 ctx.actor_instance._execution_finish(token)
 
+            result = _maybe_reply_by_reference(self, method_name, response_port, result)
             response = response_port._resolve_and_send(result)
             # LocalPort and DroppingPort complete synchronously; Port returns a
             # coroutine because mesh references may require async resolution.
@@ -1925,6 +1944,7 @@ class _Actor:
             finally:
                 ctx.actor_instance._execution_finish(token)
 
+            result = _maybe_reply_by_reference(self, method_name, response_port, result)
             response_port._resolve_and_send_blocking(result)
         except Exception as e:
             self._report_exception(e, ctx, method_name, response_port)
@@ -1997,10 +2017,23 @@ class _Actor:
                 pass
             # pyrefly: ignore [invalid-pattern]
             case MethodSpecifier.ExplicitPort():
-                args = (response_port, *args)
+                if self._passes_by_reference(
+                    method.name
+                ) and pass_by_reference.caller_is_current_process(response_port):
+                    args = (pass_by_reference.ReferencePort(response_port), *args)
+                else:
+                    args = (response_port, *args)
                 response_port = DroppingPort()
 
         return args, kwargs, response_port
+
+    def _passes_by_reference(self, method_name: str) -> bool:
+        if self.instance is None:
+            return False
+        method = getattr(self.instance, method_name, None)
+        return isinstance(method, EndpointProperty) and bool(
+            getattr(method, "_pass_by_reference", False)
+        )
 
     def _lookup(
         self, ctx: Context, method_name: str
@@ -2243,6 +2276,21 @@ class _Actor:
 
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _maybe_reply_by_reference(
+    actor: "_Actor",
+    method_name: str,
+    response_port: Any,
+    result: Any,
+) -> Any:
+    """Return a pass-by-reference token for `result` when the endpoint opted in
+    and the caller runs in this process; otherwise return `result` unchanged."""
+    if not actor._passes_by_reference(method_name):
+        return result
+    if not pass_by_reference.caller_is_current_process(response_port):
+        return result
+    return pass_by_reference.reference_reply(result)
 
 
 def _doc_stub(fn: F) -> F:
@@ -2638,6 +2686,8 @@ class _MeshInterface(Generic[T]):
                     raise ValueError(
                         f"cannot read the signature of endpoint {attr_name} of {Class}: {error}"
                     ) from error
+                if getattr(attr_value, "_pass_by_reference", False):
+                    signature = pass_by_reference.mark_signature(signature)
                 endpoints.append(
                     _EndpointSpec(
                         name=attr_name,
@@ -3144,3 +3194,6 @@ def set_client_hooks(hooks: ClientHooks | None) -> None:
             f"set_client_hooks() takes a ClientHooks or None, not {type(hooks).__name__}"
         )
     RootClientActor._hooks = hooks
+
+
+pass_by_reference.install_selection_tracking()
