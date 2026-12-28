@@ -7,8 +7,6 @@
  */
 
 use std::any::type_name;
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
 use std::ops::Deref;
@@ -17,7 +15,6 @@ use std::time::Duration;
 
 use futures::future;
 use hyperactor::ActorAddr;
-use hyperactor::ActorId;
 use hyperactor::ActorRef;
 use hyperactor::Endpoint as _;
 use hyperactor::ProcAddr;
@@ -25,7 +22,6 @@ use hyperactor::RemoteMessage;
 use hyperactor::RemoteSpawn;
 use hyperactor::Uid;
 use hyperactor::accum::IdleFlushReducerOpts;
-use hyperactor::actor::ActorStatus;
 use hyperactor::actor::remote::Remote;
 use hyperactor::context;
 use hyperactor::id::Label;
@@ -50,9 +46,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use typeuri::Named;
 
+use crate::ActorMesh;
 use crate::ActorMeshRef;
-use crate::DataActorMesh;
-use crate::DataActorMeshRef;
 use crate::Error;
 use crate::HostMeshRef;
 use crate::ValueMesh;
@@ -61,17 +56,12 @@ use crate::casting::CAST_POINT;
 use crate::host_mesh::GET_PROC_STATE_MAX_IDLE;
 use crate::host_mesh::host_agent::GetHostProcStates;
 use crate::host_mesh::host_agent::ProcState;
-use crate::host_mesh::mesh_to_rankedvalues_with_default;
 use crate::mesh_id::ActorMeshId;
 use crate::mesh_id::ProcMeshId;
 use crate::mesh_id::ResourceId;
-use crate::proc_agent;
-use crate::proc_agent::ActorState;
 use crate::proc_agent::MESH_ORPHAN_TIMEOUT;
 use crate::proc_agent::ProcAgent;
 use crate::resource;
-use crate::resource::GetRankStatus;
-use crate::resource::Status;
 use crate::service_registry::EnsureService;
 use crate::service_registry::EnsureServiceReply;
 use crate::service_registry::ServiceRegistry;
@@ -102,14 +92,6 @@ declare_attrs! {
         Some("actor_spawn_max_idle".to_string()),
     ))
     pub attr ACTOR_SPAWN_MAX_IDLE: Duration = Duration::from_secs(30);
-
-    /// The maximum idle time between updates while waiting for a response to GetState
-    /// from ProcAgent.
-    @meta(CONFIG = ConfigAttr::new(
-        Some("HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE".to_string()),
-        Some("get_actor_state_max_idle".to_string()),
-    ))
-    pub attr GET_ACTOR_STATE_MAX_IDLE: Duration = Duration::from_secs(30);
 }
 
 /// The name of the mesh formed by a proc mesh's actor spawners.
@@ -356,51 +338,15 @@ impl Drop for ProcMesh {
 ///
 /// ProcMeshes can be sliced to create new ProcMeshes with a subset of the
 /// original ranks.
-///
-/// `ProcMeshRef::sliced` is intentionally pure. A sliced proc mesh can still
-/// expose dense `ProcRef`s, while the backing `ProcAgent` `ActorMeshRef`
-/// carries a lazy cast-domain descriptor that installs itself on first cast.
-#[derive(Debug, Clone, Named, Serialize, Deserialize)]
+#[derive(Debug, Clone, Named, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct ProcMeshRef {
     id: ProcMeshId,
     region: Region,
     ranks: Arc<Vec<ProcRef>>,
-    /// Actor mesh for the `ProcAgent`s backing this proc mesh view.
-    ///
-    /// `ProcMeshRef::sliced` derives a sliced agent mesh with a lazy cast
-    /// descriptor. The first cast through that view installs the descriptor on
-    /// the caller's sender stream.
-    ///
-    /// The `ProcMeshRef` itself keeps dense `ProcRef`s so it can later
-    /// materialize this field from the current view without consulting the
-    /// parent mesh or using a temporary proc.
-    proc_agent_mesh: ActorMeshRef<ProcAgent>,
     // Some if this was spawned from a host mesh, else none.
     host_mesh: Option<HostMeshRef>,
 }
 wirevalue::register_type!(ProcMeshRef);
-
-// The proc-agent actor mesh is derived from `ranks`, so it is not part of
-// `ProcMeshRef` identity.
-impl PartialEq for ProcMeshRef {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.region == other.region
-            && self.ranks == other.ranks
-            && self.host_mesh == other.host_mesh
-    }
-}
-
-impl Eq for ProcMeshRef {}
-
-impl std::hash::Hash for ProcMeshRef {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-        self.region.hash(state);
-        self.ranks.hash(state);
-        self.host_mesh.hash(state);
-    }
-}
 
 impl ProcMeshRef {
     /// Create a new ProcMeshRef from the given id, region, ranks, and so on.
@@ -422,12 +368,10 @@ impl ProcMeshRef {
                 actual: ranks.len(),
             });
         }
-        let proc_agent_mesh = Self::proc_agent_mesh_ref(&id, &region, &ranks)?;
         Ok(Self {
             id,
             region,
             ranks,
-            proc_agent_mesh,
             host_mesh,
         })
     }
@@ -438,12 +382,10 @@ impl ProcMeshRef {
     pub fn new_singleton(id: ProcMeshId, proc_ref: ProcRef) -> crate::Result<Self> {
         let region: Region = Extent::unity().into();
         let ranks = Arc::new(vec![proc_ref]);
-        let proc_agent_mesh = Self::proc_agent_mesh_ref(&id, &region, &ranks)?;
         Ok(Self {
             id,
             region,
             ranks,
-            proc_agent_mesh,
             host_mesh: None,
         })
     }
@@ -459,185 +401,6 @@ impl ProcMeshRef {
     /// Returns the HostMeshRef that owns this ProcMeshRef, if any.
     pub fn hosts(&self) -> Option<&HostMeshRef> {
         self.host_mesh.as_ref()
-    }
-
-    pub(crate) fn agent_mesh(&self) -> &ActorMeshRef<ProcAgent> {
-        &self.proc_agent_mesh
-    }
-
-    fn proc_agent_mesh_ref(
-        proc_mesh_id: &ProcMeshId,
-        region: &Region,
-        ranks: &[ProcRef],
-    ) -> crate::Result<ActorMeshRef<ProcAgent>> {
-        let agent_label = ranks
-            .first()
-            .unwrap()
-            .agent
-            .actor_addr()
-            .label()
-            .cloned()
-            .unwrap_or_else(|| Label::new(proc_agent::PROC_AGENT_ACTOR_NAME).unwrap());
-        let id = ActorMeshId::singleton(agent_label);
-
-        let members = Arc::new(
-            ranks
-                .iter()
-                .map(|rank| rank.agent.actor_addr().clone())
-                .collect_mesh::<ValueMesh<_>>(region.clone())
-                .map_err(|error| crate::Error::ConfigurationError(error.into()))?,
-        );
-
-        Ok(ActorMeshRef::new_managed(
-            id,
-            Some(proc_mesh_id.clone()),
-            region.clone(),
-            None,
-            members,
-        ))
-    }
-
-    /// Query the state of all actors in this mesh matching the given id.
-    pub async fn actor_states(
-        &self,
-        cx: &impl context::Actor,
-        id: ActorMeshId,
-    ) -> crate::Result<ValueMesh<resource::State<ActorState>>> {
-        self.actor_states_with_keepalive(cx, id, None).await
-    }
-
-    /// Query the state of all actors in this mesh matching the given id.
-    /// If keepalive is Some, use a message that indicates to the recipient
-    /// that the owner of the mesh is still alive, along with the expiry time
-    /// after which the actor should be considered orphaned. Else, use a normal
-    /// state query.
-    pub(crate) async fn actor_states_with_keepalive(
-        &self,
-        cx: &impl context::Actor,
-        id: ActorMeshId,
-        keepalive: Option<std::time::SystemTime>,
-    ) -> crate::Result<ValueMesh<resource::State<ActorState>>> {
-        let (port, mut rx) = cx.mailbox().open_port::<resource::State<ActorState>>();
-        let mut port = port.bind();
-        // If this proc dies or some other issue renders the reply undeliverable,
-        // the reply does not need to be returned to the sender.
-        port.return_undeliverable(false);
-        // TODO: Use accumulation to get back a single value (representing whether
-        // *any* of the actors failed) instead of a mesh.
-        let get_state = resource::GetState::<ActorState> {
-            id: id.resource_id().clone(),
-            reply: port,
-        };
-        if let Some(expires_after) = keepalive {
-            self.proc_agent_mesh.cast(
-                cx,
-                resource::KeepaliveGetState {
-                    expires_after,
-                    get_state,
-                },
-            )?;
-        } else {
-            self.proc_agent_mesh.cast(cx, get_state)?;
-        }
-        let expected = self.ranks.len();
-        // Map each managed actor's identity to its rank in *this* (current)
-        // view. Locations may differ between the controller and worker, while
-        // `create_rank` is relative to the view where the actor was first spawned.
-        let rank_of_actor: HashMap<ActorId, usize> = self
-            .ranks
-            .iter()
-            .enumerate()
-            .map(|(rank, proc_ref)| (proc_ref.actor_addr(&id).id().clone(), rank))
-            .collect();
-        let mut states = Vec::with_capacity(expected);
-        let timeout = hyperactor_config::global::get(GET_ACTOR_STATE_MAX_IDLE);
-        for _ in 0..expected {
-            // The agent runs on the same process as the running actor, so if some
-            // fatal event caused the process to crash (e.g. OOM, signal, process exit),
-            // the agent will be unresponsive.
-            // We handle this by setting a timeout on the recv, and if we don't get a
-            // message we assume the agent is dead and return a failed state.
-            let state = tokio::time::timeout(timeout, rx.recv()).await;
-            if let Ok(state) = state {
-                // Handle non-timeout receiver error.
-                let state = state?;
-                match state.state {
-                    Some(ref inner) => {
-                        // Position by this actor's rank in the current view, not
-                        // its historical `create_rank`.
-                        let rank = *rank_of_actor.get(inner.actor_id.id()).ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "state reply from {} is not a member of the queried view",
-                                inner.actor_id,
-                            )
-                        })?;
-                        states.push((rank, state));
-                    }
-                    None => {
-                        // A received `None` is a definitive NotExist answer;
-                        // return immediately rather than waiting for the timeout
-                        // padding (which is only for ranks that never reply).
-                        return Err(Error::NotExist(state.id));
-                    }
-                }
-            } else {
-                tracing::error!(
-                    "timeout waiting for a message after {:?} from proc mesh agent in mesh {}",
-                    timeout,
-                    self.proc_agent_mesh
-                );
-                // Timeout error, stop reading from the receiver and send back what we have so far,
-                // padding with failed states.
-                let all_ranks = (0..self.ranks.len()).collect::<HashSet<_>>();
-                let completed_ranks = states.iter().map(|(rank, _)| *rank).collect::<HashSet<_>>();
-                let mut leftover_ranks = all_ranks.difference(&completed_ranks).collect::<Vec<_>>();
-                assert_eq!(leftover_ranks.len(), expected - states.len());
-                while states.len() < expected {
-                    let rank = *leftover_ranks
-                        .pop()
-                        .expect("leftover ranks should not be empty");
-                    let agent = self.proc_agent_mesh.get(rank).expect("agent should exist");
-                    let agent_id = agent.actor_addr().clone();
-                    states.push((
-                        // We populate with any ranks leftover at the time of the timeout.
-                        rank,
-                        resource::State {
-                            id: id.resource_id().clone(),
-                            status: resource::Status::Timeout(timeout),
-                            // We don't know the ActorAddr that used to live on this rank.
-                            // But we do know the mesh agent id, so we'll use that.
-                            // Use u64::MAX so this synthetic state always wins
-                            // last-writer-wins ordering against real streamed updates.
-                            generation: u64::MAX,
-                            timestamp: std::time::SystemTime::now(),
-                            state: Some(ActorState {
-                                actor_id: agent_id.clone(),
-                                create_rank: rank,
-                                supervision_events: vec![ActorSupervisionEvent::new(
-                                    agent_id,
-                                    None,
-                                    ActorStatus::generic_failure(format!(
-                                        "timeout waiting for message from proc mesh agent while querying for \"{}\". The process likely crashed",
-                                        id,
-                                    )),
-                                    None,
-                                )],
-                            }),
-                        },
-                    ));
-                }
-                break;
-            }
-        }
-        // Ensure that all ranks have replied. Note that if the mesh is sliced,
-        // not all create_ranks may be in the mesh.
-        // Sort by rank, so that the resulting mesh is ordered.
-        states.sort_by_key(|(rank, _)| *rank);
-        let vm = states
-            .into_iter()
-            .map(|(_, state)| state)
-            .collect_mesh::<ValueMesh<_>>(self.region.clone())?;
-        Ok(vm)
     }
 
     /// Get the state of every proc in this proc mesh.
@@ -732,7 +495,7 @@ impl ProcMeshRef {
     }
 
     /// Spawn an actor on all of the procs in this mesh, returning a new
-    /// [`DataActorMesh`] named by a fresh instance id derived from `name`.
+    /// [`ActorMesh`] named by a fresh instance id derived from `name`.
     ///
     /// The spawn does not wait for the actors to start; see
     /// [`ProcMeshRef::spawn_with_name`].
@@ -748,7 +511,7 @@ impl ProcMeshRef {
         cx: &C,
         name: &str,
         params: &A::Params,
-    ) -> crate::Result<DataActorMesh<A>>
+    ) -> crate::Result<ActorMesh<A>>
     where
         A::Params: RemoteMessage,
     {
@@ -780,7 +543,7 @@ impl ProcMeshRef {
     ///
     /// To use a singleton uid while keeping the actors owned by the caller,
     /// use [`spawn_with_name`](Self::spawn_with_name) with
-    /// [`ActorMeshId::singleton`]. The caller owns the returned [`DataActorMesh`]
+    /// [`ActorMeshId::singleton`]. The caller owns the returned [`ActorMesh`]
     /// and can stop it.
     #[hyperactor::instrument(fields(
         host_mesh=self.host_mesh_id().map(|id| id.to_string()),
@@ -871,7 +634,7 @@ impl ProcMeshRef {
             }))
             .await?;
 
-        let mesh_ref = ActorMeshRef::try_new_data(id.clone(), region, members)?;
+        let mesh_ref = ActorMeshRef::try_new(id.clone(), region, members)?;
         self.notify_actor_mesh_created(
             telemetry_data_actor_mesh_id(id.uid()),
             &id,
@@ -882,7 +645,7 @@ impl ProcMeshRef {
     }
 
     /// Spawn an actor on all procs in this mesh under the given
-    /// [`ActorMeshId`], returning a new [`DataActorMesh`].
+    /// [`ActorMeshId`], returning a new [`ActorMesh`].
     /// `actor_mesh_id` identifies the mesh and its members, and must be used
     /// for a single spawn: share the resulting mesh reference rather than
     /// spawning the same id twice. `supervision_display_name` names the actors
@@ -890,13 +653,13 @@ impl ProcMeshRef {
     ///
     /// This posts a spawn request to each proc's actor spawner and returns
     /// without waiting for the actors to start; see
-    /// [`DataActorMeshRef::spawn`]. Messages sent to the mesh are queued behind
+    /// [`ActorMeshRef::spawn`]. Messages sent to the mesh are queued behind
     /// the spawn request.
     ///
     /// Data meshes deliver unhandled failures to the owner's
     /// [`Actor::handle_supervision_event`](hyperactor::Actor::handle_supervision_event).
     /// Observe a mesh without owning it with
-    /// [`DataActorMeshRef::next_supervision_event`].
+    /// [`ActorMeshRef::next_supervision_event`].
     ///
     /// Bounds:
     /// - `A: Actor` - the actor actually runs inside each proc.
@@ -913,7 +676,7 @@ impl ProcMeshRef {
         actor_mesh_id: ActorMeshId,
         params: &A::Params,
         supervision_display_name: Option<String>,
-    ) -> crate::Result<DataActorMesh<A>>
+    ) -> crate::Result<ActorMesh<A>>
     where
         A::Params: RemoteMessage,
     {
@@ -935,7 +698,7 @@ impl ProcMeshRef {
         actor_mesh_id: ActorMeshId,
         params: &A::Params,
         supervision_display_name: Option<String>,
-    ) -> crate::Result<DataActorMesh<A>>
+    ) -> crate::Result<ActorMesh<A>>
     where
         A::Params: RemoteMessage,
     {
@@ -959,8 +722,8 @@ impl ProcMeshRef {
     }
 
     /// The actor spawners of this mesh's procs, in rank order.
-    pub fn spawners(&self) -> DataActorMeshRef<SpawnActor> {
-        DataActorMeshRef::try_new(
+    pub fn spawners(&self) -> ActorMeshRef<SpawnActor> {
+        ActorMeshRef::try_new(
             ActorMeshId::singleton(Label::strip(ACTOR_SPAWNER_MESH_NAME)),
             self.region().clone(),
             self.ranks.iter().map(ProcRef::spawner).collect(),
@@ -1006,135 +769,6 @@ impl ProcMeshRef {
             actors,
         );
     }
-
-    /// Cast `Stop` for an actor mesh to all proc agents without waiting for
-    /// the actors to terminate. Use [`ProcMeshRef::wait_actor_stopped_by_id`]
-    /// to wait for termination.
-    pub(crate) fn send_stop_actor_by_id(
-        &self,
-        cx: &impl context::Actor,
-        actor_mesh_id: &ActorMeshId,
-        reason: String,
-    ) -> crate::Result<()> {
-        tracing::info!(name = "ProcMeshStatus", status = "ActorMesh::Stop::Attempt", actor_mesh = %actor_mesh_id);
-        tracing::info!(name = "ActorMeshStatus", status = "Stop::Attempt", actor_mesh = %actor_mesh_id);
-        self.proc_agent_mesh.cast(
-            cx,
-            resource::Stop {
-                id: actor_mesh_id.resource_id().clone(),
-                reason,
-            },
-        )?;
-        Ok(())
-    }
-
-    /// Wait for every rank of an actor mesh to reach a terminating state
-    /// after [`ProcMeshRef::send_stop_actor_by_id`].
-    #[hyperactor::instrument(fields(
-        host_mesh = self.host_mesh_id().map(|id| id.to_string()),
-        proc_mesh = self.id.to_string(),
-        actor_mesh = actor_mesh_id.to_string(),
-    ))]
-    pub(crate) async fn wait_actor_stopped_by_id(
-        &self,
-        cx: &impl context::Actor,
-        actor_mesh_id: &ActorMeshId,
-    ) -> crate::Result<ValueMesh<Status>> {
-        let result = self.wait_actor_stopped_by_id_inner(cx, actor_mesh_id).await;
-        match &result {
-            Ok(_) => {
-                tracing::info!(name = "ProcMeshStatus", status = "ActorMesh::Stop::Success");
-                tracing::info!(name = "ActorMeshStatus", status = "Stop::Success");
-            }
-            Err(error) => {
-                tracing::error!(name = "ProcMeshStatus", status = "ActorMesh::Stop::Failed", %error);
-                tracing::error!(name = "ActorMeshStatus", status = "Stop::Failed", %error);
-            }
-        }
-        result
-    }
-
-    async fn wait_actor_stopped_by_id_inner(
-        &self,
-        cx: &impl context::Actor,
-        actor_mesh_id: &ActorMeshId,
-    ) -> crate::Result<ValueMesh<Status>> {
-        let region = self.region().clone();
-
-        // Open an accum port that *receives overlays* and *emits full
-        // meshes*.
-        //
-        // NOTE: Mailbox initializes the accumulator state via
-        // `Default`, which is an *empty* ValueMesh (0 ranks). Our
-        // Accumulator<ValueMesh<T>> implementation detects this on
-        // the first update and replaces it with the caller-supplied
-        // template (the `self` passed into open_idle_flush_accum_port), which we
-        // seed here as "full NotExist over the target region".
-        let (port, rx) = cx.mailbox().open_idle_flush_accum_port(
-            // Initial state for the accumulator: full mesh seeded to
-            // NotExist.
-            crate::StatusMesh::from_single(region.clone(), Status::NotExist),
-            IdleFlushReducerOpts {
-                idle_timeout: Duration::from_millis(50),
-                abandon_timeout: Duration::from_secs(30),
-                expected_updates_per_destination: NonZeroUsize::MIN,
-            },
-        );
-        // Use WaitRankStatus instead of GetRankStatus so agents defer
-        // their reply until the actor reaches terminal state, rather
-        // than replying immediately with Stopping.
-        self.proc_agent_mesh.cast(
-            cx,
-            resource::WaitRankStatus {
-                id: actor_mesh_id.resource_id().clone(),
-                // Filled by the cast layer with this recipient's dense view rank.
-                rank: Default::default(),
-                min_status: Status::Stopped,
-                reply: port.bind(),
-            },
-        )?;
-        let start_time = tokio::time::Instant::now();
-
-        // Reuse actor spawn idle time.
-        let max_idle_time = hyperactor_config::global::get(ACTOR_SPAWN_MAX_IDLE);
-        match GetRankStatus::wait(
-            rx,
-            self.ranks.len(),
-            max_idle_time,
-            region.clone(), // fallback mesh if nothing arrives
-        )
-        .await
-        {
-            Ok(statuses) => {
-                // Check that all actors are in a terminating state (Stopping
-                // or beyond). Failed is ok, because one of these actors may
-                // have failed earlier and we're trying to stop the others.
-                let all_stopped = statuses.values().all(|s| s.is_terminating());
-                if all_stopped {
-                    Ok(statuses)
-                } else {
-                    let legacy = mesh_to_rankedvalues_with_default(
-                        &statuses,
-                        Status::NotExist,
-                        Status::is_not_exist,
-                        self.ranks.len(),
-                    );
-                    Err(Error::ActorStopError { statuses: legacy })
-                }
-            }
-            Err(complete) => {
-                // Fill remaining ranks with a timeout status via the
-                // legacy shim.
-                let legacy = mesh_to_rankedvalues_with_default(
-                    &complete,
-                    Status::Timeout(start_time.elapsed()),
-                    Status::is_not_exist,
-                    self.ranks.len(),
-                );
-                Err(Error::ActorStopError { statuses: legacy })
-            }
-        }
-    }
 }
 
 impl fmt::Display for ProcMeshRef {
@@ -1157,9 +791,6 @@ impl view::Ranked for ProcMeshRef {
 
 impl view::RankedSliceable for ProcMeshRef {
     /// Return a pure slice of this proc mesh.
-    ///
-    /// The returned `ProcMeshRef` contains the selected dense `ProcRef`s, and
-    /// its `proc_agent_mesh` carries a lazy actor-mesh slice descriptor.
     fn sliced(&self, region: Region) -> Self {
         debug_assert!(region.is_subset(view::Ranked::region(self)));
         let ranks = self
@@ -1171,7 +802,6 @@ impl view::RankedSliceable for ProcMeshRef {
 
         Self {
             id: self.id.clone(),
-            proc_agent_mesh: self.proc_agent_mesh.sliced(region.clone()),
             region,
             ranks: Arc::new(ranks),
             host_mesh: self.host_mesh.clone(),
@@ -1238,33 +868,19 @@ mod tests {
     #[cfg(fbcode_build)]
     use std::collections::HashSet;
     #[cfg(fbcode_build)]
-    use std::net::IpAddr;
-    #[cfg(fbcode_build)]
-    use std::net::Ipv4Addr;
-    #[cfg(fbcode_build)]
-    use std::net::SocketAddr;
-    #[cfg(fbcode_build)]
     use std::ops::Deref;
     use std::time::Duration;
 
     #[cfg(fbcode_build)]
     use hyperactor::ActorEnvironment;
     #[cfg(fbcode_build)]
-    use hyperactor::ActorRef;
-    #[cfg(fbcode_build)]
     use hyperactor::Endpoint as _;
     #[cfg(fbcode_build)]
     use hyperactor::Instance;
     #[cfg(fbcode_build)]
-    use hyperactor::ProcAddr;
-    #[cfg(fbcode_build)]
     use hyperactor::StatusMessage;
     #[cfg(fbcode_build)]
     use hyperactor::actor::ActorStatus;
-    #[cfg(fbcode_build)]
-    use hyperactor::channel::BindSpec;
-    #[cfg(fbcode_build)]
-    use hyperactor::channel::ChannelAddr;
     #[cfg(fbcode_build)]
     use hyperactor::context::Mailbox;
     #[cfg(fbcode_build)]
@@ -1299,36 +915,22 @@ mod tests {
     use uuid::Uuid;
 
     use super::DATA_SUPERVISION_TIMEOUT;
-    #[cfg(fbcode_build)]
-    use super::ProcMeshRef;
-    #[cfg(fbcode_build)]
-    use super::ProcRef;
     use super::data_mesh_supervision;
     #[cfg(fbcode_build)]
     use super::telemetry_data_actor_mesh_id;
     #[cfg(fbcode_build)]
+    use crate::ActorMesh;
+    #[cfg(fbcode_build)]
     use crate::ActorMeshRef;
-    #[cfg(fbcode_build)]
-    use crate::DataActorMesh;
-    #[cfg(fbcode_build)]
-    use crate::ValueMesh;
     #[cfg(fbcode_build)]
     use crate::actor_mesh::notify_mesh_created;
     #[cfg(fbcode_build)]
     use crate::casting::CAST_POINT;
     #[cfg(fbcode_build)]
-    use crate::host_mesh::HostMesh;
-    #[cfg(fbcode_build)]
     use crate::host_mesh::PROC_SPAWN_MAX_IDLE;
     #[cfg(fbcode_build)]
     use crate::mesh_id::ActorMeshId;
-    #[cfg(fbcode_build)]
-    use crate::mesh_id::ProcMeshId;
     use crate::proc_agent::MESH_ORPHAN_TIMEOUT;
-    #[cfg(fbcode_build)]
-    use crate::proc_agent::PROC_AGENT_ACTOR_NAME;
-    #[cfg(fbcode_build)]
-    use crate::proc_agent::ProcAgent;
     #[cfg(fbcode_build)]
     use crate::resource::Status;
     #[cfg(fbcode_build)]
@@ -1341,8 +943,6 @@ mod tests {
     use crate::testactor;
     #[cfg(fbcode_build)]
     use crate::testing;
-    #[cfg(fbcode_build)]
-    use crate::transport::DEFAULT_TRANSPORT;
 
     #[test]
     fn data_mesh_supervision_follows_orphan_timeout() {
@@ -1430,7 +1030,7 @@ mod tests {
             .await
             .expect("spawn proc mesh");
 
-        let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("default_spawner")),
@@ -1515,7 +1115,7 @@ mod tests {
             .expect("spawn proc mesh");
 
         let before = testactor::SerializeCountingParams::times_serialized();
-        let mut actor_mesh: DataActorMesh<testactor::SerializeCountingActor> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::SerializeCountingActor> = proc_mesh
             .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("serialize_once")),
@@ -1536,9 +1136,9 @@ mod tests {
             .expect("host mesh shutdown should complete");
     }
 
-    /// A data mesh names an actor whose process died the way a managed
-    /// controller does: by the supervision display name and the actor's point
-    /// in the mesh it was spawned over, also when observed through a slice.
+    /// A mesh names an actor whose process died by the supervision display
+    /// name and the actor's point in the mesh it was spawned over, also when
+    /// observed through a slice.
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
     async fn spawn_data_names_actors_lost_with_their_process() {
@@ -1548,7 +1148,7 @@ mod tests {
             .spawn(instance, "named_data", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
-        let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("named_data")),
@@ -1597,7 +1197,7 @@ mod tests {
     }
 
     /// Once an actor's process exits, its host answers status queries for
-    /// the actor with the exit code, in the managed mesh's wording.
+    /// the actor with the exit code.
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
     async fn host_answers_status_for_actor_whose_process_exited() {
@@ -1607,7 +1207,7 @@ mod tests {
             .spawn(instance, "exited", extent!(gpus = 1), None, None)
             .await
             .expect("spawn proc mesh");
-        let actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("exited")),
@@ -1693,39 +1293,17 @@ mod tests {
         let instance = testing::instance();
         let region: ndslice::Region = extent!(ranks = 0).into();
         let data_id = ActorMeshId::instance(Label::strip("empty_data"));
-        let managed_id = ActorMeshId::instance(Label::strip("empty_managed"));
-        let data_mesh = ActorMeshRef::<testactor::TestActor>::try_new_data(
+        let data_mesh = ActorMeshRef::<testactor::TestActor>::try_new(
             data_id.clone(),
             region.clone(),
             Vec::new(),
         )
         .unwrap();
-        let managed_mesh = ActorMeshRef::<testactor::TestActor>::new_managed(
-            managed_id.clone(),
-            None,
-            region.clone(),
-            None,
-            std::sync::Arc::new(ValueMesh::new(region, Vec::new()).unwrap()),
-        );
-        let mesh_ids = [
-            telemetry_data_actor_mesh_id(data_id.uid()),
-            hash_to_u64(&managed_id),
-        ];
+        let mesh_ids = [telemetry_data_actor_mesh_id(data_id.uid())];
         let (port, _replies) = instance.open_port();
         let message = testactor::GetActorId(port.bind());
-        for mesh in [data_mesh, managed_mesh] {
-            mesh.cast(instance, message.clone()).unwrap();
-            match mesh {
-                ActorMeshRef::Data(data) => {
-                    data.cast_choose_with_headers(instance, Flattrs::new(), message.clone());
-                }
-                ActorMeshRef::Managed(managed) => {
-                    managed
-                        .cast_choose_with_headers(instance, &Flattrs::new(), message.clone())
-                        .unwrap();
-                }
-            }
-        }
+        data_mesh.cast(instance, message.clone()).unwrap();
+        data_mesh.cast_choose_with_headers(instance, Flattrs::new(), message.clone());
 
         // The marker shares the event queue with sent messages, so receiving it
         // confirms that all preceding cast telemetry has been consumed.
@@ -1772,7 +1350,7 @@ mod tests {
             .spawn(instance, "telemetry", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
-        let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("telemetry_mesh")),
@@ -1831,7 +1409,7 @@ mod tests {
             .await
             .expect("spawn proc mesh");
 
-        let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn(instance, "configured_data_actor", &())
             .expect("initiate data actor mesh spawn");
         assert_eq!(
@@ -1847,16 +1425,12 @@ mod tests {
             "spawn should preserve the requested actor label"
         );
 
-        let service: ActorMeshRef<testactor::TestActor> = proc_mesh
+        let _service: ActorMeshRef<testactor::TestActor> = proc_mesh
             .spawn_service(instance, "configured_service", &())
             .await
             .expect("spawn service");
-        assert!(
-            service.as_managed().is_none(),
-            "service spawn should return a non-owning data ref"
-        );
 
-        let mut singleton: DataActorMesh<testactor::TestActor> = proc_mesh
+        let mut singleton: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
                 ActorMeshId::singleton(Label::strip("owned_singleton")),
@@ -1900,7 +1474,7 @@ mod tests {
             .await
             .expect("spawn proc mesh");
         let mesh_id = ActorMeshId::instance(Label::strip("failed_system_actor"));
-        let mesh: DataActorMesh<testactor::FailingCreateTestActor> = proc_mesh
+        let mesh: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
             .spawn_with_name(&owner.instance, mesh_id.clone(), &(), None)
             .expect("data system spawn returns before construction finishes");
         let error = mesh
@@ -1939,7 +1513,7 @@ mod tests {
             .spawn(instance, "system_owner_stop", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
-        let mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 &owner.instance,
                 ActorMeshId::instance(Label::strip("owned_system_actor")),
@@ -1961,7 +1535,7 @@ mod tests {
             )),
             "requester teardown should stop every system actor: {outcomes:?}"
         );
-        let survivor: DataActorMesh<testactor::TestActor> = proc_mesh
+        let survivor: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn(instance, "surviving_proc", &())
             .expect("requester teardown should keep the target procs alive");
         testactor::assert_casting_correctness(&survivor.actor_mesh_ref(), instance, None).await;
@@ -2138,7 +1712,7 @@ mod tests {
             .await
             .unwrap();
 
-        let started: DataActorMesh<testactor::TestActor> = proc_mesh
+        let started: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 owner,
                 ActorMeshId::instance(Label::strip("started")),
@@ -2151,7 +1725,7 @@ mod tests {
             .await
             .expect("constructed data actors start");
 
-        let failed: DataActorMesh<testactor::FailingCreateTestActor> = proc_mesh
+        let failed: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
             .spawn_with_name(
                 owner,
                 ActorMeshId::instance(Label::strip("failed")),
@@ -2188,7 +1762,7 @@ mod tests {
             .spawn(instance, "wait_started_exit", extent!(gpus = 1), None, None)
             .await
             .unwrap();
-        let actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
+        let actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 owner,
                 ActorMeshId::instance(Label::strip("exited")),
@@ -2296,7 +1870,7 @@ mod tests {
         let (reply, mut replies) = root
             .instance
             .open_port::<testactor::ActorEnvironmentObservation>();
-        let mut actor_mesh: DataActorMesh<testactor::ActorEnvironmentProbe> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::ActorEnvironmentProbe> = proc_mesh
             .spawn_with_name(
                 &root.instance,
                 ActorMeshId::instance(Label::strip("direct_spawn_probe")),
@@ -2426,94 +2000,6 @@ mod tests {
             .expect("host mesh shutdown should complete");
     }
 
-    /// Actor-state replies match the queried view when the controller carries
-    /// an IPv4 location and the worker reports IPv6 for the same actor identity.
-    #[async_timed_test(timeout_secs = 120)]
-    #[cfg(fbcode_build)]
-    async fn test_actor_states_matches_actor_identity_across_ipv4_and_ipv6() {
-        let instance = testing::instance();
-        let config = hyperactor_config::global::lock();
-        let _guard = config.override_key(
-            DEFAULT_TRANSPORT,
-            BindSpec::Addr(ChannelAddr::Tcp("[::1]:0".parse().unwrap())),
-        );
-        let mut host_mesh = HostMesh::local().await.unwrap();
-        let mut worker_mesh = host_mesh
-            .spawn(
-                instance,
-                "location_mismatch_worker",
-                extent!(gpus = 1),
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-
-        let worker_proc_addr = worker_mesh.get(0).unwrap().proc_addr().clone();
-        let ChannelAddr::Tcp(worker_socket_addr) = worker_proc_addr.addr() else {
-            panic!("worker proc must use TCP")
-        };
-        assert!(worker_socket_addr.is_ipv6(), "worker must use IPv6");
-        let proc_agent: ActorRef<ProcAgent> =
-            ActorRef::attest(worker_proc_addr.actor_addr(PROC_AGENT_ACTOR_NAME).clone());
-        let controller_proc_addr = ProcAddr::new(
-            worker_proc_addr.id().clone(),
-            ChannelAddr::Tcp(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                worker_socket_addr.port(),
-            ))
-            .into(),
-        );
-        let controller_view = ProcMeshRef::new_singleton(
-            ProcMeshId::singleton(Label::strip("location_mismatch_view")),
-            ProcRef::new(controller_proc_addr, 0, proc_agent),
-        )
-        .unwrap();
-
-        let actor_mesh = testing::spawn_actor_mesh::<testactor::TestActor>(
-            instance,
-            &controller_view,
-            "location_mismatch_actor",
-            &(),
-        )
-        .await
-        .unwrap();
-        let expected_actor = actor_mesh.get(0).unwrap().actor_addr();
-        let states = controller_view
-            .actor_states(instance, actor_mesh.id().clone())
-            .await
-            .unwrap();
-        let reported_actor = &states
-            .get(0)
-            .and_then(|state| state.state.as_ref())
-            .unwrap()
-            .actor_id;
-
-        assert_ne!(
-            reported_actor, expected_actor,
-            "IPv6 worker and IPv4 controller addresses must differ",
-        );
-        assert_eq!(
-            reported_actor.id(),
-            expected_actor.id(),
-            "worker and controller addresses must identify the same actor",
-        );
-        assert!(
-            matches!(reported_actor.addr(), ChannelAddr::Tcp(addr) if addr.is_ipv6()),
-            "worker must report an IPv6 location",
-        );
-        assert!(
-            matches!(expected_actor.addr(), ChannelAddr::Tcp(addr) if addr.is_ipv4()),
-            "controller must retain an IPv4 location",
-        );
-
-        worker_mesh
-            .stop(instance, "test complete".to_string())
-            .await
-            .unwrap();
-        host_mesh.shutdown(instance).await.unwrap();
-    }
-
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
     async fn test_spawn_actor_casting() {
@@ -2533,9 +2019,8 @@ mod tests {
     async fn spawn_for_seq_test(
         cx: &Instance<testing::TestRootClient>,
         proc_mesh: &super::ProcMeshRef,
-    ) -> DataActorMesh<testactor::TestActor> {
-        let actor_mesh: DataActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(cx, "test", &()).unwrap();
+    ) -> ActorMesh<testactor::TestActor> {
+        let actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh.spawn(cx, "test", &()).unwrap();
 
         let instance = cx
             .proc()
@@ -2635,7 +2120,7 @@ mod tests {
         // Second cast. The seq should be 2 for actors in the sliced mesh.
         let expected_seqs = vec![2; 2];
         testactor::assert_casting_correctness(
-            &ActorMeshRef::from(sliced_actor_mesh.clone()),
+            &sliced_actor_mesh.clone(),
             instance,
             Some((session_id, expected_seqs)),
         )
@@ -2648,7 +2133,7 @@ mod tests {
         // be 2.
         let expected_seqs = vec![2, 3];
         testactor::assert_casting_correctness(
-            &ActorMeshRef::from(sliced_actor_mesh.clone()),
+            &sliced_actor_mesh.clone(),
             instance,
             Some((session_id, expected_seqs)),
         )
@@ -2733,7 +2218,7 @@ mod tests {
             .spawn(&instance, "test", extent!(gpus = 1), None, None)
             .await
             .unwrap();
-        let mut actor_mesh: DataActorMesh<testactor::FailingCreateTestActor> = proc_mesh
+        let mut actor_mesh: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
             .spawn(instance, "testfail_data", &())
             .expect("data spawn returns before remote initialization");
 
@@ -2976,8 +2461,8 @@ mod tests {
 
     // Compile-only proof that `spawn_service` does NOT require
     // `C::A: Handler<MeshFailure>`: services are supervised by the host
-    // owner, not the caller, so no per-caller controller (and thus no owner
-    // sink) exists. This generic wrapper omits that bound and still
+    // owner, not the caller, so no owner sink exists. This generic wrapper
+    // omits that bound and still
     // type-checks. (Generic fn bodies are type-checked at definition, so
     // this holds without ever being called.)
     #[allow(dead_code)]
@@ -3007,18 +2492,14 @@ mod tests {
             .await
             .unwrap();
 
-        // A service mesh is a non-owning data ref: no controller, no stop
-        // authority. Concurrent ensures with the same name and spec join one
+        // A service mesh is a non-owning ref with no stop authority.
+        // Concurrent ensures with the same name and spec join one
         // creation (SVC-1), and a later ensure returns the same actors.
         let (service, concurrent) = tokio::join!(
             proc_mesh.spawn_service::<testactor::TestActor, _>(instance, "svc_proc_owned", &()),
             proc_mesh.spawn_service::<testactor::TestActor, _>(instance, "svc_proc_owned", &()),
         );
         let (service, concurrent) = (service.unwrap(), concurrent.unwrap());
-        assert!(
-            service.as_managed().is_none(),
-            "spawn_service must return a data (non-owning) ref",
-        );
         let again = proc_mesh
             .spawn_service::<testactor::TestActor, _>(instance, "svc_proc_owned", &())
             .await

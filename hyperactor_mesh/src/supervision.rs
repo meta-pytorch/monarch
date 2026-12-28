@@ -36,9 +36,8 @@
 //!   Some(controller_id)`; `send_state_change` is the sole controller-to-owner
 //!   failure post and stamps before posting.
 //! - **MFCA-2 (same identity):** the stamped id is
-//!   `cx.instance().self_addr().id()`, which equals the id a consumer reads
-//!   from the mesh's controller ref (`ActorMesh::controller`, or the proc-mesh
-//!   controller).
+//!   `cx.instance().self_addr().id()`, which equals the id of the proc mesh's
+//!   controller ref (`ProcMesh::controller`).
 //! - **MFCA-3 (subject/source separation):** `event.actor_id` (the event
 //!   subject/root cause) and `reporting_controller` (the reporter) are separate
 //!   roles; their values may coincide on a controller-originated event, but

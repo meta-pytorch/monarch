@@ -72,9 +72,9 @@ use hyperactor::channel::ChannelAddr;
 use hyperactor::context::Mailbox;
 use hyperactor::id::Label;
 use hyperactor::supervision::ActorSupervisionEvent;
+use hyperactor_mesh::ActorMesh;
 use hyperactor_mesh::ActorMeshRef;
 use hyperactor_mesh::Bootstrap;
-use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::HostBootstrapReady;
 use hyperactor_mesh::HostMeshRef;
 use hyperactor_mesh::ProcMesh;
@@ -936,7 +936,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
     let device_2_rdma_manager_ref = device_2_rdma_manager.values().next().unwrap();
 
     // Create the CUDA RDMA actors
-    let device_1_actor_mesh: DataActorMesh<CudaRdmaActor> = device_1_proc_mesh.spawn(
+    let device_1_actor_mesh: ActorMesh<CudaRdmaActor> = device_1_proc_mesh.spawn(
         instance,
         "device_1_actor",
         &(
@@ -946,7 +946,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
         ),
     )?;
 
-    let device_2_actor_mesh: DataActorMesh<CudaRdmaActor> = device_2_proc_mesh.spawn(
+    let device_2_actor_mesh: ActorMesh<CudaRdmaActor> = device_2_proc_mesh.spawn(
         instance,
         "device_2_actor",
         &(

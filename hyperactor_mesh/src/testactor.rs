@@ -48,9 +48,9 @@ use typeuri::Named;
 #[cfg(test)]
 use uuid::Uuid;
 
+use crate::ActorMesh;
 #[cfg(test)]
 use crate::ActorMeshRef;
-use crate::DataActorMesh;
 use crate::ProcMeshRef;
 use crate::actor_mesh::ACTOR_MESH_ID;
 use crate::casting::CAST_POINT;
@@ -504,7 +504,7 @@ pub struct NextSupervisionFailure(pub hyperactor::PortRef<Option<MeshFailure>>);
 pub struct WrapperActor {
     proc_mesh: ProcMeshRef,
     // Owned so that failures of its actors reach this actor.
-    mesh: Option<DataActorMesh<TestActor>>,
+    mesh: Option<ActorMesh<TestActor>>,
     supervisor: hyperactor::PortRef<ActorSupervisionEvent>,
     test_name: ActorMeshId,
 }

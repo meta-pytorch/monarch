@@ -31,9 +31,6 @@
 //!   empty overlay; the message's [`Rank`] is never overloaded as an absence
 //!   signal. `WaitRankStatus` may instead defer when later creation is expected
 //!   (RSP-3), replying once the resource exists.
-//!
-//! `ActorState` streaming supervision must satisfy the analogous positioning
-//! contract; extending this registry to cover `ActorState` is future work.
 
 pub mod mesh;
 
@@ -71,8 +68,6 @@ use crate::bootstrap::BootstrapCommand;
 use crate::bootstrap::ProcBind;
 use crate::host_mesh::host_agent::ProcState;
 use crate::mesh_id::ResourceId;
-use crate::proc_agent::ActorSpec;
-use crate::proc_agent::ActorState;
 
 /// The current lifecycle status of a resource.
 #[derive(
@@ -356,7 +351,6 @@ pub struct State<S> {
     /// Wall-clock timestamp for debugging context.
     pub timestamp: std::time::SystemTime,
 }
-wirevalue::register_type!(State<ActorState>);
 wirevalue::register_type!(State<ProcState>);
 
 impl<S: Serialize> fmt::Display for State<S> {
@@ -389,7 +383,6 @@ pub struct CreateOrUpdate<S> {
     pub spec: S,
 }
 wirevalue::register_type!(CreateOrUpdate<ProcSpec>);
-wirevalue::register_type!(CreateOrUpdate<ActorSpec>);
 
 /// Stop a resource according to a spec.
 #[derive(
@@ -412,7 +405,6 @@ wirevalue::register_type!(Stop);
 
 /// Stop all resources owned by the receiver of this message.
 /// No reply, this just issues the stop command.
-/// Use GetRankStatus to determine if it has successfully stopped.
 #[derive(
     Debug,
     Clone,
@@ -440,7 +432,6 @@ pub struct GetState<S> {
     pub reply: PortRef<State<S>>,
 }
 wirevalue::register_type!(GetState<ProcState>);
-wirevalue::register_type!(GetState<ActorState>);
 
 impl<S> Clone for GetState<S>
 where
@@ -465,7 +456,6 @@ pub struct KeepaliveGetState<S> {
     pub get_state: GetState<S>,
 }
 wirevalue::register_type!(KeepaliveGetState<ProcState>);
-wirevalue::register_type!(KeepaliveGetState<ActorState>);
 
 impl<S> Clone for KeepaliveGetState<S>
 where
@@ -494,7 +484,6 @@ pub struct StreamState<S> {
     /// A streaming port that will receive state updates.
     pub subscriber: PortRef<RankedState<S>>,
 }
-wirevalue::register_type!(StreamState<ActorState>);
 wirevalue::register_type!(StreamState<ProcState>);
 
 impl<S> Clone for StreamState<S>
@@ -518,7 +507,6 @@ pub struct RankedState<S> {
     /// The state observed at that rank.
     pub state: State<S>,
 }
-wirevalue::register_type!(RankedState<ActorState>);
 wirevalue::register_type!(RankedState<ProcState>);
 
 /// List the set of resources managed by the controller.

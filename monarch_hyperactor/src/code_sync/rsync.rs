@@ -452,7 +452,7 @@ pub async fn rsync_mesh<C: context::Actor + Copy + Unpin>(
 mod tests {
     use anyhow::Result;
     use anyhow::anyhow;
-    use hyperactor_mesh::DataActorMesh;
+    use hyperactor_mesh::ActorMesh;
     use hyperactor_mesh::context;
     use hyperactor_mesh::test_utils;
     use tempfile::TempDir;
@@ -505,7 +505,7 @@ mod tests {
             .await
             .unwrap();
         // Spawn actor mesh with RsyncActors
-        let actor_mesh: DataActorMesh<RsyncActor> = proc_mesh.spawn(instance, "rsync_test", &())?;
+        let actor_mesh: ActorMesh<RsyncActor> = proc_mesh.spawn(instance, "rsync_test", &())?;
 
         // Test rsync_mesh function - this coordinates rsync operations across the mesh
         let results = rsync_mesh(

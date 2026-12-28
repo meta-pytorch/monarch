@@ -14,41 +14,26 @@
 // the suppression must be at module scope.
 #![allow(unused_assignments)]
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hyperactor::Actor;
-use hyperactor::ActorAddr;
-use hyperactor::ActorEnvironment;
 use hyperactor::ActorHandle;
 use hyperactor::Addr;
 use hyperactor::Client;
 use hyperactor::Context;
-use hyperactor::Data;
 use hyperactor::Endpoint as _;
 use hyperactor::Handler;
-use hyperactor::IdleFlushPortRef;
 use hyperactor::Instance;
-use hyperactor::PortAddr;
 use hyperactor::PortHandle;
-use hyperactor::PortRef;
-use hyperactor::RemoteEndpoint as _;
-use hyperactor::actor::handle_undeliverable_message;
-use hyperactor::actor::remote::Remote;
 use hyperactor::context::Actor as _;
 use hyperactor::id::Label;
 use hyperactor::id::Uid;
-use hyperactor::mailbox::MessageEnvelope;
-use hyperactor::mailbox::Undeliverable;
-use hyperactor::mailbox::UndeliverableReason;
 use hyperactor::proc::Proc;
 use hyperactor::supervision::ActorSupervisionEvent;
 use hyperactor_cast::cast_actor::CAST_ACTOR_NAME;
-use hyperactor_cast::cast_actor::CAST_POINT;
 use hyperactor_config::CONFIG;
 use hyperactor_config::ConfigAttr;
-use hyperactor_config::Flattrs;
 use hyperactor_config::attrs::declare_attrs;
 use hyperactor_remote::ActorSpawner;
 use hyperactor_remote::proc_spawner::actor_spawner_uid;
@@ -59,7 +44,6 @@ use typeuri::Named;
 use crate::config_dump::ConfigDump;
 use crate::config_dump::ConfigDumpResult;
 use crate::introspect::ProcessMemoryStats;
-use crate::mesh_id::ResourceId;
 use crate::pyspy::PySpyDump;
 use crate::pyspy::PySpyProfile;
 use crate::pyspy::PySpyProfileWorker;
@@ -94,11 +78,6 @@ declare_attrs! {
         Some("process_memory_metric_interval".to_string()),
     ))
     pub attr PROCESS_MEMORY_METRIC_INTERVAL: Duration = Duration::from_secs(300);
-
-    /// Header tag for StreamState subscriber messages. When present on an
-    /// undeliverable envelope, ProcAgent removes the dead subscriber instead
-    /// of treating it as an error.
-    pub(crate) attr STREAM_STATE_SUBSCRIBER: bool;
 }
 
 /// Deferred republish of introspect properties.
@@ -112,10 +91,8 @@ declare_attrs! {
 ///   simultaneously via broadcast) coalesce into a single republish
 ///   via the `introspect_dirty` flag. Without this, calling
 ///   `publish_introspect_properties` inline in the supervision
-///   handler starves `GetRankStatus` polls from the
-///   `ActorMeshController`, preventing `__supervise__` from firing
-///   within the test timeout. See D94960791 for the root cause
-///   analysis.
+///   handler starves the agent's message loop. See D94960791 for the root
+///   cause analysis.
 ///
 /// - `emit_memory_metrics: true` — sent from `Actor::init` and
 ///   re-armed by the handler at the `PROCESS_MEMORY_METRIC_INTERVAL`
@@ -157,124 +134,6 @@ fn collect_live_children(
     (children, system_children)
 }
 
-/// Actor state used for v1 API.
-#[derive(Debug)]
-struct ActorInstanceState {
-    create_rank: usize,
-    spawn: Result<ActorAddr, anyhow::Error>,
-    /// True once a stop signal has been sent. This does *not* mean the actor
-    /// has reached a terminal state — that is determined by observing
-    /// supervision events.
-    stop_initiated: bool,
-    /// The supervision event observed for this actor, if it has reached
-    /// terminal state.
-    supervision_event: Option<ActorSupervisionEvent>,
-    /// Streaming subscribers that receive `RankedState<ActorState>` on every
-    /// state change, paired with the actor's rank in that subscriber's view.
-    /// Dead subscribers are removed via undeliverable handling.
-    subscribers: Vec<(usize, PortRef<resource::RankedState<ActorState>>)>,
-    /// The time at which the actor should be considered expired if no further
-    /// keepalive is received. `None` meaning it will never expire.
-    expiry_time: Option<std::time::SystemTime>,
-    /// Monotonic generation counter, incremented on every state-mutating
-    /// operation (spawn, stop, supervision event). Used for last-writer-wins
-    /// ordering in the mesh controller.
-    generation: u64,
-    /// Pending `WaitRankStatus` callers: each entry is the minimum status
-    /// threshold, the delivered view rank at which to position the reply
-    /// overlay, and the reply port to send once the threshold is met.
-    pending_wait_status: Vec<(
-        resource::Status,
-        usize,
-        IdleFlushPortRef<crate::StatusOverlay>,
-    )>,
-}
-
-impl ActorInstanceState {
-    /// Derive the resource status from spawn result, stop initiation,
-    /// and the observed supervision event.
-    fn status(&self) -> resource::Status {
-        match &self.spawn {
-            Err(e) => resource::Status::Failed(e.to_string()),
-            Ok(_) => match &self.supervision_event {
-                Some(event) if event.is_error() => resource::Status::Failed(format!("{}", event)),
-                Some(_) => resource::Status::Stopped,
-                None if self.stop_initiated => resource::Status::Stopping,
-                None => resource::Status::Running,
-            },
-        }
-    }
-
-    /// True if the actor has reached a terminal state (stopped or failed),
-    /// or if it never successfully spawned.
-    fn is_terminal(&self) -> bool {
-        match &self.spawn {
-            Err(_) => true,
-            Ok(_) => self.supervision_event.is_some(),
-        }
-    }
-
-    /// Build the `State<ActorState>` for this instance, suitable for
-    /// replies and subscriber notifications.
-    fn to_state(&self, id: &ResourceId) -> resource::State<ActorState> {
-        let status = self.status();
-        let actor_state = self.spawn.as_ref().ok().map(|actor_id| ActorState {
-            actor_id: actor_id.clone(),
-            create_rank: self.create_rank,
-            supervision_events: self.supervision_event.clone().into_iter().collect(),
-        });
-        resource::State {
-            id: id.clone(),
-            status,
-            state: actor_state,
-            generation: self.generation,
-            timestamp: std::time::SystemTime::now(),
-        }
-    }
-
-    /// Notify all observers that this actor's status has changed:
-    /// streaming subscribers get the full state, and one-shot
-    /// `WaitRankStatus` waiters whose threshold is now met get replied
-    /// to and removed.
-    fn notify_status_changed(&mut self, cx: &impl hyperactor::context::Actor, id: &ResourceId) {
-        // Streaming subscribers (persistent).
-        let state = self.to_state(id);
-        for (view_rank, subscriber) in &self.subscribers {
-            let mut headers = Flattrs::new();
-            headers.set(STREAM_STATE_SUBSCRIBER, true);
-            subscriber.post_with_headers(
-                cx,
-                headers,
-                resource::RankedState {
-                    rank: resource::Rank::new(*view_rank),
-                    state: state.clone(),
-                },
-            );
-        }
-
-        // One-shot waiters (predicated). Each retains the reply rank it was
-        // stashed with (RSP-3), positioned in the caller's view (RSP-1).
-        let status = self.status();
-        self.pending_wait_status
-            .retain(|(min_status, rank, reply)| {
-                if status >= *min_status {
-                    let overlay = crate::StatusOverlay::try_from_runs(vec![(
-                        *rank..(*rank + 1),
-                        status.clone(),
-                    )])
-                    .expect("valid single-run overlay");
-                    let _ = reply.post(cx, overlay);
-                    false
-                } else {
-                    true
-                }
-            });
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Named)]
-pub(crate) struct SelfCheck {}
-
 #[derive(Debug, PartialEq, Eq)]
 enum ProcState {
     Running,
@@ -306,14 +165,7 @@ enum ProcState {
 #[hyperactor::export(
     handlers=[
         ActorSupervisionEvent,
-        resource::CreateOrUpdate<ActorSpec>,
-        resource::Stop,
         resource::StopAll,
-        resource::GetState<ActorState>,
-        resource::StreamState<ActorState>,
-        resource::KeepaliveGetState<ActorState>,
-        resource::GetRankStatus,
-        resource::WaitRankStatus,
         RepublishIntrospect,
         ActorSpawnerStopped,
         PySpyDump,
@@ -323,12 +175,6 @@ enum ProcState {
 )]
 pub struct ProcAgent {
     proc: Proc,
-    remote: Remote,
-    /// Actors created and tracked through the resource behavior.
-    actor_states: HashMap<ResourceId, ActorInstanceState>,
-    /// If true, and supervisor is None, record supervision events to be reported
-    /// to owning actors later.
-    record_supervision_events: bool,
     /// True when supervision events have arrived but introspect
     /// properties haven't been republished yet.
     introspect_dirty: bool,
@@ -337,12 +183,10 @@ pub struct ProcAgent {
     /// caller to perform graceful shutdown (e.g. draining the mailbox server).
     shutdown_tx: Option<tokio::sync::oneshot::Sender<i32>>,
     state: ProcState,
-    /// Owns the workers and data actor mesh members on this proc.
+    /// Owns the workers and actor mesh members on this proc.
     actor_spawner: ActorHandle<ActorSpawner>,
     /// True once the spawner has finished stopping its descendants.
     actor_spawner_stopped: bool,
-    /// If set, check for expired actors whose keepalive has lapsed.
-    mesh_orphan_timeout: Option<Duration>,
 }
 
 impl ProcAgent {
@@ -363,18 +207,13 @@ impl ProcAgent {
         // Every proc creates its own singleton services; see `service_registry`.
         proc.spawn_bound_with_uid(service_registry_uid(), ServiceRegistry::default())?;
 
-        let orphan_timeout = hyperactor_config::global::get(MESH_ORPHAN_TIMEOUT);
         let agent = ProcAgent {
             proc: proc.clone(),
-            remote: Remote::collect(),
-            actor_states: HashMap::new(),
-            record_supervision_events: true,
             introspect_dirty: false,
             shutdown_tx,
             state: ProcState::Running,
             actor_spawner,
             actor_spawner_stopped: false,
-            mesh_orphan_timeout: orphan_timeout,
         };
         proc.spawn_bound_with_uid::<Self>(
             Uid::singleton(Label::new(PROC_AGENT_ACTOR_NAME).unwrap()),
@@ -382,18 +221,10 @@ impl ProcAgent {
         )
     }
 
-    /// Returns true when every tracked actor has a terminal supervision event
-    /// (or failed to spawn). Used to determine when shutdown can proceed
-    /// after a StopAll.
-    fn all_actors_terminal(&self) -> bool {
-        self.actor_states.values().all(|state| state.is_terminal())
-    }
-
-    /// Returns true when stopping was requested and all actors have stopped.
+    /// Returns true when stopping was requested and the actor spawner has
+    /// stopped.
     fn ready_to_shutdown(&self) -> bool {
-        self.state == ProcState::Stopping
-            && self.all_actors_terminal()
-            && self.actor_spawner_stopped
+        self.state == ProcState::Stopping && self.actor_spawner_stopped
     }
 
     /// Trigger process shutdown. Flushes the forwarder first so that
@@ -437,18 +268,6 @@ impl ProcAgent {
             return;
         }
         std::process::exit(exit_code);
-    }
-
-    /// Send a stop signal to an actor on this proc. This is fire-and-forget;
-    /// it does not wait for the actor to reach terminal status.
-    fn stop_actor_by_id(&self, actor_id: &ActorAddr, reason: &str) {
-        tracing::info!(
-            name = "StopActor",
-            %actor_id,
-            actor_name = actor_id.log_name(),
-            %reason,
-        );
-        self.proc.stop_actor(actor_id.id(), reason.to_string());
     }
 
     /// Publish the current proc properties and children list for
@@ -688,9 +507,6 @@ impl Actor for ProcAgent {
             }
         });
 
-        if let Some(delay) = &self.mesh_orphan_timeout {
-            this.post_after(this, SelfCheck::default(), *delay);
-        }
         if cfg!(target_os = "linux") {
             let interval = hyperactor_config::global::get(PROCESS_MEMORY_METRIC_INTERVAL);
             if !interval.is_zero() {
@@ -705,49 +521,6 @@ impl Actor for ProcAgent {
         }
         Ok(())
     }
-
-    async fn handle_undeliverable_message(
-        &mut self,
-        cx: &Instance<Self>,
-        reason: UndeliverableReason,
-        envelope: Undeliverable<MessageEnvelope>,
-    ) -> Result<(), anyhow::Error> {
-        let Some(returned) = envelope.as_message() else {
-            return handle_undeliverable_message(cx, reason, envelope);
-        };
-        if let Some(true) = returned.headers().get(STREAM_STATE_SUBSCRIBER) {
-            let dest_port_id: PortAddr = returned.dest().clone();
-            let port = PortRef::<resource::RankedState<ActorState>>::attest(dest_port_id);
-            // Remove this subscriber from whichever actor instance holds it.
-            for instance in self.actor_states.values_mut() {
-                instance.subscribers.retain(|(_, s)| s != &port);
-            }
-            Ok(())
-        } else {
-            handle_undeliverable_message(cx, reason, envelope)
-        }
-    }
-
-    async fn handle_invalid_reference(
-        &mut self,
-        cx: &Instance<Self>,
-        invalid: hyperactor::mailbox::InvalidReference,
-        envelope: Undeliverable<MessageEnvelope>,
-    ) -> Result<(), anyhow::Error> {
-        let Some(returned) = envelope.as_message() else {
-            return hyperactor::actor::handle_invalid_reference(cx, invalid, envelope);
-        };
-        if let Some(true) = returned.headers().get(STREAM_STATE_SUBSCRIBER) {
-            let dest_port_id: PortAddr = returned.dest().clone();
-            let port = PortRef::<resource::RankedState<ActorState>>::attest(dest_port_id);
-            for instance in self.actor_states.values_mut() {
-                instance.subscribers.retain(|(_, s)| s != &port);
-            }
-            Ok(())
-        } else {
-            hyperactor::actor::handle_invalid_reference(cx, invalid, envelope)
-        }
-    }
 }
 
 #[async_trait]
@@ -757,67 +530,33 @@ impl Handler<ActorSupervisionEvent> for ProcAgent {
         cx: &Context<Self>,
         event: ActorSupervisionEvent,
     ) -> anyhow::Result<()> {
-        if self.record_supervision_events {
-            if event.is_error() {
-                tracing::warn!(
-                    name = "SupervisionEvent",
-                    proc_id = %self.proc.proc_addr(),
-                    %event,
-                    "recording supervision error",
-                );
-            } else {
-                tracing::debug!(
-                    name = "SupervisionEvent",
-                    proc_id = %self.proc.proc_addr(),
-                    %event,
-                    "recording non-error supervision event",
-                );
-            }
-            // Record the event in the actor's instance state and notify subscribers.
-            if let Some((id, instance)) = self.actor_states.iter_mut().find(|(_, s)| {
-                s.spawn
-                    .as_ref()
-                    .ok()
-                    .is_some_and(|actor_id| actor_id.id() == event.actor_id.id())
-            }) {
-                instance.supervision_event = Some(event.clone());
-                instance.generation += 1;
-                let id = id.clone();
-                instance.notify_status_changed(cx, &id);
-            }
-            // Defer republish so introspection picks up is_poisoned /
-            // failed_actor_count without blocking the message loop.
-            // Multiple rapid events coalesce into one republish.
-            if !self.introspect_dirty {
-                self.introspect_dirty = true;
-                cx.post_after(
-                    cx,
-                    RepublishIntrospect {
-                        emit_memory_metrics: false,
-                    },
-                    std::time::Duration::from_millis(100),
-                );
-            }
-
-            // If StopAll was requested, check whether all actors have now
-            // reached terminal state. If so, shut down the process.
-            if self.ready_to_shutdown() {
-                self.shutdown().await;
-            }
-        }
-        if !self.record_supervision_events && event.is_error() {
-            // If there is no supervisor, and nothing is recording these, crash
-            // the whole process on error events.
-            tracing::error!(
-                name = "supervision_event_transmit_failed",
-                proc_id = %cx.self_addr().proc_addr(),
+        if event.is_error() {
+            tracing::warn!(
+                name = "SupervisionEvent",
+                proc_id = %self.proc.proc_addr(),
                 %event,
-                "could not propagate supervision event, crashing",
+                "recording supervision error",
             );
-
-            // We should have a custom "crash" function here, so that this works
-            // in testing of the LocalAllocator, etc.
-            std::process::exit(1);
+        } else {
+            tracing::debug!(
+                name = "SupervisionEvent",
+                proc_id = %self.proc.proc_addr(),
+                %event,
+                "recording non-error supervision event",
+            );
+        }
+        // Defer republish so introspection picks up is_poisoned /
+        // failed_actor_count without blocking the message loop.
+        // Multiple rapid events coalesce into one republish.
+        if !self.introspect_dirty {
+            self.introspect_dirty = true;
+            cx.post_after(
+                cx,
+                RepublishIntrospect {
+                    emit_memory_metrics: false,
+                },
+                std::time::Duration::from_millis(100),
+            );
         }
         Ok(())
     }
@@ -901,151 +640,8 @@ impl Handler<ConfigDump> for ProcAgent {
     }
 }
 
-// Implement the resource behavior for managing actors:
-
-/// Actor spec.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
-pub struct ActorSpec {
-    /// registered actor type
-    pub actor_type: String,
-    /// serialized parameters
-    pub params_data: Data,
-    /// The caller's environment for the spawned actor. Proc-mesh construction
-    /// replaces its `CAST_POINT` with the point assigned to the new actor.
-    pub actor_environment: ActorEnvironment,
-}
-wirevalue::register_type!(ActorSpec);
-
-/// Actor state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
-pub struct ActorState {
-    /// The actor's ID.
-    pub actor_id: ActorAddr,
-    /// The actor's dense rank in the view it was first created over. Stable for
-    /// the actor's lifetime and independent of any later view that reuses the
-    /// actor, so it is not the actor's rank in an overlapping or sliced view.
-    pub create_rank: usize,
-    // TODO status: ActorStatus,
-    pub supervision_events: Vec<ActorSupervisionEvent>,
-}
-wirevalue::register_type!(ActorState);
-
-impl ProcAgent {
-    /// Create a root-tracked actor and record its state under `id`.
-    ///
-    /// Shapes the caller's environment with the optional construction point
-    /// before spawning. Shaping and `gspawn` failures are cached in
-    /// `actor_states`, which remains the sole lifecycle authority. Earlier
-    /// actor failures on the proc do not prevent the spawn.
-    async fn create_actor(
-        &mut self,
-        id: ResourceId,
-        create_rank: usize,
-        spec: ActorSpec,
-        construction_point: Option<ndslice::Point>,
-    ) {
-        let ActorSpec {
-            actor_type,
-            params_data,
-            mut actor_environment,
-        } = spec;
-        let shape_result = match construction_point {
-            Some(point) => actor_environment
-                .set(CAST_POINT, point)
-                .map_err(anyhow::Error::from),
-            None => Ok(()),
-        };
-        let spawn = match shape_result {
-            Ok(()) => {
-                self.remote
-                    .gspawn(
-                        &self.proc,
-                        &actor_type,
-                        id.uid().clone(),
-                        params_data,
-                        actor_environment,
-                    )
-                    .await
-            }
-            Err(error) => Err(error),
-        };
-        self.actor_states.insert(
-            id,
-            ActorInstanceState {
-                create_rank,
-                spawn,
-                stop_initiated: false,
-                supervision_event: None,
-                subscribers: Vec::new(),
-                expiry_time: None,
-                generation: 1,
-                pending_wait_status: Vec::new(),
-            },
-        );
-    }
-}
-
-#[async_trait]
-impl Handler<resource::CreateOrUpdate<ActorSpec>> for ProcAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        create_or_update: resource::CreateOrUpdate<ActorSpec>,
-    ) -> anyhow::Result<()> {
-        if self.actor_states.contains_key(&create_or_update.id) {
-            // There is no update.
-            return Ok(());
-        }
-        // Once shutdown has begun, a new actor would escape the StopAll snapshot
-        // and strand shutdown; do not create it.
-        if self.state != ProcState::Running {
-            return Ok(());
-        }
-        let create_rank = create_or_update.rank.unwrap();
-        // Only the cast point is construction context. Replace the inherited
-        // value with this actor's assigned point; other request headers remain
-        // scoped to this delivery and are not stored on the actor (AENV-4).
-        let construction_point = cx.headers().get(CAST_POINT);
-        self.create_actor(
-            create_or_update.id.clone(),
-            create_rank,
-            create_or_update.spec,
-            construction_point,
-        )
-        .await;
-        // Publish introspect even when environment shaping or spawning failed.
-        let _ = self.publish_introspect_properties(cx);
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<resource::Stop> for ProcAgent {
-    async fn handle(&mut self, cx: &Context<Self>, message: resource::Stop) -> anyhow::Result<()> {
-        let actor_id = match self.actor_states.get_mut(&message.id) {
-            Some(actor_state) => {
-                let id = actor_state.spawn.as_ref().ok().cloned();
-                if id.is_some() && !actor_state.stop_initiated {
-                    actor_state.stop_initiated = true;
-                    actor_state.generation += 1;
-                    actor_state.notify_status_changed(cx, &message.id);
-                    id
-                } else {
-                    None
-                }
-            }
-            None => None,
-        };
-        if let Some(actor_id) = actor_id {
-            self.stop_actor_by_id(&actor_id, &message.reason);
-        }
-
-        Ok(())
-    }
-}
-
-/// Stops resource-managed actors and the actor spawner. Process shutdown waits
-/// for the tracked supervision events and the spawner's descendant cleanup.
+/// Stops the actor spawner. Process shutdown waits for the spawner's
+/// descendant cleanup.
 #[async_trait]
 impl Handler<resource::StopAll> for ProcAgent {
     async fn handle(
@@ -1057,23 +653,6 @@ impl Handler<resource::StopAll> for ProcAgent {
             return Ok(());
         }
         self.state = ProcState::Stopping;
-
-        // Send stop signals to all actors that haven't been stopped yet.
-        let to_stop: Vec<ActorAddr> = self
-            .actor_states
-            .values_mut()
-            .filter_map(|state| {
-                if state.stop_initiated {
-                    return None;
-                }
-                state.stop_initiated = true;
-                state.spawn.as_ref().ok().cloned()
-            })
-            .collect();
-
-        for actor_id in &to_stop {
-            self.stop_actor_by_id(actor_id, &message.reason);
-        }
         self.actor_spawner.drain_and_stop(&message.reason)?;
         let actor_spawner = self.actor_spawner.clone();
         let stopped = cx.instance().port::<ActorSpawnerStopped>();
@@ -1095,162 +674,6 @@ impl Handler<ActorSpawnerStopped> for ProcAgent {
             self.shutdown().await;
         }
         Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<resource::GetRankStatus> for ProcAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        get_rank_status: resource::GetRankStatus,
-    ) -> anyhow::Result<()> {
-        use crate::StatusOverlay;
-
-        // Position the overlay at the rank the request carries (the recipient's
-        // rank in the caller's view), not the actor's first-creation rank (RSP-1);
-        // an absent actor yields an empty overlay (RSP-4).
-        let overlay = match self.actor_states.get(&get_rank_status.id) {
-            Some(state) => {
-                let rank = get_rank_status.rank.unwrap();
-                StatusOverlay::try_from_runs(vec![(rank..(rank + 1), state.status())])
-                    .expect("valid single-run overlay")
-            }
-            None => StatusOverlay::new(),
-        };
-        get_rank_status.reply.post(cx, overlay);
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<resource::WaitRankStatus> for ProcAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        msg: resource::WaitRankStatus,
-    ) -> anyhow::Result<()> {
-        use crate::StatusOverlay;
-
-        // The request carries the reply rank (the recipient's rank in the
-        // caller's view) (RSP-1); a deferred waiter retains it, since the cast
-        // context is gone by flush time (RSP-3). An absent actor replies with an
-        // empty overlay (RSP-4).
-        let Some(status) = self.actor_states.get(&msg.id).map(|state| state.status()) else {
-            let _ = msg.reply.post(cx, StatusOverlay::new());
-            return Ok(());
-        };
-        let rank = msg.rank.unwrap();
-
-        // If already at or past the requested threshold, reply immediately.
-        if status >= msg.min_status {
-            let overlay = StatusOverlay::try_from_runs(vec![(rank..(rank + 1), status)])
-                .expect("valid single-run overlay");
-            let _ = msg.reply.post(cx, overlay);
-            return Ok(());
-        }
-
-        // Otherwise, stash the waiter with its reply rank. It will be flushed
-        // when the status changes (supervision event or stop).
-        if let Some(state) = self.actor_states.get_mut(&msg.id) {
-            state
-                .pending_wait_status
-                .push((msg.min_status, rank, msg.reply));
-        }
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<resource::GetState<ActorState>> for ProcAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        get_state: resource::GetState<ActorState>,
-    ) -> anyhow::Result<()> {
-        let state = match self.actor_states.get(&get_state.id) {
-            Some(instance) => instance.to_state(&get_state.id),
-            None => resource::State {
-                id: get_state.id.clone(),
-                status: resource::Status::NotExist,
-                state: None,
-                generation: 0,
-                timestamp: std::time::SystemTime::now(),
-            },
-        };
-
-        get_state.reply.post(cx, state);
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<resource::StreamState<ActorState>> for ProcAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        stream_state: resource::StreamState<ActorState>,
-    ) -> anyhow::Result<()> {
-        // The cast layer fills each recipient's rank in the subscriber's view.
-        // Retain it because later notifications are direct posts, outside the
-        // subscription cast context.
-        let view_rank = stream_state.subscriber_rank.unwrap();
-
-        let state = match self.actor_states.get_mut(&stream_state.id) {
-            Some(instance) => {
-                let state = instance.to_state(&stream_state.id);
-                instance
-                    .subscribers
-                    .push((view_rank, stream_state.subscriber.clone()));
-                state
-            }
-            None => resource::State {
-                id: stream_state.id.clone(),
-                status: resource::Status::NotExist,
-                state: None,
-                generation: 0,
-                timestamp: std::time::SystemTime::now(),
-            },
-        };
-
-        // Send the current state immediately at the subscriber's view rank.
-        let mut headers = Flattrs::new();
-        headers.set(STREAM_STATE_SUBSCRIBER, true);
-        stream_state.subscriber.post_with_headers(
-            cx,
-            headers,
-            resource::RankedState {
-                rank: resource::Rank::new(view_rank),
-                state,
-            },
-        );
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<resource::KeepaliveGetState<ActorState>> for ProcAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        message: resource::KeepaliveGetState<ActorState>,
-    ) -> anyhow::Result<()> {
-        // Same impl as GetState, but additionally update the expiry time on the actor.
-        if let Ok(instance_state) =
-            self.actor_states
-                .get_mut(&message.get_state.id)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "attempting to register a keepalive for an actor that doesn't exist: {}",
-                        message.get_state.id
-                    )
-                })
-        {
-            instance_state.expiry_time = Some(message.expires_after);
-        }
-
-        // Forward the rest of the impl to GetState.
-        <Self as Handler<resource::GetState<ActorState>>>::handle(self, cx, message.get_state).await
     }
 }
 
@@ -1295,61 +718,11 @@ impl Handler<GetProc> for ProcAgent {
     }
 }
 
-#[async_trait]
-impl Handler<SelfCheck> for ProcAgent {
-    async fn handle(&mut self, cx: &Context<Self>, _: SelfCheck) -> anyhow::Result<()> {
-        // Check each actor's expiry time. If the current time is past the expiry,
-        // stop the actor. This allows automatic cleanup when a controller disappears
-        // but owned resources remain. It is important that this check runs on the
-        // same proc as the child actor itself, since the controller could be dead or
-        // disconnected.
-        let Some(duration) = &self.mesh_orphan_timeout else {
-            return Ok(());
-        };
-        let duration = *duration;
-        let now = std::time::SystemTime::now();
-
-        // Collect expired actors before mutating, since stop_actor borrows &mut self.
-        let expired: Vec<(ResourceId, ActorAddr)> = self
-            .actor_states
-            .iter()
-            .filter_map(|(id, state)| {
-                let expiry = state.expiry_time?;
-                // If a stop was already initiated we don't need to do it again.
-                if now > expiry
-                    && !state.stop_initiated
-                    && let Ok(actor_id) = &state.spawn
-                {
-                    return Some((id.clone(), actor_id.clone()));
-                }
-                None
-            })
-            .collect();
-
-        if !expired.is_empty() {
-            tracing::info!(
-                "stopping {} orphaned actors past their keepalive expiry",
-                expired.len(),
-            );
-        }
-
-        for (id, actor_id) in expired {
-            if let Some(state) = self.actor_states.get_mut(&id) {
-                state.stop_initiated = true;
-            }
-            self.stop_actor_by_id(&actor_id, "orphaned");
-        }
-
-        // Reschedule.
-        cx.post_after(cx, SelfCheck::default(), duration);
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use hyperactor::ActorAddr;
     use hyperactor::ActorRef;
 
     use super::*;
@@ -1379,24 +752,20 @@ mod tests {
         let client = proc.client("client");
         let agent: ActorRef<ProcAgent> =
             ActorRef::attest(proc.proc_addr().actor_addr(PROC_AGENT_ACTOR_NAME));
-        let id = ResourceId::instance(Label::new("absent").unwrap());
-        let (reply, mut reply_rx) = client.open_port::<resource::State<ActorState>>();
+        let (reply, reply_rx) = client.open_once_port::<ConfigDumpResult>();
         agent.post(
             &client,
-            resource::GetState {
-                id: id.clone(),
-                reply: reply.bind(),
+            ConfigDump {
+                result: reply.bind(),
             },
         );
 
         let _agent = ProcAgent::boot_v1(proc.clone(), None).unwrap();
 
-        let state = tokio::time::timeout(Duration::from_secs(10), reply_rx.recv())
+        tokio::time::timeout(Duration::from_secs(10), reply_rx.recv())
             .await
             .expect("the agent should answer the message sent before boot")
             .unwrap();
-        assert_eq!(state.id, id);
-        assert_eq!(state.status, resource::Status::NotExist);
     }
     // Verifies that QueryChild(Addr::Proc) on a ProcAgent returns
     // a live IntrospectResult whose children reflect actors spawned
@@ -1631,183 +1000,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn test_stream_state_and_unsubscribe() {
-        use hyperactor::Proc;
-        use hyperactor::actor::ActorStatus;
-        use hyperactor::channel::ChannelTransport;
-
-        use crate::resource::CreateOrUpdateClient;
-        use crate::resource::GetStateClient;
-        use crate::resource::StopClient;
-        use crate::resource::StreamStateClient;
-
-        let proc = Proc::direct(ChannelTransport::Unix.any(), "test_proc".to_string()).unwrap();
-        let agent_handle = ProcAgent::boot_v1(proc.clone(), None).unwrap();
-        agent_handle
-            .status()
-            .wait_for(|s| matches!(s, ActorStatus::Idle))
-            .await
-            .unwrap();
-
-        let client = proc.client("client");
-        let agent_ref: ActorRef<ProcAgent> = agent_handle.bind();
-
-        // A missing actor has no `ActorState` payload, so the streamed message
-        // itself must retain the subscription rank.
-        let missing_name =
-            ResourceId::singleton(hyperactor::id::Label::new("missing-actor").unwrap());
-        let (missing_port, mut missing_rx) =
-            client.open_port::<resource::RankedState<ActorState>>();
-        agent_ref
-            .stream_state(
-                &client,
-                missing_name,
-                resource::Rank::new(6),
-                missing_port.bind(),
-            )
-            .await
-            .unwrap();
-        let missing = missing_rx.recv().await.expect("missing state reply");
-        assert_eq!(missing.rank.unwrap(), 6);
-        assert_eq!(missing.state.status, resource::Status::NotExist);
-        assert_eq!(missing.state.state, None);
-
-        let actor_type = hyperactor::actor::remote::Remote::collect()
-            .name_of::<ExtraActor>()
-            .unwrap()
-            .to_string();
-        let actor_params =
-            bincode::serde::encode_to_vec(&ExtraActor, bincode::config::legacy()).unwrap();
-        let actor_name = ResourceId::singleton(hyperactor::id::Label::new("test-actor").unwrap());
-
-        // 1. Spawn an actor via CreateOrUpdate.
-        agent_ref
-            .create_or_update(
-                &client,
-                actor_name.clone(),
-                resource::Rank::new(0),
-                ActorSpec {
-                    actor_type: actor_type.clone(),
-                    params_data: actor_params.clone(),
-                    actor_environment: ActorEnvironment::default(),
-                },
-            )
-            .await
-            .unwrap();
-
-        // 2. Subscribe to state updates.
-        let subscriber_rank = 7;
-        let (sub_port, mut sub_rx) = client.open_port::<resource::RankedState<ActorState>>();
-        agent_ref
-            .stream_state(
-                &client,
-                actor_name.clone(),
-                resource::Rank::new(subscriber_rank),
-                sub_port.bind(),
-            )
-            .await
-            .unwrap();
-
-        // 3. Should receive the initial state (Running).
-        let initial = sub_rx.recv().await.expect("subscriber channel error");
-        assert_eq!(initial.rank.unwrap(), subscriber_rank);
-        assert_eq!(initial.state.status, resource::Status::Running);
-        assert!(initial.state.state.is_some());
-
-        // 4. Send Stop — should receive Stopping.
-        agent_ref
-            .stop(&client, actor_name.clone(), "test".to_string())
-            .await
-            .unwrap();
-
-        let stopping = sub_rx.recv().await.expect("subscriber channel error");
-        assert_eq!(stopping.rank.unwrap(), subscriber_rank);
-        assert_eq!(stopping.state.status, resource::Status::Stopping);
-
-        // 5. Wait for the Stopped supervision event update.
-        let stopped = sub_rx.recv().await.expect("subscriber channel error");
-        assert_eq!(stopped.rank.unwrap(), subscriber_rank);
-        assert_eq!(stopped.state.status, resource::Status::Stopped);
-
-        // 6. Test implicit unsubscription via undeliverable.
-        let actor_name_2 =
-            ResourceId::singleton(hyperactor::id::Label::new("test-actor-2").unwrap());
-        agent_ref
-            .create_or_update(
-                &client,
-                actor_name_2.clone(),
-                resource::Rank::new(1),
-                ActorSpec {
-                    actor_type: actor_type.clone(),
-                    params_data: actor_params.clone(),
-                    actor_environment: ActorEnvironment::default(),
-                },
-            )
-            .await
-            .unwrap();
-
-        let (sub_port_2, mut sub_rx_2) = client.open_port::<resource::RankedState<ActorState>>();
-        agent_ref
-            .stream_state(
-                &client,
-                actor_name_2.clone(),
-                resource::Rank::new(8),
-                sub_port_2.bind(),
-            )
-            .await
-            .unwrap();
-
-        let initial_2 = sub_rx_2.recv().await.expect("subscriber 2 channel error");
-        assert_eq!(initial_2.rank.unwrap(), 8);
-        assert_eq!(initial_2.state.status, resource::Status::Running);
-
-        // Drop the receiver so the next send bounces as undeliverable.
-        drop(sub_rx_2);
-
-        // Stop the second actor — triggers notify_status_changed to the
-        // dead subscriber. ProcAgent should handle the undeliverable
-        // gracefully.
-        agent_ref
-            .stop(
-                &client,
-                actor_name_2.clone(),
-                "test unsubscribe".to_string(),
-            )
-            .await
-            .unwrap();
-
-        // Wait for actor_2 to reach terminal state via a new stream subscription.
-        let (sub_port_3, mut sub_rx_3) = client.open_port::<resource::RankedState<ActorState>>();
-        agent_ref
-            .stream_state(
-                &client,
-                actor_name_2.clone(),
-                resource::Rank::new(9),
-                sub_port_3.bind(),
-            )
-            .await
-            .unwrap();
-        loop {
-            let state = sub_rx_3.recv().await.expect("subscriber 3 channel error");
-            assert_eq!(state.rank.unwrap(), 9);
-            if state.state.status.is_terminating() {
-                break;
-            }
-        }
-
-        // Verify ProcAgent is still alive after the undeliverable was handled.
-        let state = agent_ref
-            .get_state(&client, actor_name_2.clone())
-            .await
-            .unwrap();
-        assert!(
-            state.status.is_terminating(),
-            "expected terminating status, got {:?}",
-            state.status,
-        );
-    }
-
     // ── PD-4/PD-5: live proc-agent queue pressure test ────────
 
     // A blocking actor for inducing queue pressure. Uses a shared
@@ -1941,44 +1133,5 @@ mod tests {
 
         // Unblock the actor.
         gate.notify_one();
-    }
-
-    hyperactor_config::attrs::declare_attrs! {
-        attr AENV_SPEC_TAG: u64;
-        attr AENV_SPEC_LABEL: String;
-    }
-
-    // AENV-3: the actor environment travels with `ActorSpec` through the same
-    // positional codec used for every remote spawn, and `ActorSpec` equality
-    // composes the environment's semantic (order-independent) equality rather
-    // than a raw-buffer comparison.
-    #[test]
-    fn actor_environment_serializes_in_actor_spec() {
-        let mut env = ActorEnvironment::default();
-        env.set(AENV_SPEC_TAG, 7u64).expect("insert tag");
-        env.set(AENV_SPEC_LABEL, "root".to_string())
-            .expect("insert label");
-
-        let spec = ActorSpec {
-            actor_type: "probe".to_string(),
-            params_data: vec![1, 2, 3],
-            actor_environment: env.clone(),
-        };
-
-        let bytes = bincode::serde::encode_to_vec(&spec, bincode::config::legacy()).unwrap();
-        let restored: ActorSpec =
-            bincode::serde::decode_from_slice(&bytes, bincode::config::legacy())
-                .map(|(v, _)| v)
-                .unwrap();
-
-        assert_eq!(restored.actor_environment.get(AENV_SPEC_TAG), Some(7u64));
-        assert_eq!(
-            restored.actor_environment.get(AENV_SPEC_LABEL),
-            Some("root".to_string())
-        );
-        assert_eq!(restored.actor_environment, env);
-        // Derived `ActorSpec` equality composes the semantic environment
-        // equality.
-        assert_eq!(restored, spec);
     }
 }

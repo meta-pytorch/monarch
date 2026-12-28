@@ -118,7 +118,6 @@ use std::collections::HashSet;
 use std::ops::Deref;
 use std::ops::DerefMut;
 use std::str::FromStr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use hyperactor::ActorId;
@@ -1140,22 +1139,11 @@ impl HostMeshRef {
         region: &Region,
         agents: Vec<ActorRef<HostAgent>>,
     ) -> crate::Result<ActorMeshRef<HostAgent>> {
-        let members = Arc::new(
-            agents
-                .into_iter()
-                .map(|agent| agent.actor_addr().clone())
-                .collect_mesh::<ValueMesh<_>>(region.clone())
-                .map_err(|error| crate::Error::ConfigurationError(error.into()))?,
-        );
-
-        Ok(ActorMeshRef::new_managed(
+        ActorMeshRef::try_new(
             ActorMeshId::singleton(Label::strip(host_agent::HOST_MESH_AGENT_ACTOR_NAME)),
-            // The host-agent mesh is not backed by a user proc mesh.
-            None,
             region.clone(),
-            None,
-            members,
-        ))
+            agents,
+        )
     }
 
     async fn cast_drain(
@@ -2266,9 +2254,9 @@ mod tests {
 
     use super::*;
     #[cfg(fbcode_build)]
-    use crate::Bootstrap;
+    use crate::ActorMesh;
     #[cfg(fbcode_build)]
-    use crate::DataActorMesh;
+    use crate::Bootstrap;
     #[cfg(fbcode_build)]
     use crate::bootstrap::MESH_TAIL_LOG_LINES;
     #[cfg(fbcode_build)]
@@ -2364,7 +2352,7 @@ mod tests {
             .await
             .unwrap();
 
-        let actor_mesh: DataActorMesh<testactor::TestActor> =
+        let actor_mesh: ActorMesh<testactor::TestActor> =
             proc_mesh.spawn(&testing::instance(), "test", &()).unwrap();
 
         testactor::assert_mesh_shape(actor_mesh.actor_mesh_ref()).await;
@@ -2572,7 +2560,7 @@ mod tests {
         assert_eq!(proc_ids.len(), 2);
         assert_eq!(unique_proc_ids.len(), proc_ids.len());
 
-        let actor_mesh: DataActorMesh<testactor::TestActor> =
+        let actor_mesh: ActorMesh<testactor::TestActor> =
             proc_mesh.spawn(instance, "test", &()).unwrap();
 
         let mut attrs_override = Attrs::new();

@@ -929,10 +929,11 @@ impl Actor for MeshControllerActor {
         // Workers and brokers are owned by this controller, which stops them
         // in `StopWorkers`, and their names are unique per controller
         // instance, so neither is a shared singleton service.
-        let workers: ActorMesh<WorkerActor> = self
-            .proc_mesh_ref
-            .spawn(this, &format!("tensor_engine_workers_{}", self.id), &param)?
-            .into();
+        let workers: ActorMesh<WorkerActor> = self.proc_mesh_ref.spawn(
+            this,
+            &format!("tensor_engine_workers_{}", self.id),
+            &param,
+        )?;
         workers.cast(this, AssignRankMessage::AssignRank())?;
 
         self.workers = Some(workers);
@@ -941,15 +942,12 @@ impl Actor for MeshControllerActor {
         // singleton id fixes only the name: unlike `spawn_service`, whose
         // services are owned by their proc and cannot be stopped by the
         // caller, `spawn_with_name` returns a mesh owned by this controller.
-        let brokers: ActorMesh<LocalStateBrokerActor> = self
-            .proc_mesh_ref
-            .spawn_with_name(
-                this,
-                ActorMeshId::singleton(Label::strip(&format!("tensor_engine_brokers_{}", self.id))),
-                &(),
-                None,
-            )?
-            .into();
+        let brokers: ActorMesh<LocalStateBrokerActor> = self.proc_mesh_ref.spawn_with_name(
+            this,
+            ActorMeshId::singleton(Label::strip(&format!("tensor_engine_brokers_{}", self.id))),
+            &(),
+            None,
+        )?;
         self.brokers = Some(brokers);
         Ok(())
     }
@@ -1052,23 +1050,13 @@ impl Handler<ClientToControllerMessage> for MeshControllerActor {
                 self.history.report_exit(port);
             }
             ClientToControllerMessage::StopWorkers { response_port } => {
-                let worker_stop_result = async {
-                    let workers = self.workers_mut();
-                    workers.stop(this, "client requested stop".to_string())?;
-                    workers.wait_for_terminal(this).await
-                }
-                .await;
-                let broker_stop_result = async {
-                    let brokers = self.brokers_mut();
-                    brokers.stop(this, "client requested stop".to_string())?;
-                    brokers.wait_for_terminal(this).await
-                }
-                .await;
-                if worker_stop_result.is_ok() && broker_stop_result.is_ok() {
-                    response_port.post(this, Ok(()));
-                } else {
-                    response_port.post(this, Err(format!("stopping mesh workers failed: tensor worker result: {:?}, broker result: {:?}", worker_stop_result, broker_stop_result)));
-                }
+                let workers = self.workers_mut();
+                workers.stop("client requested stop".to_string());
+                workers.wait_for_terminal(this).await;
+                let brokers = self.brokers_mut();
+                brokers.stop("client requested stop".to_string());
+                brokers.wait_for_terminal(this).await;
+                response_port.post(this, Ok(()));
             }
         }
         Ok(())

@@ -13,7 +13,6 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use hyperactor::Actor;
-use hyperactor::ActorAddr;
 use hyperactor::Context;
 use hyperactor::Endpoint as _;
 use hyperactor::Handler;
@@ -21,7 +20,6 @@ use hyperactor::Instance;
 use hyperactor::RemoteEndpoint as _;
 use hyperactor::actor::ActorError;
 use hyperactor::actor::ActorStatus;
-use hyperactor::actor::Referable;
 use hyperactor::actor::handle_delivery_failure_event;
 use hyperactor::actor::handle_undeliverable_message;
 use hyperactor::context;
@@ -47,22 +45,17 @@ use tokio::time::Duration;
 use typeuri::Named;
 
 use crate::ValueMesh;
-use crate::actor_mesh::ActorMeshRef;
 use crate::bootstrap::ProcStatus;
 use crate::casting::CAST_ACTOR_MESH_ID;
 use crate::casting::update_undeliverable_envelope_for_casting;
 use crate::host_mesh::host_agent::ProcState;
 use crate::mesh_id::ResourceId;
-use crate::proc_agent::ActorState;
 use crate::proc_agent::MESH_ORPHAN_TIMEOUT;
 use crate::proc_mesh::ProcMeshRef;
 use crate::resource;
 use crate::supervision::MeshFailure;
 use crate::supervision::ProcFailure;
 use crate::supervision::Unhealthy;
-
-/// Actor name for `ActorMeshController` when spawned as a named child.
-pub const ACTOR_MESH_CONTROLLER_NAME: &str = "actor_mesh_controller";
 
 declare_attrs! {
     /// Time between checks of actor states to create supervision events for
@@ -78,11 +71,6 @@ declare_attrs! {
     ))
     pub attr SUPERVISION_POLL_FREQUENCY: Duration = Duration::from_secs(10);
 }
-
-declare_static_counter!(
-    ACTOR_MESH_CONTROLLER_SUPERVISION_STALLS,
-    "actor.actor_mesh_controller.num_stalls"
-);
 
 declare_static_counter!(
     PROC_MESH_CONTROLLER_SUPERVISION_STALLS,
@@ -370,57 +358,6 @@ fn send_poll_failure(
     PollResult::StopMonitoring
 }
 
-fn actor_state_to_supervision_events(
-    state: resource::State<ActorState>,
-    expected_actor_id: Option<ActorAddr>,
-) -> Vec<ActorSupervisionEvent> {
-    // Prefer the payload's actor id; fall back to the controller's expected
-    // actor at this rank when the payload carries no `ActorState` (a missing or
-    // spawn-failed proc), so a failure is still attributed to the right actor.
-    let (actor_id, events) = match state.state {
-        Some(inner) => (Some(inner.actor_id), inner.supervision_events.clone()),
-        None => (expected_actor_id, vec![]),
-    };
-    if !events.is_empty() {
-        return events;
-    }
-    // No reported events: synthesize one for terminal/failed statuses. Without
-    // any actor identity there is nothing to attribute, so emit nothing.
-    let Some(actor_id) = actor_id else {
-        return vec![];
-    };
-    match state.status {
-        // Killed/stopped/missing/timeout: the actor may not report a Failed
-        // status or events, and can't tell us which rank it was.
-        resource::Status::NotExist | resource::Status::Stopped | resource::Status::Timeout(_) => {
-            vec![ActorSupervisionEvent::new(
-                actor_id,
-                None,
-                ActorStatus::Stopped(
-                    format!(
-                        "actor status is {}; actor may have been killed",
-                        state.status
-                    )
-                    .to_string(),
-                ),
-                None,
-            )]
-        }
-        // Failed with no reported event: synthesize one so the failure is not
-        // silently swallowed while health is updated.
-        resource::Status::Failed(ref reason) => {
-            vec![ActorSupervisionEvent::new(
-                actor_id,
-                None,
-                ActorStatus::generic_failure(reason.clone()),
-                None,
-            )]
-        }
-        // All other states are successful.
-        _ => vec![],
-    }
-}
-
 /// Map a process-level [`ProcStatus`] to an actor-level [`ActorStatus`].
 ///
 /// When the supervision poll discovers that a process is terminating, this
@@ -507,7 +444,7 @@ fn check_stall(expected_time: SystemTime, actor_id: &hyperactor::ActorId, counte
 
 /// Mesh-specific behavior required by the generic `ResourceController`.
 ///
-/// Each variant of resource mesh (actor, proc) implements this trait to
+/// Each variant of resource mesh implements this trait to
 /// provide the details that cannot be shared by the generic controller:
 /// the state type carried in `resource::State<_>`, how to query or stream
 /// that state from the underlying agents, how to stop the resources, and
@@ -580,10 +517,10 @@ pub trait Controlled: Clone + Debug + Send + Sync + 'static {
     fn cleanup_stop(&self, cx: &impl context::Actor, reason: String) -> anyhow::Result<()>;
 }
 
-/// Generic controller for a mesh of resources. Actor meshes instantiate this
-/// as `ActorMeshController<A> = ResourceController<ActorMeshControlPlane<A>>`.
-/// All shared behavior lives here; mesh-specific behavior is delegated through
-/// the `Controlled` trait.
+/// Generic controller for a mesh of resources. Proc meshes instantiate this
+/// as `ProcMeshController = ResourceController<ProcMeshRef>`. All shared
+/// behavior lives here; mesh-specific behavior is delegated through the
+/// `Controlled` trait.
 ///
 /// `resource::mesh::Spec<()>` and `resource::mesh::State<()>` (instead of
 /// `Spec<T::Spec>` / `State<T::StateInner>`) are used because the
@@ -621,54 +558,6 @@ pub struct ResourceController<T: Controlled> {
     /// stop event, so cleanup does not send another.
     stop_notified: bool,
 }
-
-/// Controller-side state for an actor mesh.
-///
-/// `ActorMeshRef` is moving toward being a self-contained, serializable mesh
-/// descriptor. The controller is the one place that needs both the actor mesh
-/// and its backing proc mesh: it streams actor state through proc agents and
-/// stops actors through the proc mesh control plane.
-pub struct ActorMeshControlPlane<A: Referable> {
-    actor_mesh: ActorMeshRef<A>,
-    proc_mesh: ProcMeshRef,
-}
-
-impl<A: Referable> ActorMeshControlPlane<A> {
-    #[cfg(test)]
-    pub(crate) fn new(actor_mesh: ActorMeshRef<A>, proc_mesh: ProcMeshRef) -> Self {
-        Self {
-            actor_mesh,
-            proc_mesh,
-        }
-    }
-}
-
-impl<A: Referable> Clone for ActorMeshControlPlane<A> {
-    fn clone(&self) -> Self {
-        Self {
-            actor_mesh: self.actor_mesh.clone(),
-            proc_mesh: self.proc_mesh.clone(),
-        }
-    }
-}
-
-impl<A: Referable> Debug for ActorMeshControlPlane<A> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ActorMeshControlPlane")
-            .field("actor_mesh", &self.actor_mesh)
-            .field("proc_mesh", &self.proc_mesh)
-            .finish()
-    }
-}
-
-impl<A: Referable> Named for ActorMeshControlPlane<A> {
-    fn typename() -> &'static str {
-        wirevalue::intern_typename!(Self, "hyperactor_mesh::ActorMeshControlPlane<{}>", A)
-    }
-}
-
-/// Controller for an actor mesh.
-pub type ActorMeshController<A> = ResourceController<ActorMeshControlPlane<A>>;
 
 impl<T: Controlled> ResourceController<T> {
     /// Create a new controller over the given mesh.
@@ -1141,333 +1030,6 @@ where
     }
 }
 
-/// `Controlled` implementation for an actor mesh.
-#[async_trait]
-impl<A: Referable> Controlled for ActorMeshControlPlane<A> {
-    type StateInner = ActorState;
-
-    fn stall_counter() -> &'static Counter<u64> {
-        &ACTOR_MESH_CONTROLLER_SUPERVISION_STALLS
-    }
-
-    fn id(&self) -> &ResourceId {
-        self.actor_mesh
-            .as_managed()
-            .expect("actor mesh control plane requires a managed mesh")
-            .id()
-            .resource_id()
-    }
-
-    fn region(&self) -> &ndslice::Region {
-        ndslice::view::Ranked::region(&self.actor_mesh)
-    }
-
-    fn subscribe_to_stream(
-        &self,
-        cx: &impl context::Actor,
-        subscriber: hyperactor::PortRef<resource::RankedState<ActorState>>,
-    ) -> anyhow::Result<()> {
-        self.proc_mesh.agent_mesh().cast(
-            cx,
-            resource::StreamState::<ActorState> {
-                id: self
-                    .actor_mesh
-                    .as_managed()
-                    .expect("actor mesh control plane requires a managed mesh")
-                    .id()
-                    .resource_id()
-                    .clone(),
-                subscriber_rank: resource::Rank::default(),
-                subscriber,
-            },
-        )?;
-        Ok(())
-    }
-
-    fn forward_wait_rank_status(
-        &self,
-        cx: &impl context::Actor,
-        msg: resource::WaitRankStatus,
-    ) -> anyhow::Result<()> {
-        self.proc_mesh.agent_mesh().cast(cx, msg)?;
-        Ok(())
-    }
-
-    async fn poll_states(
-        &self,
-        cx: &impl context::Actor,
-        supervision_display_name: &str,
-        health_state: &mut HealthState,
-    ) -> PollResult {
-        let mesh_name = Controlled::id(self);
-
-        // Actor-specific: first check if the proc mesh is dead before
-        // trying to query their agents.
-        let proc_states = self.proc_mesh.states(cx, None).await;
-        if let Err(e) = proc_states {
-            return send_poll_failure(
-                cx,
-                ActorSupervisionEvent::new(
-                    cx.instance().self_addr().clone(),
-                    None,
-                    ActorStatus::generic_failure(format!(
-                        "unable to query for proc states: {:?}",
-                        e
-                    )),
-                    None,
-                ),
-                mesh_name,
-                health_state,
-            );
-        }
-        if let Some(proc_states) = proc_states.unwrap() {
-            // Check if the proc mesh is still alive.
-            if let Some((point, state)) = proc_states.iter().find(|(point, state)| {
-                state.status.is_terminating()
-                    && health_state
-                        .statuses
-                        .get(point)
-                        .is_some_and(|(status, _)| !status.is_terminating())
-            }) {
-                // TODO: allow "actor supervision event" to be general, and
-                // make the proc failure the cause. It is a hack to try to determine
-                // the correct status based on process exit status.
-                let actor_status = proc_state_to_actor_status(state);
-                let stop_monitoring = actor_status.is_failed();
-                let display = crate::actor_display_name(supervision_display_name, &point);
-                let event = ActorSupervisionEvent::new(
-                    // Attribute this to the monitored actor, even if the underlying
-                    // cause is a proc_failure. We propagate the cause explicitly.
-                    self.actor_mesh
-                        .get(point.rank())
-                        .unwrap()
-                        .actor_addr()
-                        .clone(),
-                    Some(display),
-                    actor_status,
-                    None,
-                );
-                if stop_monitoring {
-                    if health_state.mark_rank_terminating(
-                        point.rank(),
-                        resource::Status::Failed(event.to_string()),
-                    ) {
-                        send_state_change(cx, point.rank(), event, mesh_name, false, health_state);
-                    }
-                    return PollResult::StopMonitoring;
-                } else {
-                    health_state.mark_rank_terminating(point.rank(), resource::Status::Stopped);
-                    send_state_change(cx, point.rank(), event, mesh_name, true, health_state);
-                    return PollResult::Processed { did_notify: true };
-                }
-            }
-        }
-
-        // Query resource states with keepalive.
-        let actor_states = self
-            .proc_mesh
-            .actor_states_with_keepalive(
-                cx,
-                self.actor_mesh
-                    .as_managed()
-                    .expect("actor mesh control plane requires a managed mesh")
-                    .id()
-                    .clone(),
-                compute_keepalive(),
-            )
-            .await;
-        match actor_states {
-            Err(e) => send_poll_failure(
-                cx,
-                ActorSupervisionEvent::new(
-                    cx.instance().self_addr().clone(),
-                    Some(supervision_display_name.to_string()),
-                    ActorStatus::generic_failure(format!(
-                        "unable to query for actor states: {:?}",
-                        e
-                    )),
-                    None,
-                ),
-                mesh_name,
-                health_state,
-            ),
-            Ok(states) => {
-                let did_notify =
-                    health_state.apply_updates_and_notify(&states, |point, state, health_state| {
-                        let expected_actor_id = self
-                            .actor_mesh
-                            .get(point.rank())
-                            .map(|r| r.actor_addr().clone());
-                        let events = actor_state_to_supervision_events(state, expected_actor_id);
-                        if events.is_empty() {
-                            return false;
-                        }
-                        // Notify at this update's current-view rank, not the
-                        // payload's historical `create_rank`.
-                        send_state_change(
-                            cx,
-                            point.rank(),
-                            events[0].clone(),
-                            mesh_name,
-                            false,
-                            health_state,
-                        );
-                        true
-                    });
-                PollResult::Processed { did_notify }
-            }
-        }
-    }
-
-    fn process_state(
-        &self,
-        cx: &impl context::Actor,
-        state: resource::RankedState<ActorState>,
-        health_state: &mut HealthState,
-    ) -> bool {
-        let resource::RankedState { rank, state } = state;
-        let rank = rank.unwrap();
-        let Ok(point) = Controlled::region(self).extent().point_of_rank(rank) else {
-            return false;
-        };
-        // The controller's expected actor at this rank, used as the fallback
-        // identity when the payload carries no `ActorState`.
-        let expected_actor_id = self.actor_mesh.get(rank).map(|r| r.actor_addr().clone());
-        let events = actor_state_to_supervision_events(state.clone(), expected_actor_id);
-
-        let changed = health_state.maybe_update(point, state.status, state.generation);
-
-        if changed && !events.is_empty() {
-            send_state_change(
-                cx,
-                rank,
-                events[0].clone(),
-                Controlled::id(self),
-                false,
-                health_state,
-            );
-            true
-        } else {
-            false
-        }
-    }
-
-    async fn handle_stop_request(
-        &self,
-        cx: &impl context::Actor,
-        _supervision_display_name: &str,
-        reason: String,
-        health_state: &mut HealthState,
-    ) -> anyhow::Result<()> {
-        let mesh_name = Controlled::id(self);
-        tracing::info!(
-            actor_id = %cx.instance().self_addr(),
-            actor_mesh = %mesh_name,
-            "forwarding stop request from ActorMeshController to proc mesh"
-        );
-
-        // Let the client know that the controller has stopped. Since the monitor
-        // is cancelled, it will not alert the owner or the subscribers.
-        // We use a placeholder rank to get an actor id, but really there should
-        // be a stop event for every rank in the mesh. Since every rank has the
-        // same owner, we assume the rank doesn't matter, and the owner can just
-        // assume the stop happened on all actors.
-        let rank = 0usize;
-        let event = ActorSupervisionEvent::new(
-            self.actor_mesh
-                .get(rank)
-                .expect("mesh must have at least one rank")
-                .actor_addr()
-                .clone(),
-            None,
-            ActorStatus::Stopped("ActorMeshController received explicit stop request".to_string()),
-            None,
-        );
-        let failure_message = MeshFailure {
-            actor_mesh_name: Some(mesh_name.to_string()),
-            event,
-            crashed_ranks: vec![],
-            // MFCA-1: controller-generated stop report.
-            reporting_controller: Some(cx.instance().self_addr().id().clone()),
-        };
-        health_state.unhealthy_event = Some(Unhealthy::StreamClosed(failure_message.clone()));
-        // We don't send a message to the owner on stops, because only the owner
-        // can request a stop. We just send to subscribers instead, as they did
-        // not request the stop themselves.
-        for subscriber in health_state.subscribers.iter() {
-            send_subscriber_message(cx, subscriber, failure_message.clone());
-        }
-
-        // max_rank and extent are only needed for the deprecated RankedValues.
-        // TODO: add cmp::Ord to Point for a max() impl.
-        let max_rank = health_state.statuses.keys().map(|p| p.rank()).max();
-        let extent = health_state
-            .statuses
-            .keys()
-            .next()
-            .map(|p| p.extent().clone());
-
-        // Cannot use "ActorMesh::stop" as it tries to message the controller.
-        let actor_mesh_id = self
-            .actor_mesh
-            .as_managed()
-            .expect("actor mesh control plane requires a managed mesh")
-            .id();
-        let result = async {
-            self.proc_mesh
-                .send_stop_actor_by_id(cx, actor_mesh_id, reason)?;
-            self.proc_mesh
-                .wait_actor_stopped_by_id(cx, actor_mesh_id)
-                .await
-        }
-        .await;
-
-        match result {
-            Ok(statuses) => {
-                // All stops successful, set actor status on health state.
-                for (rank, status) in statuses.iter() {
-                    health_state
-                        .statuses
-                        .entry(rank)
-                        .and_modify(move |s| *s = (status, u64::MAX));
-                }
-            }
-            Err(crate::Error::ActorStopError { statuses }) => {
-                if let Some(max_rank) = max_rank {
-                    let extent = extent.expect("no actors in mesh");
-                    for (rank, status) in statuses.materialized_iter(max_rank).enumerate() {
-                        *health_state
-                            .statuses
-                            .get_mut(&extent.point_of_rank(rank).expect("illegal rank"))
-                            .unwrap() = (status.clone(), u64::MAX);
-                    }
-                }
-            }
-            Err(e) => {
-                return Err(e.into());
-            }
-        }
-
-        tracing::info!(
-            actor_id = %cx.instance().self_addr(),
-            actor_mesh = %mesh_name,
-            "stopped mesh"
-        );
-        Ok(())
-    }
-
-    fn cleanup_stop(&self, cx: &impl context::Actor, reason: String) -> anyhow::Result<()> {
-        let actor_mesh_id = self
-            .actor_mesh
-            .as_managed()
-            .expect("actor mesh control plane requires a managed mesh")
-            .id();
-        self.proc_mesh
-            .send_stop_actor_by_id(cx, actor_mesh_id, reason)?;
-        Ok(())
-    }
-}
-
 /// Controller for a proc mesh.
 pub(crate) type ProcMeshController = ResourceController<ProcMeshRef>;
 
@@ -1711,8 +1273,6 @@ mod tests {
 
     use hyperactor::Actor;
     use hyperactor::ActorRef;
-    #[cfg(fbcode_build)]
-    use hyperactor::Endpoint as _;
     use hyperactor::PortHandle;
     use hyperactor::actor::ActorErrorKind;
     use hyperactor::actor::ActorStatus;
@@ -1730,34 +1290,25 @@ mod tests {
     use hyperactor::supervision::ActorSupervisionEvent;
     use hyperactor_config::Flattrs;
     use ndslice::Extent;
-    use ndslice::ViewExt;
     use ndslice::view::CollectMeshExt;
     use ndslice::view::Ranked;
 
     use super::ACTOR_MESH_SUBSCRIBER_MESSAGE;
-    #[cfg(fbcode_build)]
-    use super::ActorMeshControlPlane;
-    #[cfg(fbcode_build)]
-    use super::ActorMeshController;
     use super::HealthState;
     use super::PollResult;
     use super::ProcMeshController;
     use super::ResourceController;
     #[cfg(fbcode_build)]
     use super::SUPERVISION_POLL_FREQUENCY;
-    use super::actor_state_to_supervision_events;
     use super::proc_state_to_actor_status;
     use super::proc_status_to_actor_status;
     use super::send_heartbeat;
     use super::send_poll_failure;
     use super::send_state_change;
     use crate::ActorMesh;
-    use crate::DataActorMesh;
     use crate::ValueMesh;
     use crate::bootstrap::ProcStatus;
     use crate::casting::CAST_ACTOR_MESH_ID;
-    #[cfg(fbcode_build)]
-    use crate::host_mesh::GET_PROC_STATE_MAX_IDLE;
     #[cfg(fbcode_build)]
     use crate::host_mesh::PROC_SPAWN_MAX_IDLE;
     use crate::host_mesh::host_agent::ProcState;
@@ -1765,10 +1316,7 @@ mod tests {
     #[cfg(fbcode_build)]
     use crate::mesh_id::HostMeshId;
     use crate::mesh_id::ResourceId;
-    use crate::proc_agent::ActorState;
     use crate::proc_agent::MESH_ORPHAN_TIMEOUT;
-    #[cfg(fbcode_build)]
-    use crate::proc_mesh::GET_ACTOR_STATE_MAX_IDLE;
     use crate::resource;
     use crate::supervision::MeshFailure;
     use crate::supervision::ProcFailure;
@@ -2149,60 +1697,6 @@ mod tests {
         )
     }
 
-    #[test]
-    fn polled_actor_state_uses_current_view_point() {
-        let region: ndslice::Region = ndslice::extent!(gpus = 1).into();
-        let point = region.extent().point_of_rank(0).unwrap();
-        let actor_id = failed_event(0, "actor id").actor_id;
-        let states = vec![resource::State {
-            id: ResourceId::instance(Label::new("worker").unwrap()),
-            status: resource::Status::Running,
-            state: Some(ActorState {
-                actor_id,
-                create_rank: 9,
-                supervision_events: vec![],
-            }),
-            generation: 1,
-            timestamp: std::time::SystemTime::now(),
-        }]
-        .into_iter()
-        .collect_mesh::<crate::ValueMesh<_>>(region.clone())
-        .unwrap();
-        let mut health_state = HealthState::new(
-            vec![(point, resource::Status::Initializing)]
-                .into_iter()
-                .collect(),
-            None,
-        );
-        let mut observed_rank = None;
-
-        health_state.apply_updates_and_notify(&states, |point, state, _| {
-            observed_rank = Some(point.rank());
-            assert_eq!(state.state.unwrap().create_rank, 9);
-            true
-        });
-
-        assert_eq!(observed_rank, Some(0));
-    }
-
-    #[test]
-    fn failed_actor_state_without_payload_uses_expected_actor() {
-        let actor_id = failed_event(4, "actor id").actor_id;
-        let state = resource::State {
-            id: ResourceId::instance(Label::new("worker").unwrap()),
-            status: resource::Status::Failed("spawn failed".to_string()),
-            state: None,
-            generation: 1,
-            timestamp: std::time::SystemTime::now(),
-        };
-
-        let events = actor_state_to_supervision_events(state, Some(actor_id.clone()));
-
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].actor_id, actor_id);
-        assert!(matches!(events[0].actor_status, ActorStatus::Failed(_)));
-    }
-
     /// Wraps a host mesh's shutdown guard and the spawned host child
     /// processes so tests can simulate an unclean host crash by killing
     /// the children directly rather than asking an in-mesh actor to
@@ -2237,82 +1731,6 @@ mod tests {
     impl std::ops::DerefMut for TestHostMesh {
         fn deref_mut(&mut self) -> &mut Self::Target {
             &mut self.guard
-        }
-    }
-
-    /// Verify that actors spawned without a controller are cleaned up
-    /// when their keepalive expiry lapses. We:
-    ///   1. Enable the orphan timeout on the `ProcMeshAgent`.
-    ///   2. Spawn a controllerless service (no `ActorMeshController`).
-    ///   3. Send a single keepalive with a short expiry time.
-    ///   4. Wait for the expiry to pass and `SelfCheck` to fire.
-    ///   5. Assert that the actors are now stopped.
-    #[tokio::test]
-    async fn test_orphaned_actors_are_cleaned_up() {
-        let config = hyperactor_config::global::lock();
-        // Short orphan timeout so SelfCheck fires frequently.
-        let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(1)));
-
-        let instance = testing::instance();
-        let host_mesh = local_host_mesh(2).await;
-        let proc_mesh = host_mesh
-            .spawn(instance, "test", Extent::unity(), None, None)
-            .await
-            .unwrap();
-
-        // Spawn a controllerless service so no controller is created. This
-        // lets us control keepalive messages directly without the controller
-        // interfering.
-        let actor_mesh: ActorMesh<testactor::TestActor> =
-            testing::spawn_actor_mesh(instance, &proc_mesh, "orphan_test", &())
-                .await
-                .unwrap();
-        let actor_name = actor_mesh.id().clone();
-        assert!(
-            actor_mesh.deref().extent().num_ranks() > 0,
-            "should have spawned at least one actor"
-        );
-
-        // Send a keepalive with a short expiry. This is what the
-        // ActorMeshController would normally do on each supervision poll.
-        let states = proc_mesh
-            .actor_states_with_keepalive(
-                instance,
-                actor_name.clone(),
-                Some(std::time::SystemTime::now() + Duration::from_secs(2)),
-            )
-            .await
-            .unwrap();
-        // All actors should be running right now.
-        for state in states.values() {
-            assert_eq!(
-                state.status,
-                resource::Status::Running,
-                "actor should be running before expiry"
-            );
-        }
-
-        // Poll until all actors are stopped, rather than sleeping a
-        // fixed duration. The expiry is 2s and SelfCheck fires every 1s,
-        // so this should converge quickly, but we allow a generous timeout
-        // for slow CI environments.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let states = proc_mesh
-                .actor_states(instance, actor_name.clone())
-                .await
-                .unwrap();
-            if states
-                .values()
-                .all(|s| s.status == resource::Status::Stopped)
-            {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for actors to be stopped after keepalive expiry"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 
@@ -2411,7 +1829,7 @@ mod tests {
             instance.open_port::<ActorSupervisionEvent>();
         let supervisor = supervision_port.bind();
 
-        let _wrapper_mesh: DataActorMesh<testactor::WrapperActor> = controller_proc_mesh
+        let _wrapper_mesh: ActorMesh<testactor::WrapperActor> = controller_proc_mesh
             .spawn(
                 instance,
                 "wrapper",
@@ -2425,7 +1843,7 @@ mod tests {
 
         // Arm managed keepalives or establish the remote supervision link.
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let child_ref = crate::ActorMeshRef::<testactor::TestActor>::try_new_data(
+        let child_ref = crate::ActorMeshRef::<testactor::TestActor>::try_new(
             child_name.clone(),
             actor_proc_mesh.region().clone(),
             actor_proc_mesh
@@ -2477,178 +1895,6 @@ mod tests {
             matches!(status, ActorStatus::Stopped(ref msg) if msg.contains("cleanly")),
             "expected Stopped, got {:?}",
             status
-        );
-    }
-
-    #[tokio::test]
-    #[cfg(fbcode_build)]
-    async fn test_actor_owner_notified_on_host_crash() {
-        assert_host_exit_supervision(true).await;
-    }
-
-    #[tokio::test]
-    #[cfg(fbcode_build)]
-    async fn test_actor_owner_not_notified_on_host_shutdown() {
-        assert_host_exit_supervision(false).await;
-    }
-
-    #[tokio::test]
-    #[cfg(fbcode_build)]
-    async fn test_stopped_rank_does_not_hide_active_rank_host_loss() {
-        let config = hyperactor_config::global::lock();
-        let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, None);
-        let _idle = config.override_key(GET_PROC_STATE_MAX_IDLE, Duration::from_secs(1));
-        let _actor_idle = config.override_key(GET_ACTOR_STATE_MAX_IDLE, Duration::from_secs(1));
-        let _spawn = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(60));
-
-        let instance = testing::instance();
-        let mut hosts = host_mesh_with_config(2).await;
-        let procs = hosts
-            .spawn(instance, "workers", Extent::unity(), None, None)
-            .await
-            .unwrap();
-        let child = testing::spawn_actor_mesh::<testactor::TestActor>(
-            instance,
-            &procs,
-            "stopped_and_active",
-            &(),
-        )
-        .await
-        .unwrap();
-        let (owner, mut owner_rx) = instance.open_port::<MeshFailure>();
-        let mut controller: ActorMeshController<testactor::TestActor> = ResourceController::new(
-            ActorMeshControlPlane::new(child.deref().clone(), procs.deref().clone()),
-            None,
-            Some(owner.bind()),
-            crate::StatusMesh::from_single(child.region().clone(), resource::Status::Running),
-        );
-        let controller_instance = instance
-            .proc()
-            .actor_instance::<ActorMeshController<testactor::TestActor>>("manual_poll_controller")
-            .unwrap();
-        let cx = &controller_instance.instance;
-        child.get(0).unwrap().post(
-            instance,
-            testactor::CauseSupervisionEvent {
-                kind: testactor::SupervisionEventType::ProcessExit(0),
-                send_to_children: false,
-            },
-        );
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let states = procs.states(instance, None).await.unwrap().unwrap();
-                if states.get(0).unwrap().status == resource::Status::Stopped {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("rank 0 must exit cleanly while its host remains reachable");
-
-        let display = "stopped_and_active".to_string();
-        let result = super::Controlled::poll_states(
-            &controller.mesh,
-            cx,
-            &display,
-            &mut controller.health_state,
-        )
-        .await;
-        assert!(matches!(result, PollResult::Processed { did_notify: true }));
-        assert!(!controller.health_state.all_terminating());
-        assert_eq!(owner_rx.try_recv().unwrap(), None);
-
-        hosts.children[0].start_kill().unwrap();
-        hosts.children[0].wait().await.unwrap();
-        let result = super::Controlled::poll_states(
-            &controller.mesh,
-            cx,
-            &display,
-            &mut controller.health_state,
-        )
-        .await;
-        assert!(matches!(
-            result,
-            PollResult::Processed { did_notify: false }
-        ));
-        assert!(!controller.health_state.all_terminating());
-        assert_eq!(owner_rx.try_recv().unwrap(), None);
-
-        hosts.children[1].start_kill().unwrap();
-        hosts.children[1].wait().await.unwrap();
-        let result = super::Controlled::poll_states(
-            &controller.mesh,
-            cx,
-            &display,
-            &mut controller.health_state,
-        )
-        .await;
-        assert!(matches!(result, PollResult::StopMonitoring));
-        let failure = owner_rx.recv().await.unwrap();
-        assert_eq!(failure.actor_mesh_name, Some(display));
-        assert_eq!(failure.crashed_ranks, vec![1]);
-        assert_eq!(failure.event.actor_id, *child.get(1).unwrap().actor_addr());
-        assert!(failure.event.is_error());
-    }
-
-    #[cfg(fbcode_build)]
-    async fn assert_host_exit_supervision(crash: bool) {
-        let config = hyperactor_config::global::lock();
-        let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, None);
-        let _poll = config.override_key(SUPERVISION_POLL_FREQUENCY, Duration::from_secs(1));
-        let _idle = config.override_key(GET_PROC_STATE_MAX_IDLE, Duration::from_secs(1));
-        let _actor_idle = config.override_key(GET_ACTOR_STATE_MAX_IDLE, Duration::from_secs(1));
-        let _spawn = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(60));
-
-        let instance = testing::instance();
-        let mut worker_hosts = host_mesh_with_config(1).await;
-        let workers = worker_hosts
-            .spawn(instance, "workers", Extent::unity(), None, None)
-            .await
-            .unwrap();
-        let (supervision_port, mut supervision_rx) = instance.open_port::<MeshFailure>();
-        let child = testing::spawn_actor_mesh::<testactor::TestActor>(
-            instance,
-            &workers,
-            "host_crash_child",
-            &(),
-        )
-        .await
-        .unwrap();
-        let controller: ActorMeshController<testactor::TestActor> = ResourceController::new(
-            ActorMeshControlPlane::new(child.deref().clone(), workers.deref().clone()),
-            None,
-            Some(supervision_port.bind()),
-            crate::StatusMesh::from_single(child.region().clone(), resource::Status::Running),
-        );
-        let controller = instance.spawn_with_label("host_exit_controller", controller);
-
-        if crash {
-            worker_hosts.kill_hosts().await;
-        } else {
-            worker_hosts.shutdown(instance).await.unwrap();
-            worker_hosts.kill_hosts().await;
-        }
-
-        let timeout = Duration::from_secs(if crash { 10 } else { 3 });
-        let failure = tokio::time::timeout(timeout, supervision_rx.recv()).await;
-        controller.stop("test complete").unwrap();
-        if !crash {
-            assert!(
-                failure.is_err(),
-                "host shutdown must not notify the owner: {failure:?}"
-            );
-            return;
-        }
-        let failure = failure
-            .expect("host loss must reach the owner without calls to the child")
-            .unwrap();
-        assert_eq!(failure.actor_mesh_name, Some(child.id().to_string()));
-        assert_eq!(failure.crashed_ranks, vec![0]);
-        assert!(failure.event.is_error());
-        assert!(
-            failure.event.to_string().contains("host unreachable"),
-            "{failure:?}"
         );
     }
 
@@ -2895,7 +2141,7 @@ mod tests {
         super::check_stall(
             expected_time,
             &actor_id,
-            &super::ACTOR_MESH_CONTROLLER_SUPERVISION_STALLS,
+            &super::PROC_MESH_CONTROLLER_SUPERVISION_STALLS,
         );
 
         // The reported lateness is `now - expected_time` (~5 poll intervals),

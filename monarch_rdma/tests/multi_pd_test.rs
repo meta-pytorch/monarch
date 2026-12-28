@@ -10,8 +10,8 @@
 //! on different RDMA NICs. Requires 8 GPUs and a multi-NIC RoCEv2 fabric;
 //! skips at runtime when these are unavailable.
 
+use hyperactor_mesh::ActorMesh;
 use hyperactor_mesh::ActorMeshRef;
-use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::context;
 use hyperactor_mesh::host_mesh::HostMesh;
 use monarch_rdma::IbvConfig;
@@ -119,13 +119,13 @@ async fn test_multi_pd_segment_registration() -> Result<(), anyhow::Error> {
     let rdma_ref = rdma.values().next().unwrap().clone();
 
     // Both senders on the same proc, sharing the RDMA manager.
-    let sender_a_mesh: DataActorMesh<SenderActor> =
+    let sender_a_mesh: ActorMesh<SenderActor> =
         sender_proc.spawn(instance, "sender_a", &device_a)?;
-    let sender_b_mesh: DataActorMesh<SenderActor> =
+    let sender_b_mesh: ActorMesh<SenderActor> =
         sender_proc.spawn(instance, "sender_b", &device_b)?;
-    let receiver_a_mesh: DataActorMesh<ReceiverActor> =
+    let receiver_a_mesh: ActorMesh<ReceiverActor> =
         receiver_a_proc.spawn(instance, "receiver_a", &())?;
-    let receiver_b_mesh: DataActorMesh<ReceiverActor> =
+    let receiver_b_mesh: ActorMesh<ReceiverActor> =
         receiver_b_proc.spawn(instance, "receiver_b", &())?;
 
     let sender_a = sender_a_mesh.values().next().unwrap().clone();

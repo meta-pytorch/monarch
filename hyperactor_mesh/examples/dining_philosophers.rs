@@ -23,8 +23,8 @@ use hyperactor::Handler;
 use hyperactor::Instance;
 use hyperactor::RemoteSpawn;
 use hyperactor::context;
+use hyperactor_mesh::ActorMesh;
 use hyperactor_mesh::ActorMeshRef;
-use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::casting::CastInfo;
 use hyperactor_mesh::context;
 use hyperactor_mesh::host_mesh::HostMesh;
@@ -287,7 +287,7 @@ async fn main() -> Result<ExitCode> {
         .await?;
 
     let params = PhilosopherActorParams { size: group_size };
-    let actor_mesh: DataActorMesh<PhilosopherActor> =
+    let actor_mesh: ActorMesh<PhilosopherActor> =
         proc_mesh.spawn(&instance, "philosopher", &params)?;
     let (dining_message_handle, mut dining_message_rx) = instance.open_port();
     actor_mesh

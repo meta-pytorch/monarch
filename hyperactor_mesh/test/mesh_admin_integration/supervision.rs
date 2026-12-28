@@ -109,10 +109,8 @@ async fn check_supervision(fixture: &WorkloadFixture) {
             || tree.contains("\n├── local")
             || tree.contains("\nlocal  ->");
         let has_sieve_actor = tree.contains("sieve[");
-        let has_sieve_controller = tree.contains("actor_mesh_controller_sieve-")
-            || tree.contains("actor_mesh_controller_sieve[");
         let has_supervisor = tree.contains("── supervisor[");
-        if has_local_proc && has_sieve_actor && (has_sieve_controller || has_supervisor) {
+        if has_local_proc && has_sieve_actor && has_supervisor {
             return;
         }
         last_tree = Some(tree);

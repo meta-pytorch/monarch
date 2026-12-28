@@ -20,8 +20,8 @@ use futures::future::FutureExt;
 use futures::future::Shared;
 use hyperactor::Instance;
 use hyperactor::supervision::ActorSupervisionEvent;
+use hyperactor_mesh::actor_mesh::ActorMesh;
 use hyperactor_mesh::actor_mesh::ActorMeshRef;
-use hyperactor_mesh::actor_mesh::DataActorMesh;
 use monarch_types::py_global;
 use monarch_types::py_module_add_function;
 use ndslice::view::Ranked;
@@ -646,7 +646,7 @@ impl SupervisableActorMesh for AsyncActorMesh {
     from_py_object
 )]
 pub(crate) struct PyActorMesh {
-    mesh: DataActorMesh<PythonActor>,
+    mesh: ActorMesh<PythonActor>,
     /// `mesh` as an [`ActorMeshRef`], for the ref-based protocol surface.
     mesh_ref: ActorMeshRef<PythonActor>,
     /// The instance that spawned the mesh, used to wait for it to start.
@@ -677,7 +677,7 @@ pub(crate) enum PythonActorMeshImpl {
 impl PythonActorMeshImpl {
     /// Get a new owned [`PythonActorMeshImpl`].
     pub(crate) fn new_owned(
-        inner: DataActorMesh<PythonActor>,
+        inner: ActorMesh<PythonActor>,
         instance: Instance<PythonActor>,
     ) -> Self {
         PythonActorMeshImpl::Owned(PyActorMesh {
@@ -703,16 +703,13 @@ impl PythonActorMeshImpl {
 #[async_trait]
 impl Supervisable for PythonActorMeshImpl {
     async fn supervision_event(&self, instance: &Instance<PythonActor>) -> Option<PyErr> {
-        let mesh = self.mesh_ref();
-        match mesh.next_supervision_event(instance).await {
-            Ok(supervision_failure) => Some(
-                monarch_with_gil(GilSite::Supervise, |py| {
-                    SupervisionError::new_err_from(py, supervision_failure)
-                })
-                .await,
-            ),
-            Err(e) => Some(PyValueError::new_err(e.to_string())),
-        }
+        let failure = self.mesh_ref().next_supervision_event(instance).await;
+        Some(
+            monarch_with_gil(GilSite::Supervise, |py| {
+                SupervisionError::new_err_from(py, failure)
+            })
+            .await,
+        )
     }
 }
 
@@ -855,15 +852,10 @@ impl ActorMeshProtocol for ActorMeshRef<PythonActor> {
                 message,
             )
             .map_err(cast_error_to_py_error),
-            AllOrChoose::Choose => match self {
-                ActorMeshRef::Managed(mesh) => mesh
-                    .cast_choose_with_headers(instance, &caller_headers, message)
-                    .map_err(cast_error_to_py_error),
-                ActorMeshRef::Data(mesh) => {
-                    mesh.cast_choose_with_headers(instance, caller_headers, message);
-                    Ok(())
-                }
-            },
+            AllOrChoose::Choose => {
+                self.cast_choose_with_headers(instance, caller_headers, message);
+                Ok(())
+            }
         }
     }
 
@@ -1040,9 +1032,7 @@ mod tests {
     use hyperactor::channel::ChannelAddr;
     use hyperactor::id::Label;
     use hyperactor::id::Uid;
-    use hyperactor_mesh::host_mesh::HostMeshRef;
     use hyperactor_mesh::mesh_id::ActorMeshId;
-    use hyperactor_mesh::mesh_id::HostMeshId;
     use ndslice::extent;
     use pyo3::PyTypeInfo;
     use pyo3::types::PyDict;
@@ -1059,67 +1049,9 @@ mod tests {
         ActorMeshId::instance(Label::new("mesh_name_fixture").expect("test label should be valid"))
     }
 
-    /// A managed `ActorMeshRef<PythonActor>` carrying `id`, obtained through the
-    /// public deserializer.
-    ///
-    /// `ActorMeshRef::new_managed` is not public outside `hyperactor_mesh`.
-    /// Starting a real mesh merely to obtain this value would introduce runtime
-    /// resources, so this fixture instead uses the public serde representation.
-    /// `HostMeshRef::from_hosts` is a synchronous constructor whose embedded
-    /// host-agent mesh is managed with no controller. The actor type occurs in
-    /// the managed wire form only in that absent controller field, which makes
-    /// the serialized value safe to decode as `ActorMeshRef<PythonActor>`. No
-    /// host is contacted and the local address is never connected.
-    ///
-    /// `ActorMeshRefRepr::Managed` is externally tagged and serializes as the
-    /// four-element tuple `(id, proc_mesh_id, controller, cast_domain)`. The
-    /// `HostMeshRef` constructor supplies a valid value for every element, but
-    /// always uses the fixed `host_agent` id. The fixture replaces tuple element
-    /// zero only; otherwise a name implementation incorrectly hard-coded to
-    /// `host_agent` would satisfy the test.
-    ///
-    /// The field lookup, variant lookup, and arity assertion below deliberately
-    /// make this dependency on the wire format explicit. A field, tag, or tuple
-    /// layout change fails before mutation, and the post-decode assertion proves
-    /// that the public deserializer retained the caller-selected id.
-    fn managed_mesh_ref(id: &ActorMeshId) -> ActorMeshRef<PythonActor> {
-        let host_mesh = HostMeshRef::from_hosts(
-            HostMeshId::singleton(Label::strip("managed_name_fixture")),
-            vec![hyperactor::ProcAddr::instance(
-                ChannelAddr::Local(1),
-                "service",
-            )],
-        );
-        let mut wire = serde_json::to_value(&host_mesh).expect("HostMeshRef should serialize");
-        let payload = wire
-            .get_mut("host_agent_mesh")
-            .and_then(|mesh| mesh.get_mut("Managed"))
-            .and_then(serde_json::Value::as_array_mut)
-            .expect("the host agent mesh should encode as the managed variant");
-        assert_eq!(
-            payload.len(),
-            4,
-            "the managed payload should be the (id, proc mesh, controller, cast domain) tuple"
-        );
-        payload[0] = serde_json::to_value(id).expect("ActorMeshId should serialize");
-
-        let mesh_ref: ActorMeshRef<PythonActor> =
-            serde_json::from_value(wire["host_agent_mesh"].clone())
-                .expect("the host agent mesh should decode as an ActorMeshRef");
-        assert_eq!(
-            mesh_ref
-                .as_managed()
-                .expect("the fixture must decode as the managed variant")
-                .id(),
-            id,
-            "the fixture must carry the caller-selected id, not the constructor default"
-        );
-        mesh_ref
-    }
-
-    /// A one-rank data `ActorMeshRef<PythonActor>` carrying `id`. Its single
+    /// A one-rank `ActorMeshRef<PythonActor>` carrying `id`. Its single
     /// member is never messaged.
-    fn data_mesh_ref(id: &ActorMeshId) -> ActorMeshRef<PythonActor> {
+    fn test_mesh_ref(id: &ActorMeshId) -> ActorMeshRef<PythonActor> {
         let proc_addr = ProcAddr::new(
             ProcId::new(
                 Uid::Instance(1, None),
@@ -1128,7 +1060,7 @@ mod tests {
             ChannelAddr::Local(1).into(),
         );
         let member: ActorRef<PythonActor> = ActorRef::attest(proc_addr.actor_addr("member"));
-        ActorMeshRef::try_new_data(id.clone(), extent!(members = 1).into(), vec![member])
+        ActorMeshRef::try_new(id.clone(), extent!(members = 1).into(), vec![member])
             .expect("a one-rank data mesh should be valid")
     }
 
@@ -1139,7 +1071,7 @@ mod tests {
             .expect("the name future should resolve")
     }
 
-    // Both managed name wrappers yield the mesh id, and discarding a wrapper
+    // Both name wrappers yield the mesh id, and discarding a wrapper
     // consumes nothing: a later wrapper reports the same id.
     //
     // What these assertions establish and what they do not. They prove the
@@ -1150,10 +1082,10 @@ mod tests {
     // both bodies compute the string and return a ready Rust future. The
     // Python binding converts the result separately through `PyHandle::spawn`.
     #[test]
-    fn discarded_managed_name_wrappers_leave_exact_name_repeatable() {
+    fn discarded_name_wrappers_leave_exact_name_repeatable() {
         pyo3::Python::initialize();
         let id = fixture_mesh_id();
-        let mesh_ref = managed_mesh_ref(&id);
+        let mesh_ref = test_mesh_ref(&id);
         let mesh_impl = PythonActorMeshImpl::new_ref(mesh_ref.clone());
         let expected = id.to_string();
 
@@ -1176,12 +1108,12 @@ mod tests {
         );
     }
 
-    // Both data name wrappers yield the mesh id, as on the managed path.
+    // Both name wrappers yield the mesh id.
     #[test]
-    fn data_name_wrappers_report_mesh_id() {
+    fn name_wrappers_report_mesh_id() {
         pyo3::Python::initialize();
         let id = fixture_mesh_id();
-        let mesh_ref = data_mesh_ref(&id);
+        let mesh_ref = test_mesh_ref(&id);
         let mesh_impl = PythonActorMeshImpl::new_ref(mesh_ref.clone());
         let expected = id.to_string();
 
@@ -1221,7 +1153,7 @@ mod tests {
     fn default_initialized_wrappers_return_none_and_leave_mesh_usable() {
         pyo3::Python::initialize();
         let id = fixture_mesh_id();
-        let mesh_ref = managed_mesh_ref(&id);
+        let mesh_ref = test_mesh_ref(&id);
         let mesh_impl = PythonActorMeshImpl::new_ref(mesh_ref.clone());
 
         drop(<ActorMeshRef<PythonActor> as ActorMeshProtocol>::initialized(&mesh_ref));
@@ -1396,7 +1328,7 @@ mod tests {
         ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
             // Reached by the bare-pickle test after the native blocking wait
             // resolves to this implementation. Deliberately not production's
-            // `self.mesh_ref().__reduce__(py)`, which would need a managed ref
+            // `self.mesh_ref().__reduce__(py)`, which would need a real ref
             // and exercise bincode to no purpose here.
             let ctor = py.get_type::<pyo3::types::PyString>().into_any();
             let args = PyTuple::new(py, [CONTROLLED_MARKER])?;
@@ -1848,8 +1780,8 @@ mod tests {
     #[tokio::test]
     async fn reserved_actor_fills_are_polled_concurrently_and_keep_their_slots() {
         pyo3::Python::initialize();
-        let first_ref = managed_mesh_ref(&fixture_mesh_id());
-        let second_ref = data_mesh_ref(&fixture_mesh_id());
+        let first_ref = test_mesh_ref(&fixture_mesh_id());
+        let second_ref = test_mesh_ref(&fixture_mesh_id());
         let (release, waiting) = tokio::sync::oneshot::channel();
         let first_result = first_ref.clone();
         let second_result = second_ref.clone();
@@ -2656,7 +2588,7 @@ mod tests {
         pyo3::Python::initialize();
         // Built outside the assertion boundary, so a fixture failure cannot
         // satisfy the rejection assertion below.
-        let mesh_impl = PythonActorMeshImpl::new_ref(data_mesh_ref(&fixture_mesh_id()));
+        let mesh_impl = PythonActorMeshImpl::new_ref(test_mesh_ref(&fixture_mesh_id()));
         let instance = isolated_py_instance("ref_stop_characterization_client");
 
         let rejected = <PythonActorMeshImpl as ActorMeshProtocol>::stop(
@@ -2692,7 +2624,7 @@ mod tests {
             .ready_mesh_ref()
             .expect_err("a mesh still being created has no reference");
 
-        let created_ref = managed_mesh_ref(&fixture_mesh_id());
+        let created_ref = test_mesh_ref(&fixture_mesh_id());
         let created_result = created_ref.clone();
         let created = AsyncActorMesh::new(
             queue.clone(),
