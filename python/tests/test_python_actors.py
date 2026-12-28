@@ -81,7 +81,7 @@ from monarch.actor import (
     endpoint,
     ProcMesh,
 )
-from monarch.config import configure, configured, parametrize_config
+from monarch.config import configure, configured
 from monarch.tools.config import Config
 from monarch.tools.config.workspace import Workspace
 from scoped_state import scoped_state
@@ -2722,7 +2722,6 @@ class ActorWithSlowCleanup(Actor):
         self.counter.incr.call_one().get()
 
 
-@parametrize_config(use_direct_spawn={False, True})
 @isolate_in_subprocess
 def test_proc_stop_runs_actor_cleanup() -> None:
     procs = this_host().spawn_procs(per_host={"gpus": 1})
@@ -2867,7 +2866,6 @@ class MeshHolderActor(Actor):
         return "holder ready"
 
 
-@parametrize_config(use_direct_spawn={True})
 @pytest.mark.timeout(60)
 async def test_actor_mesh_initialized_only_waits_for_routability() -> None:
     pm = this_host().spawn_procs(per_host={"gpus": 1})
@@ -2881,6 +2879,80 @@ async def test_actor_mesh_initialized_only_waits_for_routability() -> None:
     assert await holder.ping.call_one() == "holder ready"
     assert await actor.ping.call_one() == "pong"
     await pm.stop()
+
+
+class InitOrderingActor(Actor):
+    def __init__(self, events: Port[str]):
+        self.events = events
+        time.sleep(0.2)
+        self.events.send("init")
+
+    @endpoint
+    async def note(self, value: str) -> None:
+        self.events.send(value)
+
+
+@pytest.mark.timeout(30)
+async def test_broadcast_before_init_preserves_order() -> None:
+    pm = this_host().spawn_procs(per_host={"gpus": 1})
+    send, recv = Channel[str].open()
+    actor = pm.spawn("init_order", InitOrderingActor, send)
+    actor.note.broadcast("first")
+    actor.note.broadcast("second")
+    assert [await recv.recv() for _ in range(3)] == ["init", "first", "second"]
+    await pm.stop()
+
+
+class SliceRankActor(Actor):
+    def __init__(self):
+        self.spawn_rank = current_rank()["gpus"]
+
+    @endpoint
+    async def rank(self) -> int:
+        return self.spawn_rank
+
+
+class SliceHolderActor(Actor):
+    def __init__(self, slices: list[SliceRankActor]):
+        self.slices = slices
+
+    @endpoint
+    async def ranks(self) -> list[int]:
+        return [await worker.rank.call_one() for worker in self.slices]
+
+
+@pytest.mark.timeout(30)
+async def test_data_mesh_slices_as_constructor_arguments() -> None:
+    workers_pm = this_host().spawn_procs(per_host={"gpus": 2})
+    controller_pm = this_host().spawn_procs()
+    workers = workers_pm.spawn("slice_workers", SliceRankActor)
+    holder = controller_pm.spawn(
+        "slice_holder",
+        SliceHolderActor,
+        [workers.slice(gpus=0), workers.slice(gpus=1)],
+    )
+    assert await holder.ranks.call_one() == [0, 1]
+    await controller_pm.stop()
+    await workers_pm.stop()
+
+
+@pytest.mark.timeout(30)
+async def test_data_mesh_slice_stop_and_repeated_owner_stop() -> None:
+    with unittest.mock.patch(
+        "monarch.actor.unhandled_fault_hook", lambda failure: None
+    ):
+        pm = this_host().spawn_procs(per_host={"gpus": 2})
+        workers = pm.spawn("stop_workers", SliceRankActor)
+        selected = workers.slice(gpus=0)
+        assert await selected.rank.call_one() == 0
+        with pytest.raises(NotImplementedError):
+            await cast(ActorMesh, selected).stop()
+        await cast(ActorMesh, workers).stop()
+        await cast(ActorMesh, workers).stop()
+        with pytest.raises(Exception) as error:
+            await asyncio.wait_for(selected.rank.call_one(), timeout=5)
+        assert not isinstance(error.value, TimeoutError)
+        await pm.stop()
 
 
 @pytest.mark.timeout(60)
@@ -3031,7 +3103,6 @@ def is_process_running(pid: int) -> bool:
 
 
 @pytest.mark.timeout(120)
-@parametrize_config(use_direct_spawn={False, True})
 async def test_del_runs_on_proc_mesh_stop() -> None:
     """__del__ on a module global should fire via Py_FinalizeEx when the proc exits."""
     marker = tempfile.NamedTemporaryFile(delete=False, suffix=".txt")

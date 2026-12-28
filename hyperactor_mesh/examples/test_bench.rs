@@ -20,7 +20,7 @@ use hyperactor::Actor;
 use hyperactor::Context;
 use hyperactor::Endpoint as _;
 use hyperactor::Handler;
-use hyperactor_mesh::actor_mesh::ActorMesh;
+use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::bootstrap::BootstrapCommand;
 use hyperactor_mesh::casting::CastInfo;
 use hyperactor_mesh::context;
@@ -74,7 +74,7 @@ async fn main() {
         .await
         .unwrap();
 
-    let actor_mesh: ActorMesh<TestActor> = proc_mesh.spawn(instance, "test", &()).await.unwrap();
+    let actor_mesh: DataActorMesh<TestActor> = proc_mesh.spawn(instance, "test", &()).unwrap();
 
     loop {
         let mut received = HashSet::new();

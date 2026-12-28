@@ -65,7 +65,7 @@ from monarch.actor import (
     SupervisionError,
     SupervisionHandlerError,
 )
-from monarch.config import configured, get_global_config, parametrize_config
+from monarch.config import configured
 
 
 class ExceptionActor(Actor):
@@ -1957,7 +1957,6 @@ class StallActor(Actor):
         return "done"
 
 
-@parametrize_config(use_direct_spawn={False, True})
 @pytest.mark.timeout(120)
 @isolate_in_subprocess
 async def test_pending_call_survives_transient_process_stall() -> None:
@@ -1983,7 +1982,6 @@ async def test_pending_call_survives_transient_process_stall() -> None:
     await proc.stop()
 
 
-@parametrize_config(use_direct_spawn={False, True})
 @pytest.mark.timeout(120)
 @isolate_in_subprocess
 async def test_stop_proc_mesh_after_its_process_is_killed() -> None:
@@ -2003,29 +2001,28 @@ async def test_stop_proc_mesh_after_its_process_is_killed() -> None:
 @isolate_in_subprocess
 async def test_proc_stop_does_not_wait_for_actor_readiness() -> None:
     monarch.actor.unhandled_fault_hook = lambda failure: None
-    with configured(use_direct_spawn=True):
-        proc = spawn_procs_on_this_host({"gpus": 1})
-        pid = await proc.spawn("pid", StallActor).pid.call_one()
-        readiness = None
-        os.kill(pid, signal.SIGSTOP)
-        try:
-            actor = cast(ActorMesh[StallActor], proc.spawn("unstarted", StallActor))
-            await asyncio.wait_for(actor._created, timeout=5)
-            readiness = actor.initialized.as_asyncio()
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(asyncio.shield(readiness), timeout=0.1)
-        finally:
-            os.kill(pid, signal.SIGKILL)
+    proc = spawn_procs_on_this_host({"gpus": 1})
+    pid = await proc.spawn("pid", StallActor).pid.call_one()
+    readiness = None
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        actor = cast(ActorMesh[StallActor], proc.spawn("unstarted", StallActor))
+        await asyncio.wait_for(actor._created, timeout=5)
+        readiness = actor.initialized.as_asyncio()
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(asyncio.shield(readiness), timeout=0.1)
+    finally:
+        os.kill(pid, signal.SIGKILL)
 
-        try:
-            await asyncio.wait_for(proc.stop(), timeout=15)
-        finally:
-            if readiness is not None:
-                readiness.cancel()
-                try:
-                    await readiness
-                except asyncio.CancelledError:
-                    pass
+    try:
+        await asyncio.wait_for(proc.stop(), timeout=15)
+    finally:
+        if readiness is not None:
+            readiness.cancel()
+            try:
+                await readiness
+            except asyncio.CancelledError:
+                pass
 
 
 class FaultActor(Actor):
@@ -2617,12 +2614,11 @@ async def test_supervise_callback_handled():
     await second_mesh.stop()
 
 
-@parametrize_config(use_direct_spawn={False, True})
 @pytest.mark.timeout(60)
 @isolate_in_subprocess
 async def test_supervise_failure_mesh_name_matches_owned_mesh() -> None:
     """``MeshFailure.mesh_name`` identifies the failed owned mesh by its
-    ``_name`` on both the managed and the data-backed spawn paths."""
+    ``_name``."""
     pm = spawn_procs_on_this_host({"gpus": 1})
     second_mesh = spawn_procs_on_this_host({"gpus": 1})
     supervisor = pm.spawn("supervisor", ErrorActorWithSupervise, second_mesh)
@@ -2911,43 +2907,39 @@ async def test_supervise_not_starved_by_sync_endpoints(
     await second_mesh.stop()
 
 
-@parametrize_config(use_direct_spawn={False, True}, supervision_watchdog_timeout={"2s"})
 @pytest.mark.timeout(180)
 @isolate_in_subprocess
 async def test_actor_mesh_supervision_controller_dead() -> None:
     """Tests what happens when the owner of an actor crashes ungracefully, and
     another proc has a ref to that actor. That actor should stop and the ref
     should get a supervision error"""
-    monarch.actor.unhandled_fault_hook = lambda failure: None
-    pm = spawn_procs_on_this_host({"gpus": 1})
-    second_mesh = spawn_procs_on_this_host({"gpus": 1})
-    wrapper_mesh = pm.spawn("wrapper", ErrorActorWithSupervise, second_mesh)
-    inner_mesh = await wrapper_mesh.get_mesh.call_one()
-    # First, stop the inner actors. We do this so we can guarantee both
-    # the wrapper and inner has exited.
-    await wrapper_mesh.stop_subworker.call()
+    with configured(supervision_watchdog_timeout="2s"):
+        monarch.actor.unhandled_fault_hook = lambda failure: None
+        pm = spawn_procs_on_this_host({"gpus": 1})
+        second_mesh = spawn_procs_on_this_host({"gpus": 1})
+        wrapper_mesh = pm.spawn("wrapper", ErrorActorWithSupervise, second_mesh)
+        inner_mesh = await wrapper_mesh.get_mesh.call_one()
+        # First, stop the inner actors. We do this so we can guarantee both
+        # the wrapper and inner has exited.
+        await wrapper_mesh.stop_subworker.call()
 
-    # Cause a hard crash to make the controller unreachable.
-    # This will deliver a supervision event to the client which is ignored
-    # by the no-op fault hook.
-    with pytest.raises(SupervisionError):
-        await wrapper_mesh.self_ungraceful_fail.call_one()
+        # Cause a hard crash to make the controller unreachable.
+        # This will deliver a supervision event to the client which is ignored
+        # by the no-op fault hook.
+        with pytest.raises(SupervisionError):
+            await wrapper_mesh.self_ungraceful_fail.call_one()
 
-    # The inner mesh should not be reachable, and have a good error message
-    # explaining the problem. This will take as long as SUPERVISION_WATCHDOG_TIMEOUT
-    # because that is how long we wait before assuming the controller is dead.
-    with pytest.raises(
-        SupervisionError,
-        match=(
-            "error_actor.*has status|stopped by client"
-            if get_global_config()["use_direct_spawn"]
-            else "timed out reaching controller.*for mesh error_actor"
-        ),
-    ):
-        await inner_mesh.check.call()
+        # The inner mesh should not be reachable, and have a good error message
+        # explaining the problem. This will take as long as SUPERVISION_WATCHDOG_TIMEOUT
+        # because that is how long we wait before assuming the controller is dead.
+        with pytest.raises(
+            SupervisionError,
+            match="error_actor.*has status|stopped by client",
+        ):
+            await inner_mesh.check.call()
 
-    await pm.stop()
-    await second_mesh.stop()
+        await pm.stop()
+        await second_mesh.stop()
 
 
 class AbortActor(Actor):

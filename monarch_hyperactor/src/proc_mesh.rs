@@ -131,9 +131,7 @@ impl PyProcMesh {
                     mesh_name,
                     &params,
                     supervision_display_name,
-                    false,
                 )
-                .await
                 .map_err(anyhow::Error::from)?;
             Ok::<_, PyErr>(Box::new(PythonActorMeshImpl::new_owned(
                 actor_mesh,

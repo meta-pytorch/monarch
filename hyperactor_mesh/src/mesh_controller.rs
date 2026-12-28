@@ -634,6 +634,7 @@ pub struct ActorMeshControlPlane<A: Referable> {
 }
 
 impl<A: Referable> ActorMeshControlPlane<A> {
+    #[cfg(test)]
     pub(crate) fn new(actor_mesh: ActorMeshRef<A>, proc_mesh: ProcMeshRef) -> Self {
         Self {
             actor_mesh,
@@ -1751,6 +1752,7 @@ mod tests {
     use super::send_poll_failure;
     use super::send_state_change;
     use crate::ActorMesh;
+    use crate::DataActorMesh;
     use crate::ValueMesh;
     use crate::bootstrap::ProcStatus;
     use crate::casting::CAST_ACTOR_MESH_ID;
@@ -1767,7 +1769,6 @@ mod tests {
     use crate::proc_agent::MESH_ORPHAN_TIMEOUT;
     #[cfg(fbcode_build)]
     use crate::proc_mesh::GET_ACTOR_STATE_MAX_IDLE;
-    use crate::proc_mesh::USE_DIRECT_SPAWN;
     use crate::resource;
     use crate::supervision::MeshFailure;
     use crate::supervision::ProcFailure;
@@ -2242,14 +2243,13 @@ mod tests {
     /// Verify that actors spawned without a controller are cleaned up
     /// when their keepalive expiry lapses. We:
     ///   1. Enable the orphan timeout on the `ProcMeshAgent`.
-    ///   2. Spawn actors as *system actors* (no `ActorMeshController`).
+    ///   2. Spawn a controllerless service (no `ActorMeshController`).
     ///   3. Send a single keepalive with a short expiry time.
     ///   4. Wait for the expiry to pass and `SelfCheck` to fire.
     ///   5. Assert that the actors are now stopped.
     #[tokio::test]
     async fn test_orphaned_actors_are_cleaned_up() {
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
         // Short orphan timeout so SelfCheck fires frequently.
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(1)));
 
@@ -2260,14 +2260,14 @@ mod tests {
             .await
             .unwrap();
 
-        let actor_name = ActorMeshId::instance(Label::new("orphan_test").unwrap());
-        // Spawn as a system actor so no controller is created. This lets us
-        // control keepalive messages directly without the controller
+        // Spawn a controllerless service so no controller is created. This
+        // lets us control keepalive messages directly without the controller
         // interfering.
-        let actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_with_name(instance, actor_name.clone(), &(), None, true)
-            .await
-            .unwrap();
+        let actor_mesh: ActorMesh<testactor::TestActor> =
+            testing::spawn_actor_mesh(instance, &proc_mesh, "orphan_test", &())
+                .await
+                .unwrap();
+        let actor_name = actor_mesh.id().clone();
         assert!(
             actor_mesh.deref().extent().num_ranks() > 0,
             "should have spawned at least one actor"
@@ -2368,28 +2368,15 @@ mod tests {
         }
     }
 
-    /// Verify that actors are cleaned up via the orphan timeout when the
-    /// `ActorMeshController`'s host process crashes. Unlike the system-actor
-    /// test above, this spawns actors through a real controller (via
-    /// `WrapperActor`) and then kills the controller's host process
-    /// uncleanly. The agents on the surviving proc mesh detect the expired
-    /// keepalive and stop the actors.
-    #[tokio::test]
-    #[cfg(fbcode_build)]
-    async fn test_orphaned_actors_cleaned_up_on_controller_crash() {
-        assert_orphaned_actors_cleaned_up_on_owner_crash(false).await;
-    }
-
     #[tokio::test]
     #[cfg(fbcode_build)]
     async fn test_data_mesh_orphaned_actors_cleaned_up_on_owner_crash() {
-        assert_orphaned_actors_cleaned_up_on_owner_crash(true).await;
+        assert_orphaned_actors_cleaned_up_on_owner_crash().await;
     }
 
     #[cfg(fbcode_build)]
-    async fn assert_orphaned_actors_cleaned_up_on_owner_crash(use_direct_spawn: bool) {
+    async fn assert_orphaned_actors_cleaned_up_on_owner_crash() {
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, use_direct_spawn);
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(2)));
         let _poll = config.override_key(SUPERVISION_POLL_FREQUENCY, Duration::from_secs(1));
         let _proc_spawn = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(60));
@@ -2424,7 +2411,7 @@ mod tests {
             instance.open_port::<ActorSupervisionEvent>();
         let supervisor = supervision_port.bind();
 
-        let _wrapper_mesh: ActorMesh<testactor::WrapperActor> = controller_proc_mesh
+        let _wrapper_mesh: DataActorMesh<testactor::WrapperActor> = controller_proc_mesh
             .spawn(
                 instance,
                 "wrapper",
@@ -2434,7 +2421,6 @@ mod tests {
                     child_name.clone(),
                 ),
             )
-            .await
             .unwrap();
 
         // Arm managed keepalives or establish the remote supervision link.
@@ -2463,20 +2449,11 @@ mod tests {
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            let stopped = if use_direct_spawn {
-                (0..num_replicas).all(|rank| {
-                    monitor
-                        .status(rank)
-                        .is_some_and(|status| status.is_terminal())
-                })
-            } else {
-                actor_proc_mesh
-                    .actor_states(instance, child_name.clone())
-                    .await
-                    .unwrap()
-                    .values()
-                    .all(|state| state.status == resource::Status::Stopped)
-            };
+            let stopped = (0..num_replicas).all(|rank| {
+                monitor
+                    .status(rank)
+                    .is_some_and(|status| status.is_terminal())
+            });
             if stopped {
                 break;
             }
@@ -2519,7 +2496,6 @@ mod tests {
     #[cfg(fbcode_build)]
     async fn test_stopped_rank_does_not_hide_active_rank_host_loss() {
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, None);
         let _idle = config.override_key(GET_PROC_STATE_MAX_IDLE, Duration::from_secs(1));
         let _actor_idle = config.override_key(GET_ACTOR_STATE_MAX_IDLE, Duration::from_secs(1));
@@ -2531,17 +2507,14 @@ mod tests {
             .spawn(instance, "workers", Extent::unity(), None, None)
             .await
             .unwrap();
-        let child_name = ActorMeshId::instance(Label::new("stopped_and_active").unwrap());
-        let child = procs
-            .spawn_with_name::<testactor::TestActor, _>(
-                instance,
-                child_name.clone(),
-                &(),
-                None,
-                true,
-            )
-            .await
-            .unwrap();
+        let child = testing::spawn_actor_mesh::<testactor::TestActor>(
+            instance,
+            &procs,
+            "stopped_and_active",
+            &(),
+        )
+        .await
+        .unwrap();
         let (owner, mut owner_rx) = instance.open_port::<MeshFailure>();
         let mut controller: ActorMeshController<testactor::TestActor> = ResourceController::new(
             ActorMeshControlPlane::new(child.deref().clone(), procs.deref().clone()),
@@ -2573,7 +2546,7 @@ mod tests {
         .await
         .expect("rank 0 must exit cleanly while its host remains reachable");
 
-        let display = child_name.to_string();
+        let display = "stopped_and_active".to_string();
         let result = super::Controlled::poll_states(
             &controller.mesh,
             cx,
@@ -2621,7 +2594,6 @@ mod tests {
     #[cfg(fbcode_build)]
     async fn assert_host_exit_supervision(crash: bool) {
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, None);
         let _poll = config.override_key(SUPERVISION_POLL_FREQUENCY, Duration::from_secs(1));
         let _idle = config.override_key(GET_PROC_STATE_MAX_IDLE, Duration::from_secs(1));
@@ -2634,18 +2606,15 @@ mod tests {
             .spawn(instance, "workers", Extent::unity(), None, None)
             .await
             .unwrap();
-        let child_name = ActorMeshId::instance(Label::new("host_crash_child").unwrap());
         let (supervision_port, mut supervision_rx) = instance.open_port::<MeshFailure>();
-        let child = workers
-            .spawn_with_name::<testactor::TestActor, _>(
-                instance,
-                child_name.clone(),
-                &(),
-                None,
-                true,
-            )
-            .await
-            .unwrap();
+        let child = testing::spawn_actor_mesh::<testactor::TestActor>(
+            instance,
+            &workers,
+            "host_crash_child",
+            &(),
+        )
+        .await
+        .unwrap();
         let controller: ActorMeshController<testactor::TestActor> = ResourceController::new(
             ActorMeshControlPlane::new(child.deref().clone(), workers.deref().clone()),
             None,
@@ -2674,7 +2643,7 @@ mod tests {
         let failure = failure
             .expect("host loss must reach the owner without calls to the child")
             .unwrap();
-        assert_eq!(failure.actor_mesh_name, Some(child_name.to_string()));
+        assert_eq!(failure.actor_mesh_name, Some(child.id().to_string()));
         assert_eq!(failure.crashed_ranks, vec![0]);
         assert!(failure.event.is_error());
         assert!(

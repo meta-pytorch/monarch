@@ -75,6 +75,7 @@ use serde::Serializer;
 use tokio::sync::watch;
 
 use crate::Error;
+#[cfg(test)]
 use crate::ProcMeshRef;
 use crate::ValueMesh;
 use crate::casting;
@@ -245,6 +246,7 @@ impl<A: Referable> fmt::Debug for DataActorMeshRef<A> {
 
 // `A: Referable` for the same reason as the struct: the mesh holds `ActorRef<A>`.
 impl<A: Referable> ActorMesh<A> {
+    #[cfg(test)]
     pub(crate) fn new(
         proc_mesh: ProcMeshRef,
         id: ActorMeshId,
@@ -267,6 +269,7 @@ impl<A: Referable> ActorMesh<A> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn set_controller(&mut self, controller: Option<ActorRef<ActorMeshController<A>>>) {
         self.current_ref
             .as_managed_mut()
@@ -1291,6 +1294,12 @@ impl<A: Referable> ActorMeshRef<A> {
     }
 }
 
+impl<A: Referable> From<DataActorMeshRef<A>> for ActorMeshRef<A> {
+    fn from(data: DataActorMeshRef<A>) -> Self {
+        Self::Data(data)
+    }
+}
+
 impl<A: Referable> Clone for ActorMeshRef<A> {
     fn clone(&self) -> Self {
         match self {
@@ -2021,6 +2030,7 @@ impl<A: Referable> ManagedActorMeshRef<A> {
         self.controller.take()
     }
 
+    #[cfg(test)]
     fn set_controller(&mut self, controller: Option<ActorRef<ActorMeshController<A>>>) {
         self.controller = controller;
     }
@@ -2458,7 +2468,6 @@ mod tests {
     use crate::proc_agent::ActorState;
     use crate::proc_mesh::ACTOR_SPAWN_MAX_IDLE;
     use crate::proc_mesh::GET_ACTOR_STATE_MAX_IDLE;
-    use crate::proc_mesh::USE_DIRECT_SPAWN;
     use crate::resource;
     use crate::supervision::MeshFailure;
     use crate::supervision::ProcFailure;
@@ -3064,8 +3073,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_actor_mesh_ref_lazy_materialization() {
-        let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
         // 1) Bring up procs and spawn actors.
         let instance = testing::instance();
         // Small mesh so the test runs fast, but > page_size so we
@@ -3075,7 +3082,10 @@ mod tests {
             .spawn(instance, "test", extent!(gpus = 2), None, None)
             .await
             .unwrap();
-        let am: ActorMesh<testactor::TestActor> = pm.spawn(instance, "test", &()).await.unwrap();
+        let am: ActorMesh<testactor::TestActor> =
+            testing::spawn_actor_mesh(instance, &pm, "test", &())
+                .await
+                .unwrap();
 
         // 2) Build our ActorMeshRef with a tiny page size (2) to
         // force multiple pages:
@@ -3191,8 +3201,8 @@ mod tests {
             .spawn(instance, "test", extent!(gpus = 2), None, None)
             .await
             .unwrap();
-        let actor_mesh: ActorMesh<testactor::TestActor> =
-            pm.spawn(instance, "test", &()).await.unwrap();
+        let actor_mesh: DataActorMesh<testactor::TestActor> =
+            pm.spawn(instance, "test", &()).unwrap();
 
         {
             let host1_region = actor_mesh
@@ -3204,7 +3214,7 @@ mod tests {
             // then asserts that no extra actors replied. Passing `None` does not
             // pin exact sequence numbers, but the destination handler still unwraps
             // `SEQ_INFO`, so the delivered cast must carry ordering metadata.
-            testactor::assert_casting_correctness(&host1, instance, None).await;
+            testactor::assert_casting_correctness(&host1.clone().into(), instance, None).await;
 
             {
                 let host1_gpu1_region = host1
@@ -3212,7 +3222,8 @@ mod tests {
                     .range("gpus", 1..2)
                     .expect("nested slice should exist");
                 let host1_gpu1 = host1.sliced(host1_gpu1_region);
-                testactor::assert_casting_correctness(&host1_gpu1, instance, None).await;
+                testactor::assert_casting_correctness(&host1_gpu1.clone().into(), instance, None)
+                    .await;
             }
         }
 
@@ -3276,22 +3287,22 @@ mod tests {
             .spawn(instance, "test", extent!(gpus = 2), None, None)
             .await
             .unwrap();
-        let actor_mesh: ActorMesh<testactor::TestActor> =
-            pm.spawn(instance, "test", &()).await.unwrap();
+        let actor_mesh: DataActorMesh<testactor::TestActor> =
+            pm.spawn(instance, "test", &()).unwrap();
 
         let host1_region = actor_mesh
             .region()
             .range("hosts", 1..2)
             .expect("host slice should exist");
         let host1 = actor_mesh.sliced(host1_region);
-        assert_slice_cast_points(&host1, instance).await;
+        assert_slice_cast_points(&host1.clone().into(), instance).await;
 
         let host1_gpu1_region = host1
             .region()
             .range("gpus", 1..2)
             .expect("nested slice should exist");
         let host1_gpu1 = host1.sliced(host1_gpu1_region);
-        assert_slice_cast_points(&host1_gpu1, instance).await;
+        assert_slice_cast_points(&host1_gpu1.clone().into(), instance).await;
 
         let _ = hm.shutdown(instance).await;
     }
@@ -3334,13 +3345,12 @@ mod tests {
             .unwrap();
         let child_name = ActorMeshId::instance(Label::new("child").unwrap());
 
-        let actor_mesh: ActorMesh<testactor::WrapperActor> = proc_mesh
+        let actor_mesh: DataActorMesh<testactor::WrapperActor> = proc_mesh
             .spawn(
                 instance,
                 "wrapper",
                 &(proc_mesh.deref().clone(), supervisor, child_name.clone()),
             )
-            .await
             .unwrap();
 
         // Trigger the supervision error.
@@ -3407,9 +3417,8 @@ mod tests {
         }
 
         // The failed child does not prevent new spawns on the same proc.
-        let after_failure: ActorMesh<testactor::TestActor> = proc_mesh
+        let after_failure: DataActorMesh<testactor::TestActor> = proc_mesh
             .spawn(instance, "after_failure", &())
-            .await
             .expect("a proc with a failed actor should accept new spawns");
         let (port, mut rx) = mailbox::open_port(instance);
         after_failure
@@ -3461,7 +3470,7 @@ mod tests {
             .unwrap();
         let child_name = ActorMeshId::instance(Label::new("child").unwrap());
 
-        let actor_mesh: ActorMesh<testactor::WrapperActor> = proc_mesh
+        let actor_mesh: DataActorMesh<testactor::WrapperActor> = proc_mesh
             .spawn(
                 instance,
                 "wrapper",
@@ -3473,7 +3482,6 @@ mod tests {
                     child_name.clone(),
                 ),
             )
-            .await
             .unwrap();
 
         actor_mesh
@@ -3538,86 +3546,6 @@ mod tests {
         let _ = hm.shutdown(instance).await;
     }
 
-    #[async_timed_test(timeout_secs = 300)]
-    async fn test_actor_states_on_sliced_mesh() {
-        hyperactor_telemetry::initialize_logging_for_test();
-
-        let instance = testing::instance();
-        // Listen for supervision events sent to the parent instance.
-        let (supervision_port, mut supervision_receiver) =
-            instance.open_port::<ActorSupervisionEvent>();
-        let supervisor = supervision_port.bind();
-        let (mut hm, _actor_mesh, sliced, sliced_replicas, child_name) = {
-            let config = hyperactor_config::global::lock();
-            let _mode = config.override_key(USE_DIRECT_SPAWN, false);
-            let _proc_spawn = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(120));
-            let _actor_spawn = config.override_key(ACTOR_SPAWN_MAX_IDLE, Duration::from_secs(120));
-            let _host_spawn = config.override_key(
-                hyperactor::config::HOST_SPAWN_READY_TIMEOUT,
-                Duration::from_secs(120),
-            );
-            let num_replicas = 2;
-            let hm = testing::host_mesh(num_replicas).await;
-            let proc_mesh = hm
-                .spawn(instance, "test", Extent::unity(), None, None)
-                .await
-                .unwrap();
-            let child_name = ActorMeshId::instance(Label::new("child").unwrap());
-
-            // Need to use a wrapper as there's no way to customize the handler for MeshFailure
-            // on the client instance. The client would just panic with the message.
-            let actor_mesh: ActorMesh<testactor::WrapperActor> = proc_mesh
-                .spawn(
-                    instance,
-                    "wrapper",
-                    &(proc_mesh.deref().clone(), supervisor, child_name.clone()),
-                )
-                .await
-                .unwrap();
-            let sliced = actor_mesh
-                .range("hosts", 1..2)
-                .expect("slice should be valid");
-            let sliced_replicas = sliced.region().num_ranks();
-            (hm, actor_mesh, sliced, sliced_replicas, child_name)
-        };
-
-        // TODO: check that independent slice refs don't get the supervision event.
-        sliced
-            .cast(
-                instance,
-                testactor::CauseSupervisionEvent {
-                    kind: testactor::SupervisionEventType::Panic,
-                    send_to_children: true,
-                },
-            )
-            .unwrap();
-
-        for _ in 0..sliced_replicas {
-            let supervision_message =
-                tokio::time::timeout(Duration::from_secs(20), supervision_receiver.recv())
-                    .await
-                    .expect("timeout")
-                    .unwrap();
-            let event = supervision_message;
-            assert!(
-                event
-                    .actor_id
-                    .label()
-                    .unwrap()
-                    .as_str()
-                    .starts_with(child_name.label().unwrap().as_str())
-            );
-            if let Some(ActorErrorKind::Generic(msg)) = event.actor_status.error() {
-                assert!(msg.contains("panic"));
-                assert!(msg.contains("for testing"));
-            } else {
-                panic!("actor status is not failed: {}", event.actor_status);
-            }
-        }
-
-        let _ = hm.shutdown(instance).await;
-    }
-
     /// Streamed supervision over a renumbered slice must attribute a failure to
     /// the actor's rank in *that* view, not its first-creation rank. The child
     /// singleton is first created over the whole (so the shared proc, gpu 1, has
@@ -3650,10 +3578,10 @@ mod tests {
         // Pre-create the child over the whole, controllerless so no whole-view
         // controller also reports the panic; gpu 1's child gets create_rank 1.
         // Keep it alive through the assertion so the shared actor persists.
-        let _whole_child: ActorMesh<testactor::TestActor> = whole
-            .spawn_with_name(instance, child_id.clone(), &(), None, true)
-            .await
-            .unwrap();
+        let _whole_child: ActorMesh<testactor::TestActor> =
+            testing::spawn_actor_mesh(instance, &whole, "svc_sup", &())
+                .await
+                .unwrap();
 
         let child_slice_region = _whole_child
             .region()
@@ -3775,8 +3703,8 @@ mod tests {
             .spawn(instance, "test", Extent::unity(), None, None)
             .await
             .unwrap();
-        let actor_mesh: ActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(instance, "test", &()).await.unwrap();
+        let actor_mesh: DataActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(instance, "test", &()).unwrap();
 
         let (cast_info, mut cast_info_rx) = instance.mailbox().open_port();
         actor_mesh
@@ -3819,8 +3747,8 @@ mod tests {
             .spawn(instance, "test", Extent::unity(), None, None)
             .await
             .unwrap();
-        let root_actor_mesh: ActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(instance, "test", &()).await.unwrap();
+        let root_actor_mesh: DataActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(instance, "test", &()).unwrap();
 
         // Cast through a sliced mesh — `cast` still means all, but all is
         // scoped to the immutable sliced region.
@@ -4063,18 +3991,16 @@ mod tests {
         let ping_proc_mesh = proc_mesh.range("hosts", 0..1).unwrap();
         let pong_proc_mesh = proc_mesh.range("hosts", 1..2).unwrap();
 
-        let ping_mesh: ActorMesh<PingPongActor> = ping_proc_mesh
+        let ping_mesh: DataActorMesh<PingPongActor> = ping_proc_mesh
             .spawn(
                 instance,
                 "ping",
                 &(Some(undeliverable_port.bind()), None, None),
             )
-            .await
             .unwrap();
 
-        let mut pong_mesh: ActorMesh<PingPongActor> = pong_proc_mesh
+        let mut pong_mesh: DataActorMesh<PingPongActor> = pong_proc_mesh
             .spawn(instance, "pong", &(None, None, None))
-            .await
             .unwrap();
 
         // Get individual actor refs
@@ -4093,8 +4019,8 @@ mod tests {
         );
 
         // Now stop the pong actor mesh to break communication
-        pong_mesh.stop(instance, "test stop".to_string()).unwrap();
-        pong_mesh.wait_for_terminal(instance).await.unwrap();
+        pong_mesh.stop("test stop".to_string());
+        pong_mesh.wait_for_terminal(instance).await;
 
         // Give it a moment to fully stop
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -4162,7 +4088,6 @@ mod tests {
         // handler waits for ProcAgents to report `Stopped`. Shorten it
         // from 30s to 1s so the test finishes quickly.
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
         let _proc_spawn = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(60));
         let _host_spawn = config.override_key(
             hyperactor::config::HOST_SPAWN_READY_TIMEOUT,
@@ -4181,7 +4106,9 @@ mod tests {
         // Spawn SleepActors across the mesh that will block longer
         // than timeout
         let mut sleep_mesh: ActorMesh<testactor::SleepActor> =
-            proc_mesh.spawn(instance, "sleepers", &()).await.unwrap();
+            testing::spawn_managed_actor_mesh(instance, &proc_mesh, "sleepers", &())
+                .await
+                .unwrap();
         let _guard = config.override_key(ACTOR_SPAWN_MAX_IDLE, std::time::Duration::from_secs(1));
 
         // Send each actor a message to sleep for 5 seconds. `Instance::run`
@@ -4276,8 +4203,8 @@ mod tests {
 
         // Spawn TestActors - these stop cleanly (no blocking
         // operations)
-        let mut actor_mesh: ActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(instance, "test_actors", &()).await.unwrap();
+        let mut actor_mesh: DataActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(instance, "test_actors", &()).unwrap();
 
         // Cloned mesh will still have its controller, even if the owned mesh
         // causes a stop.
@@ -4288,19 +4215,9 @@ mod tests {
 
         // Time the stop operation
         let stop_start = tokio::time::Instant::now();
-        let result = async {
-            actor_mesh.stop(instance, "test stop".to_string())?;
-            actor_mesh.wait_for_terminal(instance).await
-        }
-        .await;
+        actor_mesh.stop("test stop".to_string());
+        actor_mesh.wait_for_terminal(instance).await;
         let stop_duration = tokio::time::Instant::now().duration_since(stop_start);
-
-        // Graceful stop should succeed (return Ok)
-        assert!(
-            result.is_ok(),
-            "Stop should succeed for responsive actors, got: {:?}",
-            result.err()
-        );
 
         // Verify stop completed quickly (< 2 seconds). Responsive
         // actors should stop almost immediately, not wait for
@@ -4322,7 +4239,7 @@ mod tests {
         // because only the owner can stop them anyway.
         // Each owned mesh has an implicit ref mesh though, so that is what we
         // test here.
-        let next_event = actor_mesh.next_supervision_event(instance).await.unwrap();
+        let next_event = actor_mesh.next_supervision_event(instance).await;
         let mesh_id = mesh_ref.id();
         assert_eq!(next_event.actor_mesh_name, Some(mesh_id.to_string()));
         assert!(matches!(
@@ -4331,7 +4248,7 @@ mod tests {
         ));
         // Check that a cloned Ref from earlier gets the same event. Every clone
         // should get the same event, even if it's not a subscriber.
-        let next_event = mesh_ref.next_supervision_event(instance).await.unwrap();
+        let next_event = mesh_ref.next_supervision_event(instance).await;
         assert_eq!(next_event.actor_mesh_name, Some(mesh_id.to_string()));
         assert!(matches!(
             next_event.event.actor_status,

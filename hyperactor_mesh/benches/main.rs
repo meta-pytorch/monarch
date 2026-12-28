@@ -14,7 +14,7 @@ use criterion::Throughput;
 use criterion::criterion_group;
 use criterion::criterion_main;
 use hyperactor::context::Mailbox;
-use hyperactor_mesh::ActorMesh;
+use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::context;
 use hyperactor_mesh::test_utils;
 use ndslice::extent;
@@ -57,9 +57,8 @@ fn bench_actor_scaling(c: &mut Criterion) {
                     .spawn(instance, "bench", extent!(gpus = gpus), None, None)
                     .await
                     .unwrap();
-                let actor_mesh: ActorMesh<BenchActor> = proc_mesh
+                let actor_mesh: DataActorMesh<BenchActor> = proc_mesh
                     .spawn(instance, "bench", &(Duration::from_millis(0)))
-                    .await
                     .unwrap();
                 let num_actors = actor_mesh.region().num_ranks();
 
@@ -147,9 +146,8 @@ fn bench_actor_mesh_message_sizes(c: &mut Criterion) {
                             .spawn(instance, "bench", extent!(gpus = actor_count), None, None)
                             .await
                             .unwrap();
-                        let actor_mesh: ActorMesh<BenchActor> = proc_mesh
+                        let actor_mesh: DataActorMesh<BenchActor> = proc_mesh
                             .spawn(instance, "bench", &(Duration::from_millis(0)))
-                            .await
                             .unwrap();
 
                         let num_actors = actor_mesh.region().num_ranks();
