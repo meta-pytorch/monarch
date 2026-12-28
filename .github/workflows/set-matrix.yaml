@@ -90,8 +90,8 @@ jobs:
 
           # Test matrix: ROCm tested on a manual ciflow/rocm tag and on pushes
           # to main; CUDA otherwise. CUDA and ROCm are separate outputs because
-          # CUDA runs on OSDC (linux_job_v3) and ROCm stays on its own runners
-          # (linux_job_v2). An empty one skips its job.
+          # CUDA runs on OSDC (linux_job_v3) and ROCm runs as a job container on
+          # its own runners. An empty one skips its job.
           CUDA_TEST_MATRIX=""
           ROCM_TEST_MATRIX=""
           if [[ "$IS_ROCM_TAG" == "true" ]]; then
