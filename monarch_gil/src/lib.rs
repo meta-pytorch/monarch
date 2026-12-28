@@ -154,6 +154,9 @@ pub enum GilSite {
     WorkerInit,
     /// Tensor/Python work on the `StreamActor` data-plane runtime.
     StreamCompute,
+    /// Taking the GIL on the `peer-policy` worker to ask a Python policy
+    /// whether to admit an incoming TLS connection.
+    PeerPolicy,
     /// Test-only GIL use.
     Test,
 }
@@ -195,7 +198,7 @@ fn is_control_plane_allowed(site: GilSite) -> bool {
         // Data-plane subsystems own a runtime and must never take the GIL on
         // the control plane; a control-plane grab here is the regression this
         // net catches.
-        GilSite::Rdma | GilSite::StreamCompute => false,
+        GilSite::Rdma | GilSite::StreamCompute | GilSite::PeerPolicy => false,
     }
 }
 
@@ -364,6 +367,7 @@ mod tests {
         assert!(is_control_plane_allowed(GilSite::EndpointDispatch));
         assert!(is_control_plane_allowed(GilSite::Test));
         assert!(!is_control_plane_allowed(GilSite::Rdma));
+        assert!(!is_control_plane_allowed(GilSite::PeerPolicy));
     }
 
     // An allowlisted site on a control-plane thread is a no-op: the counter does

@@ -29,7 +29,6 @@ use hyperactor::Instance;
 use hyperactor::PortHandle;
 use hyperactor::Proc;
 use hyperactor::actor::ActorErrorKind;
-use hyperactor::actor::ActorStatus;
 use hyperactor::actor::StopMode;
 use hyperactor::channel::ChannelAddr;
 use hyperactor::channel::ChannelTransport;
@@ -204,8 +203,8 @@ impl Actor for WorkerOwner {
     ) -> anyhow::Result<bool> {
         if event.is_error()
             && !matches!(
-                event.actor_status,
-                ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(_))
+                event.actor_status.error(),
+                Some(ActorErrorKind::UnhandledSupervisionEvent(_))
             )
         {
             return Ok(false);

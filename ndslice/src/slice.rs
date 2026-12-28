@@ -569,7 +569,7 @@ impl Slice {
     ///
     /// # See also
     ///
-    /// The [`get`] function performs an inverse operation: given a
+    /// The [`get`](Self::get) function performs an inverse operation: given a
     /// logical index in row-major order, it computes the physical
     /// memory offset according to the slice layout. So, if the layout
     /// is row-major then `s.get(s.index(loc)) = loc`.
@@ -595,7 +595,7 @@ impl Slice {
     /// converts logical row-major index to physical offset by:
     ///
     /// 1. Decomposing index into multidimensional coordinates
-    /// 2. Computing offset = base + Σ(coordinate[i] × stride[i])
+    /// 2. Computing `offset = base + Σ(coordinate[i] × stride[i])`
     ///
     /// For example, with shape `[3, 4]` (3 rows, 4 columns) and
     /// column-major layout:
@@ -633,8 +633,9 @@ impl Slice {
     ///
     /// # See also
     ///
-    /// The [`index`] function performs an inverse operation: given a
-    /// memory offset, it returns the logical position of that element
+    /// The [`index`](Self::index) function performs an inverse
+    /// operation: given a memory offset, it returns the logical
+    /// position of that element
     /// in the slice's row-major iteration order.
     pub fn get(&self, index: usize) -> Result<usize, SliceError> {
         let mut val = self.offset;
@@ -652,7 +653,7 @@ impl Slice {
         }
     }
 
-    /// The returned [`MapSlice`] is a view of this slice, with its elements
+    /// The returned `MapSlice` is a view of this slice, with its elements
     /// mapped using the provided mapping function.
     pub fn map<T, F>(&self, mapper: F) -> MapSlice<'_, T, F>
     where

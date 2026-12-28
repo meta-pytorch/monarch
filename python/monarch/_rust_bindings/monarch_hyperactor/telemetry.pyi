@@ -7,6 +7,7 @@
 # pyre-strict
 
 import logging
+from typing import Literal
 
 from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
 
@@ -89,7 +90,7 @@ class PySpan:
         exc_type: object | None = None,
         exc_value: object | None = None,
         traceback: object | None = None,
-    ) -> bool: ...
+    ) -> Literal[False]: ...
 
 class PyCounter:
     def __init__(self, name: str) -> None:

@@ -66,6 +66,17 @@ async def _read_identity(port: int) -> bytes:
         await writer.wait_closed()
 
 
+async def _wait_for_listener_to_close(port: int) -> None:
+    async with asyncio.timeout(5):
+        while True:
+            try:
+                _, writer = await asyncio.open_connection(_HOST, port)
+            except ConnectionRefusedError:
+                return
+            writer.close()
+            await asyncio.sleep(0.01)
+
+
 async def _forward_between_ranks(
     proc_mesh: ProcMesh, destination_port: int
 ) -> tuple[int, PortForwarder]:
@@ -105,8 +116,7 @@ async def test_port_forward_round_trip_and_stop() -> None:
 
         await forwarder.stop()
         await forwarder.stop()
-        with pytest.raises(OSError):
-            await asyncio.open_connection(_HOST, source_port)
+        await _wait_for_listener_to_close(source_port)
     finally:
         await _cleanup(forwarder, proc_mesh, server)
 
@@ -132,8 +142,7 @@ async def test_port_forwarder_owns_multiple_forwards() -> None:
 
         await forwarder.stop()
         for source_port in source_ports:
-            with pytest.raises(OSError):
-                await asyncio.open_connection(_HOST, source_port)
+            await _wait_for_listener_to_close(source_port)
     finally:
         await _cleanup(forwarder, proc_mesh, server)
 
@@ -142,13 +151,13 @@ async def test_port_forwarder_owns_multiple_forwards() -> None:
 @isolate_in_subprocess
 async def test_port_forward_setup_failure_closes_partial_meshes() -> None:
     proc_mesh = this_host().spawn_procs(per_host={"procs": 2})
-    destination_port, *source_ports = _unused_ports(3)
-    blocker = socket.socket()
-    blocker.bind((_HOST, source_ports[1]))
-    blocker.listen()
     forwarder = this_proc().spawn("port_forwarder", PortForwarder)
     try:
-        try:
+        with socket.socket() as blocker:
+            blocker.bind((_HOST, 0))
+            blocker.listen()
+            destination_port, source_port = _unused_ports(2)
+            source_ports = [source_port, blocker.getsockname()[1]]
             with pytest.raises(ActorError):
                 await forwarder.forward.call_one(
                     proc_mesh,
@@ -156,8 +165,6 @@ async def test_port_forward_setup_failure_closes_partial_meshes() -> None:
                     proc_mesh,
                     lambda point: f"{_HOST}:{source_ports[point['procs']]}",
                 )
-        finally:
-            blocker.close()
 
         for source_port in source_ports:
             with socket.socket() as probe:

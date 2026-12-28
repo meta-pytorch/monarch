@@ -38,7 +38,8 @@ macro_rules! log_every_ms_impl {
     }};
 }
 
-/// Rate-limited trace logging. See [`info_every_ms!`] for details.
+/// Rate-limited trace logging. See
+/// [`info_every_ms!`](macro@crate::info_every_ms) for details.
 #[macro_export]
 macro_rules! trace_every_ms {
     ($interval_ms:expr, $($args:tt)+) => {
@@ -46,7 +47,8 @@ macro_rules! trace_every_ms {
     };
 }
 
-/// Rate-limited debug logging. See [`info_every_ms!`] for details.
+/// Rate-limited debug logging. See
+/// [`info_every_ms!`](macro@crate::info_every_ms) for details.
 #[macro_export]
 macro_rules! debug_every_ms {
     ($interval_ms:expr, $($args:tt)+) => {
@@ -76,7 +78,8 @@ macro_rules! info_every_ms {
     };
 }
 
-/// Rate-limited warn logging. See [`info_every_ms!`] for details.
+/// Rate-limited warn logging. See
+/// [`info_every_ms!`](macro@crate::info_every_ms) for details.
 #[macro_export]
 macro_rules! warn_every_ms {
     ($interval_ms:expr, $($args:tt)+) => {
@@ -84,7 +87,8 @@ macro_rules! warn_every_ms {
     };
 }
 
-/// Rate-limited error logging. See [`info_every_ms!`] for details.
+/// Rate-limited error logging. See
+/// [`info_every_ms!`](macro@crate::info_every_ms) for details.
 #[macro_export]
 macro_rules! error_every_ms {
     ($interval_ms:expr, $($args:tt)+) => {
@@ -111,7 +115,8 @@ macro_rules! log_every_n_impl {
     }};
 }
 
-/// Rate-limited trace logging. See [`info_every_n!`] for details.
+/// Rate-limited trace logging. See
+/// [`info_every_n!`](macro@crate::info_every_n) for details.
 #[macro_export]
 macro_rules! trace_every_n {
     ($n:expr, $($args:tt)+) => {
@@ -119,7 +124,8 @@ macro_rules! trace_every_n {
     };
 }
 
-/// Rate-limited debug logging. See [`info_every_n!`] for details.
+/// Rate-limited debug logging. See
+/// [`info_every_n!`](macro@crate::info_every_n) for details.
 #[macro_export]
 macro_rules! debug_every_n {
     ($n:expr, $($args:tt)+) => {
@@ -150,7 +156,8 @@ macro_rules! info_every_n {
     };
 }
 
-/// Rate-limited warn logging. See [`info_every_n!`] for details.
+/// Rate-limited warn logging. See
+/// [`info_every_n!`](macro@crate::info_every_n) for details.
 #[macro_export]
 macro_rules! warn_every_n {
     ($n:expr, $($args:tt)+) => {
@@ -158,7 +165,8 @@ macro_rules! warn_every_n {
     };
 }
 
-/// Rate-limited error logging. See [`info_every_n!`] for details.
+/// Rate-limited error logging. See
+/// [`info_every_n!`](macro@crate::info_every_n) for details.
 #[macro_export]
 macro_rules! error_every_n {
     ($n:expr, $($args:tt)+) => {

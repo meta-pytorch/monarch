@@ -102,8 +102,8 @@ mod tests {
     use hyperactor::Proc;
     use hyperactor::RemoteSpawn;
     use hyperactor::Uid;
+    use hyperactor::actor::AbortReason;
     use hyperactor::actor::ActorErrorKind;
-    use hyperactor::actor::ActorStatus;
     use hyperactor::supervision::ActorSupervisionEvent;
 
     use super::*;
@@ -197,8 +197,8 @@ mod tests {
 
         assert_eq!(event.actor_id.uid(), &uid);
         assert!(matches!(
-            event.actor_status,
-            ActorStatus::Failed(ActorErrorKind::Aborted(ref reason))
+            event.actor_status.error(),
+            Some(ActorErrorKind::Aborted(AbortReason::Message(reason)))
                 if reason == "link failed"
         ));
         assert!(!event.actor_id.is_root());

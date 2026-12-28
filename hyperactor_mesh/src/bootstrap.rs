@@ -13,7 +13,7 @@
 //!   the transition; acquiring another lock risks deadlock.
 //!
 //! Connection setup and resource lifetime have their own RCH-* registry in
-//! [`reachability`]; tags here identify the manager's part of that contract.
+//! `reachability`; tags here identify the manager's part of that contract.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -254,11 +254,13 @@ pub async fn halt<R>() -> R {
 /// A handle that waits for a host to finish shutting down.
 ///
 /// Obtained from [`host`] or [`host_for_attach`]. Awaiting
-/// [`HostShutdownHandle::stop_and_join`] blocks until the [`ShutdownHost`]
+/// [`HostShutdownHandle::stop_and_join`] blocks until the
+/// [`ShutdownHost`](crate::host_mesh::host_agent::ShutdownHost)
 /// handler sends back the client transport handles, stops and joins them,
 /// and (if `exit_on_shutdown`) calls `process::exit`.
 ///
-/// Note: [`DrainHost`] does **not** trigger this handle — a drained host
+/// Note: [`DrainHost`](crate::host_mesh::host_agent::DrainHost)
+/// does **not** trigger this handle — a drained host
 /// keeps its mailbox server (and Unix socket) alive so new clients can
 /// reconnect to the same address.
 pub struct HostShutdownHandle {
@@ -321,7 +323,7 @@ impl DrainedHostShutdown {
 ///
 /// The caller passes the [`Gateway`] in — typically [`Gateway::new`],
 /// but it may have been pre-configured (e.g., via
-/// [`Gateway::serve_via`] or [`Gateway::attach`] to connect to
+/// [`Gateway::serve_via`] or `Gateway::attach` to connect to
 /// another gateway) before this call. Host construction serves the
 /// gateway's backend and frontend endpoints, so the host's
 /// `system_proc`, `local_proc`, `HostAgent`, and handler ports
@@ -399,7 +401,7 @@ pub struct OfferedHost {
     /// agent's mailbox (HM-5).
     pub offers: AttachOffers,
     /// Hyperactor client on the worker's service proc. The loop uses it
-    /// as the sender for `serve` and opens the offer's result port on it.
+    /// as the sender for `accept` and opens the offer's result port on it.
     pub client: Client,
 }
 
@@ -407,8 +409,8 @@ pub struct OfferedHost {
 ///
 /// The agent opens its rendezvous for
 /// [`HostAttachProtocol`](crate::host_mesh::host_agent::HostAttachProtocol)
-/// before handling any message. A client can attach once the caller serves
-/// [`OfferedHost::offers`] (HM-5). A client calculates the agent's address
+/// before handling any message. A client can attach once the caller posts an
+/// offer through [`OfferedHost::offers`] (HM-5). A client calculates the agent's address
 /// from the worker address it was given, so opening the rendezvous neither
 /// checks nor publishes the agent's location. The worker loop is the caller.
 pub async fn host_for_attach(spec: HostSpec) -> anyhow::Result<OfferedHost> {
@@ -416,7 +418,7 @@ pub async fn host_for_attach(spec: HostSpec) -> anyhow::Result<OfferedHost> {
     let (agent, shutdown, system_proc) = start_host(spec, Some(offers_tx)).await?;
     // In `Actor::init`, `HostAgent` creates the matching state and offer
     // handle. It keeps the state and sends `AttachOffers` back here for the
-    // Rust worker loop to use when it calls `serve`.
+    // Rust worker loop to use when it calls `accept`.
     let offers = offers_rx
         .await
         .context("host agent did not open its attach rendezvous")?;
@@ -874,8 +876,8 @@ fn install_parent_exit_watch() -> io::Result<()> {
 /// Represents the lifecycle state of a **proc as hosted in an OS
 /// process** managed by `BootstrapProcManager`.
 ///
-/// Note: This type is deliberately distinct from [`ProcState`] and
-/// [`ProcStopReason`] (see `alloc.rs`). Those types model allocator
+/// Note: This type is deliberately distinct from `ProcState` and
+/// `ProcStopReason` (see `alloc.rs`). Those types model allocator
 /// *events* - e.g. "a proc was Created/Running/Stopped" - and are
 /// consumed from an event stream during allocation. By contrast,
 /// [`ProcStatus`] is a **live, queryable view**: it reflects the
@@ -1028,13 +1030,14 @@ impl std::error::Error for ReadyError {}
 ///   (await terminal) and, later, `terminate()` / `kill()`.
 ///
 /// Notes:
-/// - Manager-level cleanup happens in [`BootstrapProcManager::drop`]:
+/// - Manager-level cleanup happens in
+///   [`BootstrapProcManager::drop`](Drop::drop):
 ///   it SIGKILLs any still-recorded PIDs; we do not rely on
 ///   `Child::kill_on_drop`.
 ///
 /// Relationship to types:
 /// - [`ProcStatus`]: live status surface, updated by this handle.
-/// - [`ProcState`]/[`ProcStopReason`] (in `alloc.rs`):
+/// - `ProcState`/`ProcStopReason` (in `alloc.rs`):
 ///   allocator-facing, historical event log; not directly updated by
 ///   this type.
 #[derive(Clone)]
@@ -2447,7 +2450,7 @@ impl ProcManager for BootstrapProcManager {
 
     /// Launch a proc through the configured launcher and track its lifecycle.
     ///
-    /// Uses [`Self::prepare_connections`] to prepare communication with
+    /// Uses `Self::prepare_connections` to prepare communication with
     /// the proc. Puts the proc's addresses in a [`Bootstrap::Proc`] payload
     /// and passes it, the bootstrap command, and launch options to
     /// [`ProcLauncher::launch`]. The launcher starts the process or VM.
@@ -2988,6 +2991,8 @@ mod tests {
 
     use super::*;
     use crate::host::service_proc_id;
+    use crate::supervision::ProcFailure;
+    use crate::supervision::typed_proc_failure;
 
     #[derive(Clone, Copy)]
     enum CleanupLaunchBehavior {
@@ -3188,21 +3193,27 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 60)]
     async fn test_exit_observed_before_host_stop_with_delayed_notification() {
-        for (kind, expected) in [
+        let tail = vec!["last diagnostic".to_string()];
+        for (kind, message, failure) in [
             (
                 ProcExitKind::Exited { code: 70 },
-                ActorStatus::generic_failure(
-                    "the process this actor was running on exited with non-zero code 70\nstderr tail:\nlast diagnostic",
-                ),
+                "the process this actor was running on exited with non-zero code 70\nstderr tail:\nlast diagnostic",
+                ProcFailure::Exited {
+                    code: 70,
+                    stderr_tail: tail.clone(),
+                },
             ),
             (
                 ProcExitKind::Signaled {
                     signal: libc::SIGKILL,
                     core_dumped: false,
                 },
-                ActorStatus::generic_failure(
-                    "the process this actor was running on failed: Killed(sig=9)\nstderr tail:\nlast diagnostic",
-                ),
+                "the process this actor was running on failed: Killed(sig=9)\nstderr tail:\nlast diagnostic",
+                ProcFailure::Killed {
+                    signal: libc::SIGKILL,
+                    core_dumped: false,
+                    stderr_tail: tail.clone(),
+                },
             ),
         ] {
             let mut fx = hybrid_fixture(ProcReachability::Unix, RecordingBehavior::Succeed);
@@ -3219,7 +3230,7 @@ mod tests {
             let result = ProcExitResult {
                 observed_at: Instant::now(),
                 kind,
-                stderr_tail: Some(vec!["last diagnostic".to_string()]),
+                stderr_tail: Some(tail.clone()),
             };
             let client = fx.proc.client("stop");
             fx.manager
@@ -3227,9 +3238,10 @@ mod tests {
                 .await;
             fx.launcher.take_exit().send(result).unwrap();
 
+            let status = bounded("terminal status", handle.terminal_actor_status().unwrap()).await;
             assert_eq!(
-                bounded("terminal status", handle.terminal_actor_status().unwrap()).await,
-                expected,
+                typed_proc_failure(&status),
+                (message, failure),
                 "delayed publication must not relabel an earlier exit as stopped",
             );
             let stderr_tail = match handle.status() {
@@ -4365,6 +4377,8 @@ mod tests {
         use crate::proc_launcher::LaunchResult;
         use crate::proc_launcher::ProcLauncher;
         use crate::proc_launcher::ProcLauncherError;
+        use crate::supervision::ProcFailure;
+        use crate::supervision::typed_proc_failure;
 
         /// A test launcher that panics on any method call.
         ///
@@ -4581,9 +4595,13 @@ mod tests {
                 .expect("bootstrap handles observe their proc's exit");
             assert!(h.mark_stopped(70, Vec::new()));
             assert_eq!(
-                status.await,
-                ActorStatus::generic_failure(
-                    "the process this actor was running on exited with non-zero code 70"
+                typed_proc_failure(&status.await),
+                (
+                    "the process this actor was running on exited with non-zero code 70",
+                    ProcFailure::Exited {
+                        code: 70,
+                        stderr_tail: vec![],
+                    },
                 )
             );
 
@@ -4592,9 +4610,14 @@ mod tests {
             assert!(h.mark_killed(libc::SIGKILL, false, Vec::new()));
             h.record_host_stop();
             assert_eq!(
-                h.terminal_actor_status().unwrap().await,
-                ActorStatus::generic_failure(
-                    "the process this actor was running on failed: Killed(sig=9)"
+                typed_proc_failure(&h.terminal_actor_status().unwrap().await),
+                (
+                    "the process this actor was running on failed: Killed(sig=9)",
+                    ProcFailure::Killed {
+                        signal: libc::SIGKILL,
+                        core_dumped: false,
+                        stderr_tail: vec![],
+                    },
                 )
             );
         }

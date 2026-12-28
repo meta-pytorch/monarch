@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Defines macros used by the [`hyperactor`] crate.
+//! Defines macros used by the `hyperactor` crate.
 
 #![feature(proc_macro_def_site)]
 #![deny(missing_docs)]
@@ -506,8 +506,8 @@ fn parse_messages(input: DeriveInput) -> Result<Vec<Message>, syn::Error> {
 /// to each of the enum's variants, and a `handle` function
 /// that dispatches messages to the correct method.  The macro
 /// supports two messaging patterns: "call" and "oneway". A call is a
-/// request-response message; a [`hyperactor::mailbox::OncePortRef`] or
-/// [`hyperactor::mailbox::OncePortHandle`] in the last position is used
+/// request-response message; a `hyperactor::OncePortRef` or
+/// `hyperactor::mailbox::OncePortHandle` in the last position is used
 /// to send the return value.
 ///
 /// The macro also derives a client trait that can be automatically implemented
@@ -515,8 +515,8 @@ fn parse_messages(input: DeriveInput) -> Result<Vec<Message>, syn::Error> {
 /// for `ActorRef<Actor>` accordingly. We require two implementations because
 /// not `ActorRef`s require that its message type is serializable.
 ///
-/// The associated [`hyperactor_macros::handler`] macro can be used to add
-/// a dispatching handler directly to an [`hyperactor::Actor`].
+/// The associated [`handle`] macro can be used to add
+/// a dispatching handler directly to a `hyperactor::Actor`.
 ///
 /// # Example
 ///
@@ -1167,7 +1167,7 @@ pub fn handle(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Use this macro in place of tracing::instrument to prevent spamming our tracing table.
 /// We set a default level of INFO while always setting ERROR if the function returns Result::Err giving us
 /// consistent and high quality structured logs. Because this wraps around tracing::instrument, all parameters
-/// mentioned in https://fburl.com/9jlkb5q4 should be valid. For functions that don't return a [`Result`] type, use
+/// mentioned in <https://fburl.com/9jlkb5q4> should be valid. For functions that don't return a [`Result`] type, use
 /// [`instrument_infallible`]
 ///
 /// ```
@@ -1191,7 +1191,7 @@ pub fn instrument(args: TokenStream, input: TokenStream) -> TokenStream {
 
 /// Use this macro in place of tracing::instrument to prevent spamming our tracing table.
 /// Because this wraps around tracing::instrument, all parameters mentioned in
-/// https://fburl.com/9jlkb5q4 should be valid.
+/// <https://fburl.com/9jlkb5q4> should be valid.
 ///
 /// ```
 /// #[telemetry::instrument]
@@ -1372,8 +1372,8 @@ impl Parse for ExportAttr {
 
 /// Exports handlers for this actor. The set of exported handlers
 /// determine the messages that may be sent to remote references of
-/// the actor ([`hyperaxtor::ActorRef`]). Only messages that implement
-/// [`hyperactor::RemoteMessage`] may be exported.
+/// the actor (`hyperactor::ActorRef`). Only messages that implement
+/// `hyperactor::RemoteMessage` may be exported.
 ///
 /// # Example
 ///
@@ -1508,8 +1508,8 @@ impl syn::parse::Parse for BehaviorInput {
     }
 }
 
-/// Create a [`Referable`] definition, handling a specific set of message types.
-/// Behaviors are used to create an [`ActorRef`] without having to depend on the
+/// Create a `Referable` definition, handling a specific set of message types.
+/// Behaviors are used to create an `ActorRef` without having to depend on the
 /// actor's implementation. Casts are supported for any remote message handled
 /// by the actor.
 ///
@@ -1865,7 +1865,7 @@ fn validate_hex_uid(s: &str) -> Result<u64, String> {
     u64::from_str_radix(s, 16).map_err(|e| format!("invalid hex uid '{s}': {e}"))
 }
 
-/// Compile-time validated [`hyperactor::id::Uid`] construction.
+/// Compile-time validated `hyperactor::id::Uid` construction.
 ///
 /// Accepts two forms:
 /// - `uid!(_my-singleton)` — a singleton Uid

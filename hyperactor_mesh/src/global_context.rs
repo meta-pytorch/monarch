@@ -11,13 +11,13 @@
 //!
 //! This module has two separate root-context roles:
 //!
-//! - Rust callers use the lazy [`GLOBAL_CONTEXT`] path, exposed through
+//! - Rust callers use the lazy `GLOBAL_CONTEXT` path, exposed through
 //!   [`context()`], [`this_host()`], and [`this_proc()`]. A singleton
 //!   [`Host`] is created with the [`GlobalClientActor`] on its `local_proc`.
-//! - External runtimes such as Python do not use [`GLOBAL_CONTEXT`]. They
+//! - External runtimes such as Python do not use `GLOBAL_CONTEXT`. They
 //!   may register their already-bootstrapped client host mesh through
 //!   [`register_client_host`]. Registration getters are non-bootstrapping and
-//!   must not initialize [`GLOBAL_CONTEXT`].
+//!   must not initialize `GLOBAL_CONTEXT`.
 //!
 //! ```rust,ignore
 //! let cx = context().await;
@@ -60,7 +60,7 @@
 //! ## External runtime registration
 //!
 //! **GC-2 (external registration is non-bootstrapping):** External-runtime
-//! registration lookups must never initialize the lazy Rust [`GLOBAL_CONTEXT`].
+//! registration lookups must never initialize the lazy Rust `GLOBAL_CONTEXT`.
 //! They read only already-initialized cells via `.get()` (`OnceCell::get` for
 //! `GLOBAL_CONTEXT`, `OnceLock::get` for the registration slots), never a
 //! `get_or_init`.

@@ -355,9 +355,9 @@ impl QueuePairRouter {
 /// the connection itself — exchange [`IbvQpInfo`] with the other endpoint's QP
 /// and call `connect` on each side. Lets doorbell tests and the
 /// `cuda_ping_pong` example poke a real QP without going through
-/// [`QueuePairActor`]; both want the legacy queue pair for its direct
+/// `QueuePairActor`; both want the legacy queue pair for its direct
 /// device-doorbell data path, independent of the backend's production
-/// [`IbvDomainImpl::QueuePair`].
+/// `IbvDomainImpl::QueuePair`.
 pub struct RawQueuePair {
     pub self_device: String,
     pub reply: OncePortHandle<Result<legacy::IbvQueuePair, String>>,
@@ -368,7 +368,7 @@ pub struct RawQueuePair {
 pub enum IbvManagerLocalMessage {
     /// Register `local`'s MRs and reply with one
     /// [`IbvRemoteMemoryRegionView`] per registration. Called by
-    /// [`crate::rdma_manager_actor::RdmaManagerActor::request_buffer`]
+    /// [`RdmaManagerActor::request_buffer`](crate::RdmaManagerMessageHandler::request_buffer)
     /// at buffer-creation time.
     ///
     /// The registrations live on `local` itself, so they stay in force for as
@@ -1065,7 +1065,7 @@ where
     /// Translates each op to an `IbvOp`, then forwards them directly to the
     /// relevant queue-pairs when possible; any ops that cannot be forwarded
     /// directly (memory registration needed, QPs don't exist yet) are shipped to
-    /// [`IbvManagerActor`] via [`SubmitOps`]. The manager interleaves local-MR
+    /// [`IbvManagerActor`] via `SubmitOps`. The manager interleaves local-MR
     /// resolution with dispatch.
     ///
     /// Waits for every stripe of every operation. Every stripe failure is

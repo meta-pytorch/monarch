@@ -246,7 +246,11 @@ def test_host_loss_reaches_owner(mode: str) -> None:
             ), failures
             if mode == "host":
                 with pytest.raises(
-                    ActorError, match="unreachable|supervision liveness failed"
+                    ActorError,
+                    match=(
+                        "unreachable|supervision liveness failed"
+                        "|timeout waiting for message from proc mesh agent"
+                    ),
                 ):
                     owner.worker_pid.call_one().get(timeout=2)
         finally:

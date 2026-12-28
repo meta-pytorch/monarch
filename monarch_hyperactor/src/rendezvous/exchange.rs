@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! The exchange behind `serve` and `connect`: the protocol, the rendezvous
+//! The exchange behind `accept` and `connect`: the protocol, the rendezvous
 //! this process opened, and each call's prepared arguments. The TJ-*
 //! invariants are registered in the parent module.
 
@@ -25,12 +25,12 @@ use hyperactor::id::Label;
 use hyperactor_mesh::actor_mesh::ActorMeshRef;
 use hyperactor_mesh::mesh_id::ActorMeshId;
 use hyperactor_remote::rendezvous;
+use hyperactor_remote::rendezvous::Accepted;
+use hyperactor_remote::rendezvous::Acceptor;
 use hyperactor_remote::rendezvous::ConnectError;
 use hyperactor_remote::rendezvous::PairingRejection;
 use hyperactor_remote::rendezvous::RendezvousAddr;
 use hyperactor_remote::rendezvous::RendezvousProtocol;
-use hyperactor_remote::rendezvous::Served;
-use hyperactor_remote::rendezvous::Server;
 use ndslice::Region;
 use ndslice::view::Ranked;
 use pyo3::exceptions::PyRuntimeError;
@@ -51,7 +51,7 @@ use crate::context::PyInstance;
 use crate::runtime::get_tokio_runtime;
 use crate::shape::PyRegion;
 /// What a caller brings to the rendezvous.
-/// Both `serve` and `connect` build one of these.
+/// Both `accept` and `connect` build one of these.
 #[derive(Clone, Debug, Serialize, Deserialize, Named)]
 pub struct ExchangeSide {
     /// The mesh this caller offers to the other side.
@@ -68,7 +68,7 @@ pub struct ExchangeSide {
 }
 wirevalue::register_type!(ExchangeSide);
 
-/// The [`RendezvousProtocol`] used by Python `serve` and `connect`.
+/// The [`RendezvousProtocol`] used by Python `accept` and `connect`.
 ///
 /// Each caller gives the rendezvous an [`ExchangeSide`] with a mesh
 /// reference, its class's ancestry, and the region and class it expects of
@@ -119,7 +119,7 @@ fn canonical_scalar() -> Region {
 }
 
 impl RendezvousProtocol for PythonMeshExchange {
-    /// The server's offer, posted by `serve`.
+    /// The server's offer, posted by `accept`.
     type Provides = ExchangeSide;
     /// The connector's value, sent with the `connect` request.
     type InExchangeFor = ExchangeSide;
@@ -193,10 +193,10 @@ where
 
 /// A rendezvous opened in this process, and the actor that opened it.
 pub(super) struct Opened {
-    /// The actor that opened the rendezvous; only it may serve (TJ-5).
+    /// The actor that opened the rendezvous; only it may accept (TJ-5).
     owner: ActorAddr,
-    /// The handle `serve` posts offers through.
-    server: Server<PythonMeshExchange>,
+    /// The handle `accept` posts offers through.
+    acceptor: Acceptor<PythonMeshExchange>,
 }
 
 impl Opened {
@@ -210,10 +210,10 @@ impl Opened {
         Self::open(owner, || {}).map_err(|e| PyRuntimeError::new_err(e.to_string()))
     }
 
-    /// Record this rendezvous in [`OPENED`], so its opener can serve through
+    /// Record this rendezvous in [`OPENED`], so its opener can accept through
     /// it (TJ-5), and return its address for Python.
     pub(super) fn register(self) -> RendezvousAddr {
-        let address = self.server.address().clone();
+        let address = self.acceptor.address().clone();
         OPENED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -227,12 +227,12 @@ impl Opened {
     /// status lock held until the child is registered with `owner`, so the
     /// owner's shutdown cannot miss it.
     fn open<A: Actor>(owner: &Instance<A>, before_create: impl FnOnce()) -> anyhow::Result<Self> {
-        let server = with_owner_accepting_children(owner, before_create, || {
+        let acceptor = with_owner_accepting_children(owner, before_create, || {
             Ok(rendezvous::open::<PythonMeshExchange>(owner)?)
         })?;
         Ok(Self {
             owner: owner.self_addr().clone(),
-            server,
+            acceptor,
         })
     }
 }
@@ -240,10 +240,10 @@ impl Opened {
 /// Every rendezvous opened in this process, by address (TJ-5).
 ///
 /// Nothing removes an entry. An entry stays after its rendezvous stops, so
-/// the table holds one small entry per `open_rendezvous` for the life of the
+/// the table holds one small entry per `open` for the life of the
 /// process. This is a known limit, not an oversight: a process opens few
 /// rendezvous. A stale entry can still be found. A rendezvous normally stops
-/// before its owner's `__cleanup__` runs, so a `serve` from that cleanup
+/// before its owner's `__cleanup__` runs, so an `accept` from that cleanup
 /// finds the entry, and the stopped rendezvous refuses the offer (TJ-7).
 static OPENED: LazyLock<Mutex<HashMap<RendezvousAddr, Arc<Opened>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -282,7 +282,7 @@ impl ExchangeSide {
     /// Accept the side a pairing delivered, if it offers the region and class
     /// this side expected (TJ-2, TJ-6). Queued calls are released only after
     /// this check.
-    fn accept(
+    fn try_into_mesh(
         self,
         expects: &RegionPredicate,
         expects_class: &str,
@@ -404,17 +404,17 @@ impl ExchangeSide {
     }
 }
 
-/// What `serve` starts with: the rendezvous this actor opened, and the side
+/// What `accept` starts with: the rendezvous this actor opened, and the side
 /// it offers there.
-pub(super) struct ServeArgs {
+pub(super) struct AcceptArgs {
     /// The opened rendezvous, cloned out of `OPENED` so its lock is released.
     opened: Arc<Opened>,
     /// The offer to post.
     side: ExchangeSide,
 }
 
-impl ServeArgs {
-    /// Prepare a `serve` call from Python's arguments. Errors come in this
+impl AcceptArgs {
+    /// Prepare an `accept` call from Python's arguments. Errors come in this
     /// order: whether this actor opened the address (TJ-5), then whether
     /// the offer is valid (TJ-1). Nothing is posted.
     pub(super) fn from_python(
@@ -452,11 +452,11 @@ impl ServeArgs {
         // Use Monarch's runtime for the port and the post below.
         let _runtime = get_tokio_runtime().enter();
         // The rendezvous sends the connector's side to this port on a match,
-        // or `Served::Failed` if it stops with the offer queued.
-        let (result, mut results) = instance.open_port::<Served<ExchangeSide>>();
+        // or `Accepted::Failed` if it stops with the offer queued.
+        let (result, mut results) = instance.open_port::<Accepted<ExchangeSide>>();
         opened
-            .server
-            .serve(&**instance, side, result.bind())
+            .acceptor
+            .accept(&**instance, side, result.bind())
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         // TJ-2: the existing queue drives this shared future and holds calls
         // until the pairing supplies the reference.
@@ -466,8 +466,8 @@ impl ServeArgs {
                 .await
                 .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
             {
-                Served::Paired { peer } => peer.accept(&expects, &expects_class),
-                Served::Failed { reason } => Err(PyRuntimeError::new_err(format!(
+                Accepted::Paired { peer } => peer.try_into_mesh(&expects, &expects_class),
+                Accepted::Failed { reason } => Err(PyRuntimeError::new_err(format!(
                     "the offer failed: {reason}"
                 ))),
             }
@@ -532,7 +532,7 @@ impl ConnectArgs {
         // calls until the pairing supplies the reference. No observation starts
         // another request. Cancelling a Python wait leaves the request running.
         let paired = async move {
-            let served = rendezvous::connect::<PythonMeshExchange>(&cx, &address, side, deadline)
+            let offered = rendezvous::connect::<PythonMeshExchange>(&cx, &address, side, deadline)
                 .await
                 // Report a native connection failure to Python. Each one fails
                 // only the pending mesh (TJ-3).
@@ -545,7 +545,7 @@ impl ConnectArgs {
                     }
                     other => PyRuntimeError::new_err(other.to_string()),
                 })?;
-            served.accept(&expects, &expects_class)
+            offered.try_into_mesh(&expects, &expects_class)
         };
         Ok(PythonActorMesh::new(paired, true))
     }
@@ -678,12 +678,12 @@ mod tests {
         pyo3::Python::initialize();
         let peer = side(gpus(), scalar());
         for matching in ["test.Probe", "test.Actor"] {
-            assert!(peer.clone().accept(&gpus().into(), matching).is_ok());
+            assert!(peer.clone().try_into_mesh(&gpus().into(), matching).is_ok());
         }
 
         let error = peer
             .clone()
-            .accept(&scalar().into(), "test.Probe")
+            .try_into_mesh(&scalar().into(), "test.Probe")
             .err()
             .unwrap();
         assert!(
@@ -693,7 +693,10 @@ mod tests {
             "{error}"
         );
 
-        let error = peer.accept(&gpus().into(), "test.Trainer").err().unwrap();
+        let error = peer
+            .try_into_mesh(&gpus().into(), "test.Trainer")
+            .err()
+            .unwrap();
         assert!(
             error
                 .to_string()
@@ -929,7 +932,7 @@ mod tests {
                     cleaned_up.recv_timeout(Duration::from_millis(500)).is_ok();
             })
             .expect("the owner was running when the open checked");
-            (opened.server.address().clone(), cleaned_up_during_open)
+            (opened.acceptor.address().clone(), cleaned_up_during_open)
         })
         .await
         .unwrap();

@@ -10,18 +10,18 @@ The workers are a pool of rollout generators. Each joins on its own, in any orde
 
 The driver is the client, and it launches the workers the way a scheduler would.
 
-1. The driver calls `open_rendezvous()`. Before it starts any worker, it posts one offer per expected worker, offering its own root client and asking for a `Generator`:
+1. The driver calls `rendezvous.open()`. Before it starts any worker, it posts one offer per expected worker, offering its own root client and asking for a `Generator`:
 
    ```python
-   serve(address, Generator, actor=context().actor_instance, region=Extent([], []).region)
+   rendezvous.accept(address, Generator, actor=context().actor_instance, region=Extent([], []).region)
    ```
 
-   Each `serve` returns a pending `Generator` mesh at once.
+   Each `accept` returns a pending `Generator` mesh at once.
 2. It starts N workers, passing each `str(address)` and its index on the command line.
 3. Each worker parses that text with `RendezvousAddr.from_str`. It spawns its `Generator` on its own proc, so the generator runs inside the process the scheduler started. It then connects, offering its generator and taking the driver's root client in return:
 
    ```python
-   connect(address, Actor, actor=generator, region=Extent([], []).region, timeout=...)
+   rendezvous.connect(address, Actor, actor=generator, region=Extent([], []).region, timeout=...)
    ```
 
    No worker opens a rendezvous, writes an address file, runs a worker loop or offers a host agent.

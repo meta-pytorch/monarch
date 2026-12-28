@@ -199,7 +199,6 @@ def get_parameter(
     raise AttributeError(
         f"Module '{module.__class__.__name__}' has no attribute '{param_name}'"
     )
-    return param
 
 
 # Retrieves the loss for the batch.

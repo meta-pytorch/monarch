@@ -1,0 +1,11 @@
+.self_play_rl-run.env
+.venv/
+build/
+dist/
+target/
+go/_native*.so
+chess/_native*.so
+!Cargo.lock
+*.egg-info/
+__pycache__/
+*.py[cod]

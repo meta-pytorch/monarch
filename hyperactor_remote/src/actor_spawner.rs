@@ -118,7 +118,6 @@ use hyperactor::OncePortHandle;
 use hyperactor::RemoteSpawn;
 use hyperactor::Uid;
 use hyperactor::actor::ActorErrorKind;
-use hyperactor::actor::ActorStatus;
 use hyperactor::context;
 use hyperactor::supervision::ActorSupervisionEvent;
 use hyperactor_config::Flattrs;
@@ -160,8 +159,8 @@ impl Actor for ActorSpawner {
         // Workers report child failures to the remote owner, which decides recovery.
         Ok(!event.is_error()
             || matches!(
-                event.actor_status,
-                ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(_))
+                event.actor_status.error(),
+                Some(ActorErrorKind::UnhandledSupervisionEvent(_))
             ))
     }
 }
@@ -374,6 +373,7 @@ mod tests {
     use hyperactor::Proc;
     use hyperactor::RemoteSpawn;
     use hyperactor::Uid;
+    use hyperactor::actor::ActorStatus;
     use hyperactor::supervision::ActorSupervisionEvent;
     use hyperactor_config::attrs::declare_attrs;
     use serde::Deserialize;

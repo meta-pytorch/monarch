@@ -102,8 +102,8 @@ use hyperactor::channel::ChannelTransport;
 use hyperactor::channel::TcpMode;
 use hyperactor::supervision::ActorSupervisionEvent;
 use hyperactor_remote::rendezvous;
+use hyperactor_remote::rendezvous::Accepted;
 use hyperactor_remote::rendezvous::ConnectError;
-use hyperactor_remote::rendezvous::Served;
 use serde::Deserialize;
 use serde::Serialize;
 use typeuri::Named;
@@ -257,25 +257,25 @@ struct ProbeHost {
     /// File where the trainer writes the token string for later clients to read.
     token_file: PathBuf,
     /// The probe and its rendezvous, once `init()` has created them.
-    serving: Option<Serving>,
+    accepting: Option<Accepting>,
 }
 
 /// The probe and the rendezvous that offers it to clients.
-struct Serving {
-    /// The serving side of the rendezvous actor.
-    server: rendezvous::Server<ProbeProtocol>,
+struct Accepting {
+    /// The accepting side of the rendezvous actor.
+    acceptor: rendezvous::Acceptor<ProbeProtocol>,
     /// The probe's two-message interface, offered to each client.
     probe: ActorRef<ProbeLike>,
 }
 
-impl Serving {
+impl Accepting {
     /// Offer the probe to one client. Route the outcome to `ProbeHost`'s
-    /// `Handler<Served<ActorAddr>>` implementation.
-    fn serve(&self, this: &Instance<ProbeHost>) -> anyhow::Result<()> {
-        self.server.serve(
+    /// `Handler<Accepted<ActorAddr>>` implementation.
+    fn accept(&self, this: &Instance<ProbeHost>) -> anyhow::Result<()> {
+        self.acceptor.accept(
             this,
             self.probe.clone(),
-            this.port::<Served<ActorAddr>>().bind(),
+            this.port::<Accepted<ActorAddr>>().bind(),
         )?;
         Ok(())
     }
@@ -285,7 +285,7 @@ impl Serving {
 impl Actor for ProbeHost {
     /// Spawn the probe, offer it through a new rendezvous, and publish the
     /// rendezvous's address as the token for later clients.
-    /// `rendezvous::open()` spawns the rendezvous actor and returns its server.
+    /// `rendezvous::open()` spawns the rendezvous actor and returns its acceptor.
     /// Both actors become children of this `ProbeHost`; the training loop
     /// remains a separate task sharing the same state.
     async fn init(&mut self, this: &Instance<Self>) -> anyhow::Result<()> {
@@ -295,21 +295,21 @@ impl Actor for ProbeHost {
             state: self.state.clone(),
         });
         // This call spawns the rendezvous actor; it does not just format a token.
-        // The returned server holds that new actor's address.
+        // The returned acceptor holds that new actor's address.
         // Parent the rendezvous actor under this `ProbeHost`, not `Probe`.
-        let server = rendezvous::open::<ProbeProtocol>(this)?;
-        let serving = Serving {
-            server,
+        let acceptor = rendezvous::open::<ProbeProtocol>(this)?;
+        let accepting = Accepting {
+            acceptor,
             // Give each client the probe's two-message interface.
             probe: probe.bind::<ProbeLike>(),
         };
-        // Each offer admits one client; the `Served` handler offers again.
-        serving.serve(this)?;
+        // Each offer admits one client; the `Accepted` handler offers again.
+        accepting.accept(this)?;
         // Share the token through a file, outside Monarch's messaging system.
         // A later client reads it to learn how to reach the rendezvous actor.
-        write_text(&self.token_file, &serving.server.address().to_string()).await?;
+        write_text(&self.token_file, &accepting.acceptor.address().to_string()).await?;
         println!("trainer: token written to {}", self.token_file.display());
-        self.serving = Some(serving);
+        self.accepting = Some(accepting);
         Ok(())
     }
 
@@ -329,7 +329,7 @@ impl Actor for ProbeHost {
 }
 
 #[async_trait]
-impl Handler<Served<ActorAddr>> for ProbeHost {
+impl Handler<Accepted<ActorAddr>> for ProbeHost {
     /// Log the address supplied by a client that took the probe offer, then
     /// offer the probe again for the next client.
     /// The rendezvous actor sends this result with the client's `ActorAddr`,
@@ -339,23 +339,23 @@ impl Handler<Served<ActorAddr>> for ProbeHost {
     async fn handle(
         &mut self,
         cx: &Context<Self>,
-        message: Served<ActorAddr>,
+        message: Accepted<ActorAddr>,
     ) -> anyhow::Result<()> {
         match message {
-            Served::Paired { peer } => {
+            Accepted::Paired { peer } => {
                 println!("trainer: client {peer} connected");
-                self.serving
+                self.accepting
                     .as_ref()
                     .expect("init() creates the rendezvous before any offer")
-                    .serve(cx)?;
+                    .accept(cx)?;
             }
             // The rendezvous sends `Failed` only while it stops (RDV-7 in
             // `rendezvous`), so there is no rendezvous left to offer through,
-            // and serving again would post to a stopped actor. It is this
+            // and accepting again would post to a stopped actor. It is this
             // actor's child, so it normally stops because this actor is
             // stopping. If it stopped on its own, the trainer keeps running,
             // but the token no longer admits clients.
-            Served::Failed { reason } => println!("trainer: probe offer failed: {reason}"),
+            Accepted::Failed { reason } => println!("trainer: probe offer failed: {reason}"),
         }
         Ok(())
     }
@@ -425,7 +425,7 @@ async fn run_trainer(token_file: PathBuf) -> anyhow::Result<()> {
     let host = proc.spawn(ProbeHost {
         state,
         token_file,
-        serving: None,
+        accepting: None,
     });
     // Wait for the root actor to stop, not for the training loop to finish.
     // This keeps the trainer role alive while clients join and use the probe.

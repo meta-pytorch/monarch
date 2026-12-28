@@ -14,19 +14,21 @@ test path). For example, ``DISABLED python/tests/test_example.py`` disables
 every pytest test collected from that file.
 
 Run this script from the project root before running tests.
+If the GitHub query fails, use the snapshot in disabled_tests_fallback.txt.
 
 Outputs:
   disabled_tests.txt            -- one test name per line; read by conftest.py
-  .config/nextest-disabled.toml -- nextest tool-config with a filter expression;
-                                   pass to `cargo nextest run --tool-config-file`
+  .config/nextest-filter.txt    -- filter expression for `cargo nextest run -E`
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -34,7 +36,35 @@ from pathlib import Path
 
 _REPO = "meta-pytorch/monarch"
 _DISABLED_TESTS_FILE = Path("disabled_tests.txt")
+_FALLBACK_FILE = Path(__file__).with_name("disabled_tests_fallback.txt")
 _NEXTEST_FILTER_FILE = Path(".config/nextest-filter.txt")
+
+
+def _fetch_issue_page(
+    request: urllib.request.Request,
+) -> tuple[list[dict[str, object]], int] | None:
+    for delay in (2, 5, None):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = json.loads(response.read())
+            if not isinstance(data, dict) or data.get("incomplete_results"):
+                raise ValueError("GitHub issue search did not return a complete result")
+            items = data.get("items")
+            total_count = data.get("total_count")
+            if not isinstance(items, list) or not isinstance(total_count, int):
+                raise ValueError("invalid GitHub issue search response")
+            return items, total_count
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            if delay is None or (
+                isinstance(error, urllib.error.HTTPError)
+                and error.code not in (403, 429, 500, 502, 503, 504)
+            ):
+                print(
+                    f"Warning: could not fetch GitHub issues: {error}", file=sys.stderr
+                )
+                return None
+            time.sleep(delay)
+    raise AssertionError("issue fetch did not complete")
 
 
 def fetch_disabled_test_names_with_status() -> tuple[list[str], bool]:
@@ -42,7 +72,8 @@ def fetch_disabled_test_names_with_status() -> tuple[list[str], bool]:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    token = os.environ.get("GITHUB_TOKEN")
+    # PyTorch's reusable Linux workflows expose secrets with a SECRET_ prefix.
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("SECRET_GITHUB_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
@@ -55,17 +86,13 @@ def fetch_disabled_test_names_with_status() -> tuple[list[str], bool]:
             f"&per_page=100&page={page}"
         )
         req = urllib.request.Request(url, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data: dict[str, object] = json.loads(resp.read().decode())
-        except urllib.error.URLError as e:
-            print(f"Warning: could not fetch GitHub issues: {e}", file=sys.stderr)
+        result = _fetch_issue_page(req)
+        if result is None:
             return [], False
 
-        batch = data.get("items", [])
-        assert isinstance(batch, list)
+        batch, total_count = result
         issues.extend(batch)
-        if len(issues) >= int(data.get("total_count", 0)) or len(batch) < 100:
+        if len(issues) >= total_count or len(batch) < 100:
             break
         page += 1
 
@@ -150,8 +177,30 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    names, _ = fetch_disabled_test_names_with_status()
-    if names:
+    if (
+        not args.force
+        and _DISABLED_TESTS_FILE.exists()
+        and _NEXTEST_FILTER_FILE.exists()
+    ):
+        print("Using existing disabled-test overrides.")
+        return
+
+    names, fetched = fetch_disabled_test_names_with_status()
+    if not fetched:
+        try:
+            lines = _FALLBACK_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError as error:
+            parser.exit(1, f"Could not read disabled-test snapshot: {error}\n")
+        names = [
+            name
+            for line in lines
+            if (name := line.strip()) and not name.startswith("#")
+        ]
+        print(
+            f"Warning: using {_FALLBACK_FILE.name} after the failed GitHub fetch.",
+            file=sys.stderr,
+        )
+    elif names:
         print(f"Found {len(names)} disabled test(s) from GitHub issues:")
         for name in names:
             print(f"  {name}")

@@ -426,6 +426,25 @@ html[data-theme="dark"] {
     line-height: 1.6;
 }
 
+/* Primary landing-page entry at the top of navbar section dropdowns */
+.bd-header ul.navbar-nav .dropdown-menu li.monarch-dropdown-overview {
+    border-bottom: 1px solid var(--pst-color-border);
+    margin-bottom: 0.25rem;
+    padding-bottom: 0.25rem;
+}
+
+.bd-header ul.navbar-nav .dropdown-menu li.monarch-dropdown-overview > a.dropdown-item {
+    font-weight: 600;
+}
+
+/* Prevent theme dark-mode img white-background rules from bleeding around rounded SVG corners */
+img.monarch-diagram {
+    background: transparent !important;
+    border-radius: 16px;
+    display: block;
+    margin: 1.75rem 0 2.5rem;
+}
+
 @media (max-width: 900px) {
     .monarch-hero {
         padding: 2rem 1.4rem 1.75rem;

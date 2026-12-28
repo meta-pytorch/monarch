@@ -98,7 +98,8 @@ use crate::shape::PyRegion;
 /// assign `cmd.env = {...}` to replace the whole mapping.
 #[pyclass(
     name = "BootstrapCommand",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyBootstrapCommand {
@@ -555,14 +556,16 @@ impl PyHostMesh {
 #[derive(Clone)]
 #[pyclass(
     name = "HostMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 pub(crate) struct PyHostMeshImpl(SharedCell<HostMesh>);
 
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "HostMeshRefImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 pub(crate) struct PyHostMeshRefImpl(HostMeshRef);
 
@@ -887,7 +890,8 @@ fn shutdown_local_host_mesh(timeout_secs: Option<f64>) -> PyResult<PyHandle> {
 /// `_spawn_admin` to `_start_periodic_snapshots_http`.
 #[pyclass(
     name = "PyMeshAdminRef",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyMeshAdminRef(hyperactor::ActorRef<hyperactor_mesh::mesh_admin::MeshAdminAgent>);

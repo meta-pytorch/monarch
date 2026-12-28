@@ -10,5 +10,11 @@
 //! Each sink implements `TraceEventSink` and writes events to a specific
 //! backend (Perfetto, glog, etc.).
 
+use smallvec_v2::SmallVec;
+
+use crate::trace_dispatcher::TraceField;
+
 pub mod glog;
 pub mod perfetto;
+
+type SpanFields = SmallVec<TraceField, 4>;

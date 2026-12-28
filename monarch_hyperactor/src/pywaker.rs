@@ -29,7 +29,7 @@
 //! byte into the pipe. The Python (read side) event registers the read fd into its
 //! asyncio event loop. Thus the pipe acts as a notification queue. When the fd becomes
 //! readable, the python event drains the pipe and then sets an `asyncio.Event` to notify
-//! any waiters. [`pipe`] supplies the same pipe to a reader that is not an event loop,
+//! any waiters. `pipe` supplies the same pipe to a reader that is not an event loop,
 //! such as a sync actor's inbox, which waits on the read fd with `poll`.
 //!
 //! Each read side has a single reader thread, and is thus free of race conditions: an

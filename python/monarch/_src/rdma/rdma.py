@@ -458,8 +458,8 @@ class RDMABuffer:
         Keyword Args:
             timeout (int, optional): Timeout in seconds. Defaults to 60s.
         Returns:
-            Future[None]: A Monarch Future that resolves to ``None`` when
-                the read completes.
+            monarch.actor.Future[None]: A Monarch Future that resolves to
+                ``None`` when the read completes.
         Raises:
             ValueError: If ``dst`` is smaller than the RDMA buffer.
         """
@@ -482,8 +482,8 @@ class RDMABuffer:
         Keyword Args:
             timeout (int, optional): Timeout in seconds. Defaults to 60s.
         Returns:
-            Future[None]: A Monarch Future that resolves to ``None`` when
-                the write completes.
+            monarch.actor.Future[None]: A Monarch Future that resolves to
+                ``None`` when the write completes.
         Raises:
             ValueError: If ``src`` exceeds the RDMA buffer size.
         """

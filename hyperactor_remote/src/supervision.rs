@@ -1871,8 +1871,8 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(worker_event)) =
-            &event.actor_status
+        let Some(ActorErrorKind::UnhandledSupervisionEvent(worker_event)) =
+            event.actor_status.error()
         else {
             panic!("expected supervisor failure caused by the worker");
         };
@@ -2913,8 +2913,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(event.observation.is_none(), "{event:?}");
-        let ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(link)) =
-            &event.actor_status
+        let Some(ActorErrorKind::UnhandledSupervisionEvent(link)) = event.actor_status.error()
         else {
             panic!("expected the supervised actor's failure: {event:?}");
         };
@@ -2970,8 +2969,8 @@ mod tests {
         );
         assert!(
             matches!(
-                event.caused_by().actor_status,
-                ActorStatus::Failed(ActorErrorKind::Aborted(_))
+                event.caused_by().actor_status.error(),
+                Some(ActorErrorKind::Aborted(_))
             ),
             "the lost link should surface as aborted: {event:?}"
         );

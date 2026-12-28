@@ -30,7 +30,7 @@
 //! # })
 //! ```
 //!
-//! Mailboxes also provide a form of one-shot ports, called [`OncePort`],
+//! Mailboxes also provide a form of one-shot ports, called `OncePort`,
 //! that permits at most one message transmission:
 //!
 //! ```
@@ -49,7 +49,7 @@
 //! # })
 //! ```
 //!
-//! [`OncePort`]s are correspondingly used for RPC replies in the actor
+//! `OncePort`s are correspondingly used for RPC replies in the actor
 //! system.
 //!
 //! ## Remote ports and serialization
@@ -1917,7 +1917,7 @@ impl Mailbox {
     }
 
     /// Open a new port with an accumulator with default reduce options.
-    /// See [`open_accum_port_opts`] for more details.
+    /// See [`open_accum_port_opts`](Self::open_accum_port_opts) for more details.
     pub fn open_accum_port<A>(&self, accum: A) -> (PortHandle<A::Update>, PortReceiver<A::State>)
     where
         A: Accumulator + Send + Sync + 'static,
@@ -2560,7 +2560,7 @@ impl<M: Message> fmt::Debug for PortHandleInner<M> {
 /// serialized to be sent to other actors. However, when a port is
 /// deserialized, it may no longer be used to send messages directly
 /// to a mailbox since it is no longer associated with a local mailbox
-/// ([`Mailbox::send`] will fail). However, the runtime may accept
+/// ([`Endpoint::post`] will fail). However, the runtime may accept
 /// remote Ports, and arrange for these messages to be delivered
 /// indirectly through inter-node message passing.
 #[derive(Debug)]
@@ -3047,7 +3047,7 @@ impl<M> Stream for PortReceiver<M> {
     }
 }
 
-/// A receiver of M-typed messages from [`OncePort`]s.
+/// A receiver of M-typed messages from `OncePort`s.
 pub struct OncePortReceiver<M> {
     receiver: Option<oneshot::Receiver<M>>,
     port_id: PortAddr,
@@ -7437,7 +7437,7 @@ mod tests {
 
         let (user_port, _user_rx) = mailbox.open_port::<u64>();
 
-        mailbox.close(ActorStatus::Failed(ActorErrorKind::Generic(
+        mailbox.close(ActorStatus::failed(ActorErrorKind::Generic(
             "test failure".to_string(),
         )));
 
@@ -7512,7 +7512,7 @@ mod tests {
         let proc = Proc::isolated();
         let client = proc.client("client");
 
-        mailbox.close(ActorStatus::Failed(ActorErrorKind::Generic(
+        mailbox.close(ActorStatus::failed(ActorErrorKind::Generic(
             "test failure".to_string(),
         )));
 
@@ -7520,7 +7520,7 @@ mod tests {
         assert_matches!(
             err.kind(),
             MailboxSenderErrorKind::Mailbox(mailbox_err)
-                if matches!(mailbox_err.kind(), MailboxErrorKind::OwnerTerminated(ActorStatus::Failed(ActorErrorKind::Generic(msg))) if msg == "test failure")
+                if matches!(mailbox_err.kind(), MailboxErrorKind::OwnerTerminated(status) if matches!(status.error(), Some(ActorErrorKind::Generic(msg)) if msg == "test failure"))
         );
     }
 

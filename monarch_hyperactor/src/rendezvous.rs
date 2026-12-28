@@ -6,12 +6,12 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Python's `serve` and `connect`: a rendezvous-facilitated exchange of actor
+//! Python's `accept` and `connect`: a rendezvous-facilitated exchange of actor
 //! mesh references.
 //!
 //! An actor opens a rendezvous and hands out its address. Python uses a
 //! `RendezvousAddr` for calls and its text form when passing it to another
-//! process. Each `serve` offers a mesh reference through the rendezvous, and
+//! process. Each `accept` offers a mesh reference through the rendezvous, and
 //! each `connect` asks for that reference while offering one of its own.
 //! Every call names the class it expects of the other side's mesh, and
 //! either the exact region it expects or `ONE_RANK`, any one-rank region.
@@ -33,13 +33,13 @@
 //! gives it Python's protocol and the Python calls.
 //!
 //! See `monarch._src.actor.rendezvous` for a Python example showing
-//! `open_rendezvous`, `serve`, and `connect`.
+//! `open`, `accept`, and `connect`.
 //!
 //! ## Token-join invariants (TJ-*)
 //!
 //! - **TJ-1 (check before sending).** `RendezvousAddr.from_str` checks the
 //!   address text and raises `ValueError` if it cannot be parsed. Passing
-//!   text to `serve` or `connect` raises `TypeError` before sending. An
+//!   text to `accept` or `connect` raises `TypeError` before sending. An
 //!   invalid timeout or an offered instance that isn't the caller's own
 //!   raises `ValueError` before sending. An offer that is neither a mesh nor an
 //!   instance raises `TypeError`, also before sending. An expected class is
@@ -65,7 +65,7 @@
 //!   stays for a matching one.
 //! - **TJ-4 (opener owns its rendezvous).** Opening neither changes mesh
 //!   ownership nor permits the rendezvous to outlive the actor that opened it.
-//! - **TJ-5 (serve through the opener).** `serve` names an address opened by
+//! - **TJ-5 (accept through the opener).** `accept` names an address opened by
 //!   the calling actor in this process. Any other address raises `ValueError`.
 //! - **TJ-6 (class checked twice).** Each side's expected class must be in the
 //!   other side's offered ancestry: every class in the offered class's
@@ -76,7 +76,7 @@
 //!   names that arrive with the reference, before queued calls are released.
 //!   Both sides must import a class under the same name, and the check catches
 //!   programs that disagree, not a peer that misreports its ancestry.
-//! - **TJ-7 (a refused offer raises).** A `serve` whose offer the rendezvous
+//! - **TJ-7 (a refused offer raises).** An `accept` whose offer the rendezvous
 //!   refuses raises `RuntimeError` at the call and returns no mesh. A
 //!   rendezvous refuses offers once stopping has closed it to new messages
 //!   (`hyperactor_remote`'s RDV-10), which has usually happened before its
@@ -91,11 +91,11 @@ use monarch_types::MapPyErr;
 use pyo3::prelude::*;
 use pyo3::types::PyType;
 
+use self::exchange::AcceptArgs;
 use self::exchange::ConnectArgs;
 use self::exchange::Offered;
 use self::exchange::Opened;
 use self::exchange::RegionPredicate;
-use self::exchange::ServeArgs;
 use crate::actor_mesh::PythonActorMesh;
 use crate::context::PyInstance;
 use crate::shape::PyRegion;
@@ -183,25 +183,25 @@ impl From<Expects<'_>> for RegionPredicate {
 
 /// Open a rendezvous owned by the calling actor and return its address.
 ///
-/// Called by Python's `open_rendezvous()`. `instance` is the calling actor,
+/// Called by Python's `open()`. `instance` is the calling actor,
 /// or the process's root client outside an actor. Stopping that actor stops
 /// the rendezvous. A stopping or ended actor raises `RuntimeError` (TJ-4).
 #[pyfunction]
-fn open_rendezvous(instance: &PyInstance) -> PyResult<PyRendezvousAddr> {
+fn open(instance: &PyInstance) -> PyResult<PyRendezvousAddr> {
     let inner = Opened::from_python(instance)?.register();
     Ok(PyRendezvousAddr { inner })
 }
 
 /// Post one offer at `address` and return the connector's mesh, pending.
 ///
-/// Called by Python's `serve()`. The returned mesh has region `expects`, or
+/// Called by Python's `accept()`. The returned mesh has region `expects`, or
 /// the scalar region for `ONE_RANK`, and its calls queue until a connector
 /// pairs. A connector whose mesh's region doesn't satisfy `expects`, or
 /// whose class's ancestry lacks `expects_class`, is refused, and the offer
 /// stays (TJ-2, TJ-3, TJ-6). A rendezvous that refuses the offer raises
 /// `RuntimeError` here (TJ-7).
 #[pyfunction]
-fn serve(
+fn accept(
     instance: &PyInstance,
     address: &PyRendezvousAddr,
     offered: Offered<'_>,
@@ -209,7 +209,7 @@ fn serve(
     expects_class: &Bound<'_, PyType>,
 ) -> PyResult<PythonActorMesh> {
     // TJ-1/TJ-5: every check precedes posting the offer.
-    ServeArgs::from_python(
+    AcceptArgs::from_python(
         instance,
         &address.inner,
         offered,
@@ -252,8 +252,8 @@ pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRendezvousAddr>()?;
     module.add_class::<PyOneRank>()?;
     for function in [
-        wrap_pyfunction!(open_rendezvous, module)?,
-        wrap_pyfunction!(serve, module)?,
+        wrap_pyfunction!(open, module)?,
+        wrap_pyfunction!(accept, module)?,
         wrap_pyfunction!(connect, module)?,
     ] {
         function.setattr(

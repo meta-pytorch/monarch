@@ -1019,6 +1019,7 @@ mod tests {
     use hyperactor::ActorHandle;
     use hyperactor::Proc;
     use hyperactor::RemoteSpawn;
+    use hyperactor::actor::ActorStatus;
     use hyperactor::channel::ChannelAddr;
 
     use super::TcpBackend;
@@ -1736,31 +1737,15 @@ mod tests {
         let mut envs = setup_tcp_env(buf_size).await?;
 
         // Do a transfer so the receive loop and outbound connections are live.
-        let mut src = vec![0u8; buf_size];
-        for (i, byte) in src.iter_mut().enumerate() {
-            *byte = (i % 256) as u8;
-        }
-        test_write(&envs[0].local_memory, 0, &src)?;
-        let remote = envs[1].rdma_remote_buf.clone();
-        let env = &mut envs[0];
-        env.tcp_backend
-            .submit(
-                &env.instance,
-                vec![RdmaOp {
-                    op_type: RdmaOpType::WriteFromLocal,
-                    local: env.local_memory.clone(),
-                    remote: remote.clone(),
-                }],
-                Duration::from_secs(30),
-            )
-            .await?;
+        do_write_test(&mut envs, buf_size, Duration::from_secs(30)).await?;
 
-        // Stop the RdmaManagerActor, which cascades to TcpManagerActor.
-        // The test timeout ensures we detect hangs in the cleanup path.
-        envs[0].rdma_handle.drain_and_stop("test")?;
-        envs[0].rdma_handle.clone().await;
-        envs[1].rdma_handle.drain_and_stop("test")?;
-        envs[1].rdma_handle.clone().await;
+        for env in envs {
+            let rdma_handle = env.rdma_handle.clone();
+            // The fixture sends ReleaseBuffer to the manager when dropped.
+            drop(env);
+            rdma_handle.drain_and_stop("test")?;
+            assert_eq!(rdma_handle.await, ActorStatus::Stopped("test".into()));
+        }
 
         Ok(())
     }

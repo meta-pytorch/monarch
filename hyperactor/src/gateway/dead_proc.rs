@@ -18,7 +18,7 @@
 //!   request gets [`DeliveryProgressResponse::ActorGone`], as for a
 //!   terminated actor on a live proc;
 //! * [`StatusMessage::GetTaggedStatus`] gets its tag and the status;
-//! * [`StatusMessage::SubscribeTerminal`] gets the status at once;
+//! * [`StatusMessage::SubscribeTerminal`] gets the optional tag and status at once;
 //! * [`StatusMessage::UnsubscribeTerminal`] is dropped;
 //! * any other message is returned undeliverable, with the status as the
 //!   reason.
@@ -30,7 +30,6 @@
 use std::sync::Weak;
 
 use async_trait::async_trait;
-use hyperactor_config::Flattrs;
 
 use super::GatewayState;
 use super::PeerAttachGuard;
@@ -47,12 +46,11 @@ use crate::mailbox::TransportFailureReason;
 use crate::mailbox::Undeliverable;
 use crate::mailbox::UndeliverableReason;
 use crate::mailbox::monitored_return_handle;
-use crate::ordering::SEQ_INFO;
-use crate::ordering::SeqInfo;
 use crate::port::ControlPort;
 use crate::proc::DeliveryProgressResponse;
 use crate::proc::StatusMessage;
 use crate::proc::TaggedStatus;
+use crate::proc::TerminalSubscriber;
 
 impl PeerAttachGuard {
     /// Replace this peer's route with a dead-proc route, which answers for
@@ -115,20 +113,14 @@ impl DeadProc {
                     tracing::error!("dead-proc delivery progress reply failed: {err}");
                 }
             }
-            StatusMessage::SubscribeTerminal { subscriber, .. } => {
-                let envelope = MessageEnvelope::serialize(
-                    actor,
-                    subscriber.into_port_addr(),
-                    &Some(self.status.clone()),
-                    Flattrs::new(),
-                );
-                let Ok(mut envelope) = envelope else {
-                    tracing::error!("failed to serialize dead-proc terminal status notification");
-                    return;
-                };
-                envelope.set_header(SEQ_INFO, SeqInfo::Direct);
-                envelope.set_return_undeliverable(false);
-                self.gateway.post(envelope, monitored_return_handle());
+            StatusMessage::SubscribeTerminal {
+                tag, subscriber, ..
+            } => {
+                TerminalSubscriber {
+                    tag,
+                    port: subscriber,
+                }
+                .notify(&self.gateway, actor, Some(self.status.clone()));
             }
             StatusMessage::UnsubscribeTerminal { .. } => {}
             StatusMessage::GetTaggedStatus { tag, reply } => {
@@ -176,6 +168,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use hyperactor_config::Flattrs;
     use serde_multipart::Part;
     use timed_test::async_timed_test;
     use tokio::sync::mpsc;
@@ -189,6 +182,7 @@ mod tests {
     use crate::Proc;
     use crate::ProcAddr;
     use crate::ProcId;
+    use crate::TerminalStatus;
     use crate::client::Client;
     use crate::id::Uid;
     use crate::mailbox::DeliveryFailureKind;
@@ -401,7 +395,7 @@ mod tests {
         guard.mark_dead(killed());
         let actor = actor_behind(&gateway, &uid, "actor");
 
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         let subscription_id = Uuid::new_v4();
         actor.status_port().post(
             &client,
@@ -411,14 +405,19 @@ mod tests {
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: Some(Part::serialize(&"tag".to_string()).unwrap()),
                 subscriber: subscriber.bind(),
             },
         );
-        let status = time::timeout(Duration::from_secs(5), status_rx.recv())
+        let notification = time::timeout(Duration::from_secs(5), status_rx.recv())
             .await
             .expect("terminal status notification should arrive")
             .unwrap();
-        assert_eq!(status, Some(killed()));
+        assert_eq!(
+            notification.tag.unwrap().deserialized::<String>().unwrap(),
+            "tag"
+        );
+        assert_eq!(notification.status, Some(killed()));
         assert!(
             time::timeout(Duration::from_millis(100), status_rx.recv())
                 .await

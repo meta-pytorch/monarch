@@ -39,6 +39,7 @@ use crate::Port;
 use crate::PortRef;
 use crate::RemoteMessage;
 use crate::StatusMessage;
+use crate::TerminalStatus;
 use crate::actor::ActorStatus;
 use crate::actor::Referable;
 use crate::config::ACTOR_MONITOR_DELIVERY_TIMEOUT;
@@ -53,7 +54,8 @@ use crate::ordering::Sequencer;
 use crate::proc::DeliveryProgressResponse;
 use crate::supervision::local_fence;
 
-const DEFAULT_INITIAL_DELAY: Duration = Duration::from_secs(2);
+/// Delay before an activated monitor first polls.
+pub const DEFAULT_INITIAL_DELAY: Duration = Duration::from_secs(2);
 
 /// The current state of an actor monitor.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Named)]
@@ -179,7 +181,7 @@ impl MonitorFailure {
     Named
 )]
 #[derivative(PartialEq, Eq)]
-#[error("synthetic supervision event for {subject}: {failure}")]
+#[error("{failure}")]
 pub struct SyntheticSupervision {
     /// The actor whose liveness failure caused the synthetic event.
     pub subject: ActorAddr,
@@ -190,6 +192,19 @@ pub struct SyntheticSupervision {
     pub(crate) local_fence: Arc<AtomicBool>,
 }
 wirevalue::register_type!(SyntheticSupervision);
+
+impl SyntheticSupervision {
+    /// The liveness failure `failure` of `subject`, detected outside an
+    /// [`ActorSupervisor`]. Like a deserialized event, it has no monitor
+    /// cancellation fence.
+    pub fn new(subject: ActorAddr, failure: MonitorFailure) -> Self {
+        Self {
+            subject,
+            failure: Box::new(failure),
+            local_fence: local_fence(),
+        }
+    }
+}
 
 /// A handle to a child actor that monitors another actor's liveness.
 #[derive(Debug)]
@@ -676,9 +691,6 @@ struct MonitorPollTimeout;
 struct MonitorStatusReply(Option<ActorStatus>);
 
 #[derive(Debug)]
-struct MonitorTerminalStatus(Option<ActorStatus>);
-
-#[derive(Debug)]
 struct MonitorDeliveryReply(DeliveryProgressResponse);
 
 #[derive(Debug)]
@@ -692,10 +704,7 @@ struct DeliveryPollResult {
 impl Actor for MonitorActor {
     async fn init(&mut self, this: &Instance<Self>) -> anyhow::Result<()> {
         this.set_system();
-        let subscriber = this
-            .port::<MonitorTerminalStatus>()
-            .contramap(MonitorTerminalStatus)
-            .bind();
+        let subscriber = this.port::<TerminalStatus>().bind();
         let subscription_id = Uuid::new_v4();
         let mut status_port = self.target.status_port();
         status_port.return_undeliverable(false);
@@ -703,6 +712,7 @@ impl Actor for MonitorActor {
             this,
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber,
             },
         );
@@ -877,11 +887,11 @@ impl MonitorPollActor {
 }
 
 #[async_trait]
-impl Handler<MonitorTerminalStatus> for MonitorActor {
+impl Handler<TerminalStatus> for MonitorActor {
     async fn handle(
         &mut self,
         cx: &Context<Self>,
-        MonitorTerminalStatus(status): MonitorTerminalStatus,
+        TerminalStatus { status, .. }: TerminalStatus,
     ) -> anyhow::Result<()> {
         if matches!(self.state, MonitorState::Failed(_)) {
             return Ok(());
@@ -2224,8 +2234,8 @@ mod tests {
             .expect("the owner's failure should reach its parent")
             .unwrap();
         assert_eq!(event.actor_id, owner_id);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) =
-            &event.caused_by().actor_status
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) =
+            event.caused_by().actor_status.error()
         else {
             panic!(
                 "expected a synthetic supervision root cause, got {:?}",
@@ -2256,8 +2266,7 @@ mod tests {
 
         let event = event_rx.recv().await.unwrap();
         assert_eq!(event.actor_id, monitor_id);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) =
-            event.actor_status
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) = event.actor_status.error()
         else {
             panic!("expected synthetic supervision event");
         };
@@ -2295,8 +2304,7 @@ mod tests {
 
         let event = event_rx.recv().await.unwrap();
         assert_eq!(event.actor_id, monitor_id);
-        let ActorStatus::Failed(ActorErrorKind::SyntheticSupervision(synthetic)) =
-            event.actor_status
+        let Some(ActorErrorKind::SyntheticSupervision(synthetic)) = event.actor_status.error()
         else {
             panic!("expected synthetic supervision event");
         };

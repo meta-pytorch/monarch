@@ -21,7 +21,11 @@ These API functions define monarch's distributed tensor computation API. See :do
 
 .. autofunction:: get_active_mesh
 
-.. autofunction:: no_mesh
+.. data:: no_mesh
+
+   A stand-in for a device mesh with nothing active. Enter
+   ``no_mesh.activate()`` to run code outside any mesh, for example when
+   comparing tensors that you fetched to the CPU.
 
 .. autofunction:: to_mesh
 
@@ -45,11 +49,15 @@ These API functions define monarch's distributed tensor computation API. See :do
 
 .. autofunction:: grad_generator
 
-.. autofunction:: timer
-
 .. autofunction:: world_mesh
 
-.. autofunction:: function_resolvers
+.. data:: function_resolvers
+
+   The resolvers Monarch tries, in order, to turn the target of a remote
+   call into something a worker can resolve. Each resolver returns a
+   resolvable function, or ``None`` when it doesn't handle the value.
+   The defaults cover torch operators, dotted import paths, importable
+   Python functions, and finally anything cloudpickle can serialize.
 
 
 Types
@@ -118,3 +126,10 @@ Builtins
    :members:
    :undoc-members:
    :show-inheritance:
+
+
+Timing
+======
+
+.. automodule:: monarch.timer
+   :members:

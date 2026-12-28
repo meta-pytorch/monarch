@@ -194,7 +194,7 @@ impl CqPool {
         let limit = self.queue_pairs_per_cq;
         let claimed = self.completion_queues.iter().find(|cq| {
             cq.leases
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
                     (live < limit).then_some(live + 1)
                 })
                 .is_ok()

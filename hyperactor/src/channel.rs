@@ -43,6 +43,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate as hyperactor;
 use crate::RemoteMessage;
+pub mod admission;
 pub(crate) mod local;
 pub(crate) mod net;
 
@@ -888,7 +889,7 @@ impl ChannelTransport {
     }
 
     /// Returns true if this transport can carry the duplex byte-stream
-    /// protocol (see [`crate::channel::net::duplex`]). This is a
+    /// protocol (see [`crate::channel::duplex`]). This is a
     /// distinct predicate from [`is_net`](Self::is_net): the in-process
     /// [`Local`](ChannelTransport::Local) transport is not a kernel
     /// socket (so `is_net` is false) yet is still served over the net
@@ -1065,7 +1066,7 @@ pub enum ChannelAddr {
     Local(u64),
 
     /// A unix domain socket address. Supports both absolute path names as
-    ///  well as "abstract" names per https://manpages.debian.org/unstable/manpages/unix.7.en.html#Abstract_sockets
+    ///  well as "abstract" names per <https://manpages.debian.org/unstable/manpages/unix.7.en.html#Abstract_sockets>
     Unix(net::unix::SocketAddr),
 
     /// A pair of addresses, one for the client and one for the server:
@@ -1339,6 +1340,10 @@ pub enum DialAddrParseError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ZmqAddrPurpose {
     Listen,
+    /// For callers that keep the socket returned by the parser.
+    /// In a protected process, refuse a direct `tcp://host:fdN` address
+    /// before calling `listen()` (ADM-6).
+    Serve,
     Dial,
 }
 
@@ -1372,7 +1377,7 @@ impl ChannelAddr {
     /// result as an identity should canonicalize it with
     /// [`ChannelAddr::into_dial_addr`].
     pub fn from_zmq_url(address: &str) -> Result<Self, anyhow::Error> {
-        let (addr, _listener) = Self::from_zmq_url_with_listener(address)?;
+        let (addr, _listener) = Self::parse_zmq_listen_url(address, ZmqAddrPurpose::Listen)?;
         Ok(addr)
     }
 
@@ -1404,10 +1409,23 @@ impl ChannelAddr {
     /// is a valid, bound TCP socket that is not used elsewhere. The socket
     /// does not need to be in a listening state — `listen()` will be called
     /// automatically.
+    ///
+    /// If a TLS peer policy is installed or required and the whole address
+    /// is `tcp://host:fdN`, this function refuses it before calling
+    /// `listen()`. The caller keeps the descriptor (ADM-6 in [`admission`]).
     pub fn from_zmq_url_with_listener(
         address: &str,
     ) -> Result<(Self, Option<std::net::TcpListener>), anyhow::Error> {
-        Self::parse_zmq_url(address, ZmqAddrPurpose::Listen).map_err(|error| match error {
+        Self::parse_zmq_listen_url(address, ZmqAddrPurpose::Serve)
+    }
+
+    /// Parse a serving address for either public entry point. Return the
+    /// underlying error for malformed addresses to preserve its message.
+    fn parse_zmq_listen_url(
+        address: &str,
+        purpose: ZmqAddrPurpose,
+    ) -> Result<(Self, Option<std::net::TcpListener>), anyhow::Error> {
+        Self::parse_zmq_url(address, purpose).map_err(|error| match error {
             DialAddrParseError::Malformed(error) => error,
             error => error.into(),
         })
@@ -1464,6 +1482,14 @@ impl ChannelAddr {
 
         match scheme {
             "tcp" => {
+                // `parse_host_port_or_fd` calls `listen()` on `fdN` sockets.
+                // Use the same port syntax to check ADM-6 before that call.
+                if purpose == ZmqAddrPurpose::Serve
+                    && let Some((_, port)) = address.rsplit_once(':')
+                    && port.starts_with("fd")
+                {
+                    admission::check_adopted_plaintext(&format!("tcp://{address}"))?;
+                }
                 let (host, port, listener) = Self::parse_host_port_or_fd(address, purpose)?;
                 let socket_addr = if host == "*" {
                     SocketAddr::new("::".parse().unwrap(), port)
@@ -1621,7 +1647,7 @@ impl ChannelAddr {
 }
 
 /// Universal channel transmitter. Manages the link state, reconnections,
-/// etc. on top of a [`net::Link`].
+/// etc. on top of a `net::Link`.
 pub struct ChannelTx<M: RemoteMessage> {
     sender: mpsc::UnboundedSender<(M, CompletionSink<M>, Instant)>,
     dest: ChannelAddr,
@@ -1871,7 +1897,7 @@ pub fn serve_with_listener<M: RemoteMessage>(
 /// Serve a muxed listener on `addr`. Simplex clients (dialed via
 /// [`channel::dial`](dial)) deliver into the bundled [`ChannelRx<M>`];
 /// duplex clients (dialed via [`channel::duplex::dial`](net::duplex::dial))
-/// populate the bundled [`DuplexServer<In, Out>`]. Only net transports
+/// populate the bundled [`DuplexServer<In, Out>`](duplex::DuplexServer). Only net transports
 /// are supported; the caller picks transports that implement both
 /// protocol styles.
 ///
@@ -1917,7 +1943,7 @@ pub fn serve_mux<M: RemoteMessage, In: RemoteMessage, Out: RemoteMessage>(
 ///   is a plain value and does not own any resources.
 ///
 /// The simplex half is a [`ChannelRx<M>`] you `recv()` on; the duplex
-/// half is a [`DuplexServer<In, Out>`] you `accept()` on. Neither is
+/// half is a [`DuplexServer<In, Out>`](duplex::DuplexServer) you `accept()` on. Neither is
 /// `join()`-able — there is no separate per-half task to await.
 pub struct MuxServer<M: RemoteMessage, In: RemoteMessage, Out: RemoteMessage> {
     addr: ChannelAddr,

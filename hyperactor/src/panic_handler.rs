@@ -66,7 +66,7 @@ tokio::task_local! {
 }
 
 /// Call this from the main method of your application, and use it in conjunction
-/// with [[with_backtrace_tracking]] and [[take_panic_info]], in order to
+/// with `with_backtrace_tracking` and `take_panic_info`, in order to
 /// capture the backtrace from a panic.
 pub fn set_panic_hook() {
     panic::update_hook(move |prev, info| {

@@ -93,7 +93,7 @@ impl HostAgent {
         let (mut state, offers) = RendezvousState::open(this.handle(), usize::MAX);
         if let Some(sender) = sender {
             // `host_for_attach` receives this handle for the worker loop.
-            // If its receiver is gone, nobody serves.
+            // If its receiver is gone, nobody accepts.
             let _ = sender.send(offers);
         } else if let Err(error) = state.close(this, "host is not offered for attach") {
             // `close` marks the state closed before encoding a failure reply.
@@ -133,8 +133,8 @@ impl Handler<RendezvousRequest> for HostAgent {
 
 #[async_trait]
 impl Handler<Offer<HostAttachProtocol>> for HostAgent {
-    /// Add an offer served through the host's [`AttachOffers`], as the
-    /// worker loop serves them, to the agent's rendezvous.
+    /// Add an offer posted through the host's [`AttachOffers`], as the
+    /// worker loop posts them, to the agent's rendezvous.
     async fn handle(
         &mut self,
         cx: &Context<Self>,

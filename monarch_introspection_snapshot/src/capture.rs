@@ -26,7 +26,7 @@
 //!   node projection but one [`ChildRow`] per observed parent→child
 //!   edge.
 //! - **CS-5 (fold-homomorphism):** Folding a
-//!   [`ConvertedNode`](crate::convert::ConvertedNode) via
+//!   [`ConvertedNode`] via
 //!   [`SnapshotData::push_converted`] appends exactly one
 //!   [`NodeRow`], exactly one subtype-table row matching `kind_row`,
 //!   optionally one [`ActorFailureRow`], optionally one

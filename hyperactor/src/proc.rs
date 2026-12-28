@@ -11,7 +11,7 @@
 //! It owns actor lifecycle (spawn, run, terminate), delivers messages
 //! to its local actors, and hosts supervision state. A proc is not a
 //! network endpoint by itself: it reaches—and is reached by—other procs
-//! through a [`Gateway`](crate::gateway::Gateway), its connectivity
+//! through a [`Gateway`], its connectivity
 //! boundary (see [`Proc::gateway`]). Outbound messages for remote
 //! destinations flow through that gateway, which delivers locally,
 //! forwards to a known peer, or routes onward. A host attaches all of
@@ -174,6 +174,7 @@ use crate::PortRef;
 use crate::ProcAddr;
 use crate::ProcId;
 use crate::RemoteMessage;
+use crate::actor::AbortReason;
 use crate::actor::ActorError;
 use crate::actor::ActorErrorKind;
 use crate::actor::ActorHandle;
@@ -576,7 +577,7 @@ enum ActorEntry {
         status: watch::Receiver<ActorStatus>,
     },
     /// The actor's cell was dropped with this terminal status.
-    Tombstoned(ActorStatus),
+    Tombstoned(ActorTombstone),
 }
 
 impl ActorEntry {
@@ -586,6 +587,13 @@ impl ActorEntry {
         self.as_running()
             .is_some_and(|(cell, _)| ptr::eq(cell.inner.as_ptr(), state))
     }
+}
+
+/// A terminal status, narrowed to the states a dropped cell can leave
+/// behind so [`ActorEntry`] reserves no space for live variants.
+enum ActorTombstone {
+    Stopped(String),
+    Failed(Box<ActorErrorKind>),
 }
 
 struct TerminatedSnapshot {
@@ -620,10 +628,6 @@ impl TerminatedSnapshot {
 
 /// Actor status control-plane message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "keep the existing GetStatus wire representation stable while adding smaller subscription requests"
-)]
 pub enum StatusMessage {
     /// Return the destination actor's current or tombstoned status.
     GetStatus {
@@ -649,9 +653,11 @@ pub enum StatusMessage {
     SubscribeTerminal {
         /// Identifies this subscription.
         subscription_id: Uuid,
-        /// Port receiving `None` for an unknown actor and `Some(status)` for a
-        /// known actor. The subscription is removed before notification.
-        subscriber: PortRef<Option<ActorStatus>>,
+        /// Optional opaque tag echoed in the notification.
+        tag: Option<Part>,
+        /// Port receiving the terminal notification. The subscription is
+        /// removed before notification.
+        subscriber: PortRef<TerminalStatus>,
     },
     /// Cancel the terminal-status subscription with `subscription_id`, even if
     /// its [`StatusMessage::SubscribeTerminal`] has not arrived yet.
@@ -671,6 +677,16 @@ pub enum StatusMessage {
     },
 }
 wirevalue::register_type!(StatusMessage);
+
+/// Notification from [`StatusMessage::SubscribeTerminal`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
+pub struct TerminalStatus {
+    /// The subscription's optional tag, unchanged.
+    pub tag: Option<Part>,
+    /// `None` for an unknown actor and `Some(status)` for a known actor.
+    pub status: Option<ActorStatus>,
+}
+wirevalue::register_type!(TerminalStatus);
 
 /// Reply to [`StatusMessage::GetTaggedStatus`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Named)]
@@ -701,9 +717,42 @@ pub(crate) fn actor_map<K: Eq + Hash, V>() -> DashMap<K, V> {
 struct TerminalSubscriptions {
     /// At most [`MAX_TERMINAL_STATUS_SUBSCRIBERS`] entries, evicting the
     /// oldest.
-    active: VecDeque<(Uuid, PortRef<Option<ActorStatus>>)>,
+    active: VecDeque<(Uuid, TerminalSubscriber)>,
     /// Subscriptions cancelled before they arrived.
     cancelled: HashSet<Uuid>,
+}
+
+pub(crate) struct TerminalSubscriber {
+    pub(crate) tag: Option<Part>,
+    pub(crate) port: PortRef<TerminalStatus>,
+}
+
+impl TerminalSubscriber {
+    pub(crate) fn notify(
+        self,
+        sender: &impl MailboxSender,
+        actor: ActorAddr,
+        status: Option<ActorStatus>,
+    ) {
+        let envelope = MessageEnvelope::serialize(
+            actor,
+            self.port.into_port_addr(),
+            &TerminalStatus {
+                tag: self.tag,
+                status,
+            },
+            Flattrs::new(),
+        );
+        let Ok(mut envelope) = envelope else {
+            tracing::error!("failed to serialize terminal status notification");
+            return;
+        };
+        envelope.set_header(SEQ_INFO, SeqInfo::Direct);
+        // The subscription has already been removed. A stale subscriber
+        // should not cause a supervision failure in the target runtime.
+        envelope.set_return_undeliverable(false);
+        sender.post(envelope, crate::mailbox::monitored_return_handle());
+    }
 }
 
 /// Response to a delivery progress query.
@@ -1067,9 +1116,17 @@ impl Proc {
             }
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag,
                 subscriber,
             } => {
-                self.subscribe_terminal_status(actor_id, subscription_id, subscriber);
+                self.subscribe_terminal_status(
+                    actor_id,
+                    subscription_id,
+                    TerminalSubscriber {
+                        tag,
+                        port: subscriber,
+                    },
+                );
             }
             StatusMessage::UnsubscribeTerminal { subscription_id } => {
                 self.unsubscribe_terminal_status(actor_id, subscription_id);
@@ -1111,7 +1168,12 @@ impl Proc {
         match self.inner.actors.get(actor_id)?.value() {
             ActorEntry::Pending(_) => None,
             ActorEntry::Running { status, .. } => Some(status.borrow().clone()),
-            ActorEntry::Tombstoned(status) => Some(status.clone()),
+            ActorEntry::Tombstoned(ActorTombstone::Stopped(reason)) => {
+                Some(ActorStatus::Stopped(reason.clone()))
+            }
+            ActorEntry::Tombstoned(ActorTombstone::Failed(error)) => {
+                Some(ActorStatus::Failed(error.clone()))
+            }
         }
     }
 
@@ -1131,35 +1193,11 @@ impl Proc {
         }
     }
 
-    fn send_terminal_status(
-        &self,
-        actor_addr: &ActorAddr,
-        subscriber: PortRef<Option<ActorStatus>>,
-        status: Option<ActorStatus>,
-    ) {
-        let envelope = MessageEnvelope::serialize(
-            actor_addr.clone(),
-            subscriber.into_port_addr(),
-            &status,
-            Flattrs::new(),
-        );
-        let Ok(mut envelope) = envelope else {
-            tracing::error!(actor_id = %actor_addr, "failed to serialize terminal status notification");
-            return;
-        };
-        envelope.set_header(SEQ_INFO, SeqInfo::Direct);
-        // A terminal subscription is one-shot and has already been removed.
-        // Dropping an undeliverable notification avoids a stale subscriber
-        // causing another supervision failure in the target runtime.
-        envelope.set_return_undeliverable(false);
-        self.post(envelope, crate::mailbox::monitored_return_handle());
-    }
-
     fn subscribe_terminal_status(
         &self,
         actor_id: &ActorId,
         subscription_id: Uuid,
-        subscriber: PortRef<Option<ActorStatus>>,
+        subscriber: TerminalSubscriber,
     ) {
         if let Some(cell) = self.get_instance_by_id(actor_id) {
             cell.subscribe_terminal_status(subscription_id, subscriber);
@@ -1168,7 +1206,7 @@ impl Proc {
 
         let status = self.status_for_actor(actor_id);
         let actor_addr = ActorAddr::new(actor_id.clone(), self.default_location());
-        self.send_terminal_status(&actor_addr, subscriber, status);
+        subscriber.notify(self, actor_addr, status);
     }
 
     fn unsubscribe_terminal_status(&self, actor_id: &ActorId, subscription_id: Uuid) {
@@ -1523,7 +1561,7 @@ impl Proc {
 
     /// Create a lightweight client instance (no actor loop, no
     /// introspect task).  This is safe to call outside a Tokio
-    /// runtime — unlike [`actor_instance`], it never calls
+    /// runtime — unlike [`actor_instance`](Self::actor_instance), it never calls
     /// `tokio::spawn`.
     pub fn client(&self, label: &str) -> Client {
         let actor_id = self.allocate_client_id(label);
@@ -2738,7 +2776,7 @@ impl<A: Actor> Drop for InstanceState<A> {
     }
 }
 
-/// Receivers created by [`Instance::new`] that must be threaded to
+/// Receivers created by `Instance::new` that must be threaded to
 /// their respective consumers (actor loop, introspect task, etc.).
 ///
 /// # Invariant
@@ -3168,7 +3206,18 @@ impl<A: Actor> Instance<A> {
             reason,
             "instance kill called",
         );
-        self.inner.cell.signal(Signal::Kill(reason.to_string()))
+        self.inner.cell.signal(Signal::Kill(reason.into()))
+    }
+
+    /// Signal the actor to terminate immediately for `reason`, which its
+    /// supervisors receive intact, including any serialized exception.
+    pub fn kill_with_reason(&self, reason: AbortReason) -> Result<(), ActorError> {
+        tracing::info!(
+            actor_id = %self.inner.cell.actor_addr(),
+            reason = reason.text(),
+            "instance kill called",
+        );
+        self.inner.cell.signal(Signal::Kill(reason))
     }
 
     /// Backward-compatible alias for `kill()`.
@@ -4367,7 +4416,7 @@ where
 }
 
 impl Instance<()> {
-    /// See [Mailbox::bind_handler_port] for details.
+    /// See `Mailbox::bind_handler_port` for details.
     pub fn bind_handler_port<M: RemoteMessage>(&self) -> (PortHandle<M>, PortReceiver<M>) {
         assert!(
             self.actor_task_handle().is_none(),
@@ -4774,11 +4823,7 @@ impl InstanceCell {
         &self.inner.status
     }
 
-    fn subscribe_terminal_status(
-        &self,
-        subscription_id: Uuid,
-        subscriber: PortRef<Option<ActorStatus>>,
-    ) {
+    fn subscribe_terminal_status(&self, subscription_id: Uuid, subscriber: TerminalSubscriber) {
         let mut subscriptions = self.inner.terminal_status_subscriptions.lock().unwrap();
         if subscriptions.cancelled.remove(&subscription_id) {
             return;
@@ -4795,8 +4840,7 @@ impl InstanceCell {
         }
 
         drop(subscriptions);
-        self.proc()
-            .send_terminal_status(self.actor_addr(), subscriber, Some(status));
+        subscriber.notify(self.proc(), self.actor_addr().clone(), Some(status));
     }
 
     fn unsubscribe_terminal_status(&self, subscription_id: Uuid) {
@@ -4819,8 +4863,7 @@ impl InstanceCell {
         let subscriptions =
             std::mem::take(&mut *self.inner.terminal_status_subscriptions.lock().unwrap());
         for (_, subscriber) in subscriptions.active {
-            self.proc()
-                .send_terminal_status(self.actor_addr(), subscriber, Some(status.clone()));
+            subscriber.notify(self.proc(), self.actor_addr().clone(), Some(status.clone()));
         }
     }
 
@@ -5349,16 +5392,20 @@ impl Drop for InstanceCellState {
                 parent.actor_addr()
             );
         }
-        let status = self.status.borrow().clone();
+        let tombstone = match &*self.status.borrow() {
+            ActorStatus::Stopped(reason) => Some(ActorTombstone::Stopped(reason.clone())),
+            ActorStatus::Failed(error) => Some(ActorTombstone::Failed(error.clone())),
+            _ => None,
+        };
         let tombstoned = match self.proc.inner.actors.entry(self.actor_id.id().clone()) {
             Entry::Occupied(mut entry) if entry.get().is_running_instance(self) => {
-                let terminal = status.is_terminal();
-                if terminal {
-                    entry.insert(ActorEntry::Tombstoned(status));
+                if let Some(tombstone) = tombstone {
+                    entry.insert(ActorEntry::Tombstoned(tombstone));
+                    true
                 } else {
                     entry.remove();
+                    false
                 }
-                terminal
             }
             _ => {
                 tracing::error!("instance {} was dropped but not in proc", self.actor_id);
@@ -5753,11 +5800,12 @@ mod tests {
         let proc = Proc::isolated();
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         actor.actor_addr().status_port().post(
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );
@@ -5770,10 +5818,12 @@ mod tests {
         );
 
         actor.drain_and_stop("test").unwrap();
-        let status = tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
-            .await
-            .expect("terminal status notification should arrive")
-            .expect("terminal status subscriber should remain open");
+        let TerminalStatus { tag, status } =
+            tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
+                .await
+                .expect("terminal status notification should arrive")
+                .expect("terminal status subscriber should remain open");
+        assert_eq!(tag, None);
         assert_matches!(status, Some(ActorStatus::Stopped(reason)) if reason == "test");
     }
 
@@ -5782,12 +5832,13 @@ mod tests {
         let proc = Proc::isolated();
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         let subscription_id = Uuid::new_v4();
         actor.actor_addr().status_port().post(
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );
@@ -5812,11 +5863,12 @@ mod tests {
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
         let actor_id = actor.actor_addr().id().clone();
-        let (subscriber, status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, status_rx) = client.open_port::<TerminalStatus>();
         actor.actor_addr().status_port().post(
             &client,
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         );
@@ -5854,19 +5906,20 @@ mod tests {
             (actor_addr, Some(ActorStatus::Stopped("test".to_string()))),
             (proc.proc_addr().actor_addr("missing"), None),
         ] {
-            let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+            let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
             actor_addr.status_port().post(
                 &client,
                 StatusMessage::SubscribeTerminal {
                     subscription_id: Uuid::new_v4(),
+                    tag: None,
                     subscriber: subscriber.bind(),
                 },
             );
-            let status = tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
+            let notification = tokio::time::timeout(Duration::from_secs(1), status_rx.recv())
                 .await
                 .expect("terminal status notification should arrive")
                 .expect("terminal status subscriber should remain open");
-            assert_eq!(status, expected);
+            assert_eq!(notification.status, expected);
         }
     }
 
@@ -6141,30 +6194,38 @@ mod tests {
     async fn test_status_control_port_reports_tombstoned_actor() {
         let proc = Proc::isolated();
         let client = proc.client("client");
-        let handle = proc.spawn(TestActor);
-        let actor_addr = handle.actor_addr().clone();
+        let (_reported, _coordinator) = ProcSupervisionCoordinator::set(&proc).await.unwrap();
+        for fail in [false, true] {
+            let handle = proc.spawn(TestActor);
+            let actor_addr = handle.actor_addr().clone();
 
-        handle.drain_and_stop("test").unwrap();
-        let terminal_status = handle.await;
+            if fail {
+                handle.post(&client, TestActorMessage::Fail(anyhow::anyhow!("test")));
+            } else {
+                handle.drain_and_stop("test").unwrap();
+            }
+            let terminal_status = handle.await;
+            assert_eq!(terminal_status.is_failed(), fail);
 
-        assert_eq!(
-            get_status(&client, &actor_addr).await,
-            Some(terminal_status.clone())
-        );
+            assert_eq!(
+                get_status(&client, &actor_addr).await,
+                Some(terminal_status.clone())
+            );
 
-        while !proc
-            .state()
-            .actors
-            .get(actor_addr.id())
-            .is_some_and(|entry| entry.is_tombstoned())
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            while !proc
+                .state()
+                .actors
+                .get(actor_addr.id())
+                .is_some_and(|entry| entry.is_tombstoned())
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(
+                get_status(&client, &actor_addr).await,
+                Some(terminal_status),
+                "a dropped actor should report its terminal status"
+            );
         }
-        assert_eq!(
-            get_status(&client, &actor_addr).await,
-            Some(terminal_status),
-            "a dropped actor should report its terminal status"
-        );
     }
 
     #[async_timed_test(timeout_secs = 30)]
@@ -6173,19 +6234,21 @@ mod tests {
         let _config_guard = config.override_key(crate::config::ACTOR_TOMBSTONE_RETENTION, 2);
         let proc = Proc::isolated();
 
+        let state = proc.state();
         let mut ids = Vec::new();
-        for _ in 0..4 {
+        for index in 0..4 {
             let handle = proc.spawn(TestActor);
-            let cell = handle.cell().downgrade();
             ids.push(handle.actor_addr().id().clone());
             handle.drain_and_stop("test").unwrap();
             handle.await;
-            while cell.upgrade().is_some() {
+            // The last strong reference can disappear before Drop finishes eviction.
+            while !state.tombstones.lock().unwrap().contains(&ids[index])
+                || index >= 2 && state.proc_muxer.is_closed(&ids[index - 2])
+            {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
 
-        let state = proc.state();
         for evicted in &ids[..2] {
             assert!(
                 state.actors.get(evicted).is_none(),
@@ -6348,8 +6411,8 @@ mod tests {
         let client = proc.client("client");
         let uid = Uid::instance(Label::strip("pending"));
         let pending = proc.root_addr(uid.clone());
-        let (kept, _kept_rx) = client.open_port::<Option<ActorStatus>>();
-        let (cancelled, _cancelled_rx) = client.open_port::<Option<ActorStatus>>();
+        let (kept, _kept_rx) = client.open_port::<TerminalStatus>();
+        let (cancelled, _cancelled_rx) = client.open_port::<TerminalStatus>();
         let cancelled_id = Uuid::new_v4();
 
         for message in [
@@ -6358,10 +6421,12 @@ mod tests {
             },
             StatusMessage::SubscribeTerminal {
                 subscription_id: Uuid::new_v4(),
+                tag: None,
                 subscriber: kept.bind(),
             },
             StatusMessage::SubscribeTerminal {
                 subscription_id: cancelled_id,
+                tag: None,
                 subscriber: cancelled.bind(),
             },
         ] {
@@ -6382,13 +6447,14 @@ mod tests {
         let client = proc.client("client");
         let actor = proc.spawn_with_label("target", TestActor);
         let actor_id = actor.actor_addr().id().clone();
-        let (subscriber, mut status_rx) = client.open_port::<Option<ActorStatus>>();
+        let (subscriber, mut status_rx) = client.open_port::<TerminalStatus>();
         let subscription_id = Uuid::new_v4();
 
         for message in [
             StatusMessage::UnsubscribeTerminal { subscription_id },
             StatusMessage::SubscribeTerminal {
                 subscription_id,
+                tag: None,
                 subscriber: subscriber.bind(),
             },
         ] {
@@ -8835,8 +8901,8 @@ mod tests {
         ] {
             let (parent_id, child_id, event) = supervise_child_failure(decide).await;
             assert_eq!(event.actor_id, parent_id);
-            let ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(_, cause)) =
-                &event.actor_status
+            let Some(ActorErrorKind::ErrorDuringHandlingSupervision(_, cause)) =
+                event.actor_status.error()
             else {
                 panic!("expected an error while handling supervision: {event}");
             };
@@ -8858,8 +8924,8 @@ mod tests {
         // Context on the handler's error changes only the message, not the
         // attribution.
         assert_eq!(event.actor_id, parent_id);
-        let ActorStatus::Failed(ActorErrorKind::ErrorDuringHandlingSupervision(message, cause)) =
-            &event.actor_status
+        let Some(ActorErrorKind::ErrorDuringHandlingSupervision(message, cause)) =
+            event.actor_status.error()
         else {
             panic!(
                 "expected ErrorDuringHandlingSupervision, got {:?}",
@@ -8964,8 +9030,7 @@ mod tests {
         let event = reported_event.recv().await;
         assert_eq!(event.actor_id, actor_id);
         assert_eq!(event.display_name.as_deref(), Some("failing actor"));
-        let ActorStatus::Failed(ActorErrorKind::UnhandledSupervisionEvent(cause)) =
-            &event.actor_status
+        let Some(ActorErrorKind::UnhandledSupervisionEvent(cause)) = event.actor_status.error()
         else {
             panic!(
                 "expected UnhandledSupervisionEvent, got {:?}",
@@ -9226,8 +9291,8 @@ mod tests {
             crate::mailbox::MailboxSenderErrorKind::Mailbox(mailbox_err)
                 if matches!(
                     mailbox_err.kind(),
-                    crate::mailbox::MailboxErrorKind::OwnerTerminated(ActorStatus::Failed(ActorErrorKind::Generic(msg)))
-                        if msg.contains("intentional failure")
+                    crate::mailbox::MailboxErrorKind::OwnerTerminated(status)
+                        if matches!(status.error(), Some(ActorErrorKind::Generic(msg)) if msg.contains("intentional failure"))
                 )
         );
     }
@@ -10381,7 +10446,7 @@ mod tests {
 
         let killed = Err(ActorError::new(
             &actor_addr,
-            ActorErrorKind::Aborted("test kill".to_string()),
+            ActorErrorKind::Aborted("test kill".into()),
         ));
         assert_eq!(ChildTeardown::from_run_result(&killed), ChildTeardown::Kill);
 

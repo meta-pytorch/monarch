@@ -20,7 +20,9 @@
 //! `label/N` naming convention, preserving the semantics of the
 //! original shape in the reshaped reshape_with_limit.
 //!
-//! See [`reshape_with_limit`] and [`reshape_shape`] for entry points.
+//! See [`reshape_with_limit`](crate::reshape::reshape_with_limit)
+//! and [`reshape_shape`](crate::reshape::reshape_shape) for entry
+//! points.
 use std::fmt;
 
 use crate::Range;

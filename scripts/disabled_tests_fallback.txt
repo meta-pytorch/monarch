@@ -1,0 +1,31 @@
+# Snapshot of open GitHub DISABLED issues as of 2026-12-21.
+# CI uses this snapshot only when the GitHub fetch fails.
+# A successful fetch supplies the generated pytest and nextest filters directly.
+# Refresh from https://github.com/meta-pytorch/monarch/issues?q=is%3Aissue+is%3Aopen+DISABLED+in%3Atitle.
+hyperactor channel::net::tests::test_network_flakiness_in_channel
+hyperactor mailbox::tests::test_split_port_id_sum_reducer
+hyperactor mailbox::tests::test_split_port_once_mode_basic
+hyperactor mailbox::tests::test_split_port_once_mode_teardown
+hyperactor proc::tests::test_actor_panic
+hyperactor proc::tests::test_coordinator_shuts_down_last_during_destroy
+hyperactor proc::tests::test_mailbox_closed_with_owner_failed_reason
+hyperactor proc::tests::test_parent_failure
+hyperactor proc::tests::test_spawn_child
+hyperactor proc::tests::test_supervision_event_on_propagated_failure
+hyperactor proc::tests::test_supervision_event_stored_on_failure
+hyperactor_mesh comm::tests::test_cast_and_accum_once_v1
+hyperactor_mesh comm::tests::test_cast_and_accum_v1_native
+hyperactor_mesh comm::tests::test_cast_and_accum_v1_retrofit
+hyperactor_mesh comm::tests::test_cast_and_reply_once_v1
+hyperactor_mesh comm::tests::test_cast_and_reply_v1_native
+hyperactor_mesh comm::tests::test_cast_and_reply_v1_retrofit
+hyperactor_mesh comm::tests::test_unsplit_port_not_split
+hyperactor_mesh mesh_admin::tests::test_system_proc_identity
+hyperactor_mesh proc_launcher::systemd::tests::long_running_proc_does_not_timeout
+hyperactor_telemetry rate_limit::tests::test_rate_limited_logging_macros
+proc::tests::test_child_lifecycle
+python/tests/test_config.py::test_codec_max_frame_length_with_increased_limit
+test_codec_max_frame_length_exceeds_default
+test_mesh_slices_inherit_parent_errors[actor_queue_dispatch=False]
+test_mesh_slices_inherit_parent_errors[actor_queue_dispatch=True]
+test_proc_mesh_rdma

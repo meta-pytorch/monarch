@@ -102,8 +102,11 @@ outer_remote_function_that_calls_inner = remote(
 def testing_context():
     # pyrefly: ignore [unknown-name]
     global local
-    with TestingContext() as local:
-        yield
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        # GPU Remote Execution overrides the Buck test environment. All ranks share this host.
+        monkeypatch.setenv("NCCL_SOCKET_IFNAME", "lo")
+        with TestingContext() as local:
+            yield
 
 
 class RemoteFunctionsTestBase:

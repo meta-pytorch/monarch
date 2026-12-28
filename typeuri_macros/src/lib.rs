@@ -20,7 +20,7 @@ use syn::Meta;
 use syn::MetaNameValue;
 use syn::parse_macro_input;
 
-/// Derive the [`typeuri::Named`] trait for a struct or enum.
+/// Derive the `typeuri::Named` trait for a struct or enum.
 ///
 /// The name of the type is its fully-qualified Rust path. The name may be
 /// overridden by providing a string value for the `name` attribute.

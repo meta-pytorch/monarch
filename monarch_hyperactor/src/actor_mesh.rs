@@ -193,7 +193,8 @@ pub(crate) trait SupervisableActorMesh: ActorMeshProtocol + Supervisable {
 /// This just forwards to the rust trait that can implement these bindings
 #[pyclass(
     name = "PythonActorMesh",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 #[derive(Clone)]
 pub(crate) struct PythonActorMesh {
@@ -641,7 +642,8 @@ impl SupervisableActorMesh for AsyncActorMesh {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "PyActorMesh",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 pub(crate) struct PyActorMesh {
     mesh: ActorMesh<PythonActor>,
@@ -652,7 +654,8 @@ pub(crate) struct PyActorMesh {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "PyActorMeshRef",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 pub(crate) struct PyActorMeshRef {
     mesh: ActorMeshRef<PythonActor>,
@@ -661,7 +664,8 @@ pub(crate) struct PyActorMeshRef {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "PythonActorMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
+    from_py_object
 )]
 pub(crate) enum PythonActorMeshImpl {
     Owned(PyActorMesh),
@@ -698,7 +702,12 @@ impl Supervisable for PythonActorMeshImpl {
     async fn supervision_event(&self, instance: &Instance<PythonActor>) -> Option<PyErr> {
         let mesh = self.mesh_ref();
         match mesh.next_supervision_event(instance).await {
-            Ok(supervision_failure) => Some(SupervisionError::new_err_from(supervision_failure)),
+            Ok(supervision_failure) => Some(
+                monarch_with_gil(GilSite::Supervise, |py| {
+                    SupervisionError::new_err_from(py, supervision_failure)
+                })
+                .await,
+            ),
             Err(e) => Some(PyValueError::new_err(e.to_string())),
         }
     }

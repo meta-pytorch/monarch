@@ -24,7 +24,9 @@ use typeuri::Named;
 use uuid::Uuid;
 
 use crate::ActorAddr;
+use crate::ActorId;
 use crate::PortAddr;
+use crate::PortId;
 
 // Control ports are delivered through runtime-owned channels rather than the
 // actor's work queue, so they must not share the per-actor handler-port
@@ -182,21 +184,21 @@ pub struct SeqKey(SeqKeyKind);
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum SeqKeyKind {
-    Actor(ActorAddr),
-    Port(PortAddr),
+    Actor(ActorId),
+    Port(PortId),
 }
 
 impl SeqKey {
     /// Return the sequence key shared by an actor's handler ports.
     pub fn for_handler(actor: &ActorAddr) -> Self {
-        Self(SeqKeyKind::Actor(actor.clone()))
+        Self(SeqKeyKind::Actor(actor.id().clone()))
     }
 
     /// Return the sequence key for an ephemeral port.
     pub fn for_ephemeral_port(port: &PortAddr) -> Option<Self> {
         port.port()
             .is_ephemeral()
-            .then(|| Self(SeqKeyKind::Port(port.clone())))
+            .then(|| Self(SeqKeyKind::Port(port.id().clone())))
     }
 }
 
@@ -276,8 +278,8 @@ impl Sequencer {
     /// Assign the next seq for a port, mutate the sequencer with the new seq,
     /// and return the new seq.
     ///
-    /// - Handler ports: share the same sequence scheme per actor (keyed by ActorAddr).
-    /// - Ephemeral ports: get individual sequence schemes (keyed by PortAddr).
+    /// - Handler ports: share one sequence per `ActorId` across all locations.
+    /// - Ephemeral ports: get one sequence per `PortId` across all locations.
     /// - Control ports: bypass receive-side reordering and use [`SeqInfo::Direct`].
     pub fn assign_seq(&self, port_id: &PortAddr) -> SeqInfo {
         let Some(key) = Self::seq_key(port_id) else {
@@ -395,6 +397,7 @@ mod tests {
     use crate::Endpoint as _;
     use crate::Handler;
     use crate::Proc;
+    use crate::channel::ChannelAddr;
     use crate::config;
     use crate::introspect::IntrospectMessage;
     use crate::mailbox::headers::SENDER_ACTOR_ID;
@@ -610,10 +613,16 @@ mod tests {
         let handler_port_1 = actor_ref.port_addr(Port::handler::<TestMsg1>());
         let handler_port_2 = actor_ref.port_addr(Port::handler::<TestMsg2>());
 
-        // Handler ports should share a sequence (keyed by ActorAddr)
         assert_eq!(get_seq(sequencer.assign_seq(&handler_port_1)), 1);
         assert_eq!(get_seq(sequencer.assign_seq(&handler_port_2)), 2); // continues from 1
         assert_eq!(get_seq(sequencer.assign_seq(&handler_port_1)), 3);
+
+        let alias = ActorAddr::new(actor_ref.id().clone(), ChannelAddr::Local(42).into());
+        assert_eq!(
+            get_seq(sequencer.assign_seq(&alias.port_addr(Port::handler::<TestMsg1>()))),
+            4,
+            "sending through another location must continue the actor's sequence"
+        );
 
         // Handler ports from a different actor get their own shared sequence
         let actor_ref_2: ActorAddr = test_actor_id("worker_1", "worker");
@@ -635,7 +644,7 @@ mod tests {
         let port_1 = actor_ref_0.port_addr(Port::from(1));
         let port_2 = actor_ref_0.port_addr(Port::from(2));
 
-        // Non-handler ports should have independent sequences (keyed by PortAddr)
+        // Non-handler ports should have independent sequences
         assert_eq!(get_seq(sequencer.assign_seq(&port_1)), 1);
         assert_eq!(get_seq(sequencer.assign_seq(&port_2)), 1); // independent, starts at 1
         assert_eq!(get_seq(sequencer.assign_seq(&port_1)), 2);
@@ -646,6 +655,13 @@ mod tests {
         assert_eq!(get_seq(sequencer.assign_seq(&port_3)), 1); // independent from port_1
         assert_eq!(get_seq(sequencer.assign_seq(&port_1)), 3);
         assert_eq!(get_seq(sequencer.assign_seq(&port_3)), 2);
+
+        let alias = ActorAddr::new(actor_ref_0.id().clone(), ChannelAddr::Local(42).into());
+        assert_eq!(
+            get_seq(sequencer.assign_seq(&alias.port_addr(Port::from(1)))),
+            4,
+            "sending through another location must continue the port's sequence"
+        );
     }
 
     #[test]

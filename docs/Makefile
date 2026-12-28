@@ -37,3 +37,4 @@ clean:
 	@echo "Cleaning up build and generated directories..."
 	@rm -rf "$(BUILDDIR)"
 	@rm -rf "$(SOURCEDIR)/generated"
+	@rm -f "$(SOURCEDIR)/sg_execution_times.rst"

@@ -32,17 +32,17 @@ class OneRank:
     def __init__(self) -> None: ...
     def __repr__(self) -> str: ...
 
-def open_rendezvous(instance: Instance) -> RendezvousAddr:
+def open(instance: Instance) -> RendezvousAddr:
     """Open a rendezvous owned by the actor represented by `instance`.
 
-    Called by Python's `open_rendezvous()`, which supplies the calling actor's
+    Called by Python's `open()`, which supplies the calling actor's
     instance, or the process's root client outside an actor. Return the
     address to hand to connectors. Stopping the owning actor stops the
     rendezvous. A stopping or ended actor raises `RuntimeError`.
     """
     ...
 
-def serve(
+def accept(
     instance: Instance,
     address: RendezvousAddr,
     offered: Instance | tuple[PythonActorMesh, type],
@@ -51,7 +51,7 @@ def serve(
 ) -> PythonActorMesh:
     """Post one offer at `address` and return the connector's mesh, pending.
 
-    Called by Python's `serve()`. `address` must have been opened by the actor
+    Called by Python's `accept()`. `address` must have been opened by the actor
     represented by `instance`; any other address raises `ValueError`.
     `offered` is a mesh with its Python class, or `instance` itself, offered
     over its one-rank region; any other instance raises `ValueError`. A mesh

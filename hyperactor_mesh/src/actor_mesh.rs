@@ -89,6 +89,8 @@ use crate::mesh_controller::Unsubscribe;
 use crate::mesh_id::ActorMeshId;
 use crate::mesh_id::ProcMeshId;
 use crate::monitor::MeshMonitor;
+use crate::monitor::SharedMeshMonitor;
+use crate::monitor::monitored_actors;
 use crate::proc_mesh::GET_ACTOR_STATE_MAX_IDLE;
 use crate::proc_mesh::data_mesh_supervision;
 use crate::proc_mesh::telemetry_actor_mesh_id;
@@ -178,10 +180,26 @@ pub struct DataActorMesh<A: Referable> {
 /// casting uses a bounded-fanout cast domain.
 pub struct DataActorMeshRef<A: Referable> {
     id: ActorMeshId,
-    members: ValueMesh<ActorRef<A>>,
+    members: Arc<DataActorMembers<A>>,
     cast_domain: Arc<ActorMeshCastDomain>,
     display_name: Option<Arc<DataMeshDisplayName>>,
-    monitor: Arc<ActorLocal<Arc<MeshMonitor>>>,
+    /// One monitor per caller, shared by the original ref, its copies, and its
+    /// slices. Use `shared_monitor` to observe this ref's region.
+    monitor: Arc<SharedMeshMonitor>,
+}
+
+struct DataActorMembers<A: Referable> {
+    actors: ValueMesh<ActorRef<A>>,
+    monitor_view: ActorLocal<Arc<MeshMonitor>>,
+}
+
+impl<A: Referable> DataActorMembers<A> {
+    fn new(actors: ValueMesh<ActorRef<A>>) -> Self {
+        Self {
+            actors,
+            monitor_view: ActorLocal::new(),
+        }
+    }
 }
 
 /// Names a spawned data mesh's actors in supervision events synthesized on
@@ -206,7 +224,7 @@ impl DataMeshDisplayName {
 
     /// The display name of the actor at `base_rank` in the base of the spawn
     /// region.
-    fn at_base_rank(&self, base_rank: usize) -> String {
+    pub(crate) fn at_base_rank(&self, base_rank: usize) -> String {
         let point = self
             .region
             .point_of_base_rank(base_rank)
@@ -219,7 +237,7 @@ impl<A: Referable> fmt::Debug for DataActorMeshRef<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DataActorMeshRef")
             .field("id", &self.id)
-            .field("members", &self.members)
+            .field("members", self.members())
             .field("cast_domain", &self.cast_domain)
             .finish_non_exhaustive()
     }
@@ -680,13 +698,11 @@ impl<A: Referable> Drop for ActorMesh<A> {
 
 impl<A: Referable> DataActorMeshRef<A> {
     fn new_unchecked(id: ActorMeshId, members: ValueMesh<ActorRef<A>>) -> Self {
-        Self::with_cast_domain_config(
-            id,
-            members,
-            CastDomainId::new(),
+        let cast_domain = ActorMeshCastDomain::derived(
+            Self::cast_destinations(&members),
             default_cast_tiling_policy(),
-            None,
-        )
+        );
+        Self::with_cast_domain(id, members, cast_domain, None)
     }
 
     fn with_cast_domain_config(
@@ -696,26 +712,38 @@ impl<A: Referable> DataActorMeshRef<A> {
         tiling_policy: TilingPolicy,
         display_name: Option<Arc<DataMeshDisplayName>>,
     ) -> Self {
-        let region = members.region().clone();
+        let cast_domain = ActorMeshCastDomain::with_config(
+            cast_domain_id,
+            Self::cast_destinations(&members),
+            tiling_policy,
+        );
+        Self::with_cast_domain(id, members, cast_domain, display_name)
+    }
+
+    fn with_cast_domain(
+        id: ActorMeshId,
+        members: ValueMesh<ActorRef<A>>,
+        cast_domain: ActorMeshCastDomain,
+        display_name: Option<Arc<DataMeshDisplayName>>,
+    ) -> Self {
+        Self {
+            id,
+            monitor: Arc::new(SharedMeshMonitor::new(members.region().clone())),
+            members: Arc::new(DataActorMembers::new(members)),
+            cast_domain: Arc::new(cast_domain),
+            display_name,
+        }
+    }
+
+    fn cast_destinations(members: &ValueMesh<ActorRef<A>>) -> Arc<ValueMesh<CastDestination>> {
         let member_addrs = members
             .values()
             .map(|member| member.actor_addr().clone())
-            .collect::<Vec<_>>();
-
-        Self {
-            id,
-            members,
-            cast_domain: Arc::new(ActorMeshCastDomain::with_config(
-                cast_domain_id,
-                Arc::new(
-                    CastDestination::mesh(region, member_addrs)
-                        .expect("actor refs from a dense mesh preserve cardinality"),
-                ),
-                tiling_policy,
-            )),
-            display_name,
-            monitor: Arc::new(ActorLocal::new()),
-        }
+            .collect();
+        Arc::new(
+            CastDestination::mesh(members.region().clone(), member_addrs)
+                .expect("actor refs from a dense mesh preserve cardinality"),
+        )
     }
 
     /// Name the actors in supervision events synthesized for this mesh.
@@ -760,7 +788,7 @@ impl<A: Referable> DataActorMeshRef<A> {
 
     /// Return the dense actor-ref mesh.
     pub fn members(&self) -> &ValueMesh<ActorRef<A>> {
-        &self.members
+        &self.members.actors
     }
 
     /// Cast `message` to every member through a bounded-fanout cast domain.
@@ -856,25 +884,15 @@ impl<A: Referable> DataActorMeshRef<A> {
     /// Wait for the next failure observed on this mesh by this context's
     /// shared monitor.
     pub async fn next_supervision_event(&self, cx: &impl context::Actor) -> MeshFailure {
-        let monitor = self.shared_monitor(cx);
-        let _activation = monitor.activate(cx);
-        (&*monitor).await
+        self.shared_monitor(cx)
+            .next_supervision_event(cx, &self.id, self.display_name.as_deref())
+            .await
     }
 
-    /// Return this context's shared dormant monitor.
+    /// Observe this ref's region using the caller's shared monitor.
     fn shared_monitor(&self, cx: &impl context::Actor) -> Arc<MeshMonitor> {
         self.monitor
-            .entry(cx)
-            .or_insert_with(|| {
-                Arc::new(
-                    MeshMonitor::spawn_dormant(cx, monitored_actors(self))
-                        .with_mesh_id(self.id.clone())
-                        .with_display_names(self.member_display_names())
-                        .expect("display names must share the monitored region"),
-                )
-            })
-            .get()
-            .clone()
+            .view(cx, self.members(), &self.members.monitor_view)
     }
 
     /// Record a sent message in telemetry.
@@ -1034,9 +1052,6 @@ impl<A: Referable> Clone for DataActorMeshRef<A> {
             members: self.members.clone(),
             cast_domain: self.cast_domain.clone(),
             display_name: self.display_name.clone(),
-            // Exact clones share their actor-local monitor slot, even before
-            // its key is initialized. Slices use `with_cast_domain_config`
-            // instead, so each sliced region gets its own monitor.
             monitor: Arc::clone(&self.monitor),
         }
     }
@@ -1052,7 +1067,7 @@ impl<A: Referable> Serialize for DataActorMeshRef<A> {
         // the same actor as the original ref.
         (
             &self.id,
-            &self.members,
+            self.members(),
             &self.cast_domain.id,
             self.cast_domain.tiling_policy,
             &self.display_name,
@@ -1082,23 +1097,27 @@ impl<A: Referable> view::Ranked for DataActorMeshRef<A> {
     type Item = ActorRef<A>;
 
     fn region(&self) -> &Region {
-        self.members.region()
+        self.members().region()
     }
 
     fn get(&self, rank: usize) -> Option<&Self::Item> {
-        self.members.get(rank)
+        self.members().get(rank)
     }
 }
 
 impl<A: Referable> view::RankedSliceable for DataActorMeshRef<A> {
     fn sliced(&self, region: Region) -> Self {
-        Self::with_cast_domain_config(
-            self.id.clone(),
-            self.members.sliced(region),
-            CastDomainId::new(),
-            self.cast_domain.tiling_policy,
-            self.display_name.clone(),
-        )
+        let members = self.members().sliced(region);
+        Self {
+            id: self.id.clone(),
+            cast_domain: Arc::new(ActorMeshCastDomain::derived(
+                Self::cast_destinations(&members),
+                self.cast_domain.tiling_policy,
+            )),
+            members: Arc::new(DataActorMembers::new(members)),
+            display_name: self.display_name.clone(),
+            monitor: Arc::clone(&self.monitor),
+        }
     }
 }
 
@@ -1272,22 +1291,6 @@ impl<A: Referable> ActorMeshRef<A> {
     }
 }
 
-fn monitored_actors<A: Referable>(
-    mesh: &impl view::Ranked<Item = ActorRef<A>>,
-) -> ValueMesh<ActorAddr> {
-    let region = mesh.region().clone();
-    let actors = (0..region.num_ranks())
-        .map(|rank| {
-            mesh.get(rank)
-                .expect("dense mesh has a member per rank")
-                .actor_addr()
-                .clone()
-        })
-        .collect();
-    ValueMesh::new(region, actors)
-        .expect("actor addresses collected from a dense mesh preserve cardinality")
-}
-
 impl<A: Referable> Clone for ActorMeshRef<A> {
     fn clone(&self) -> Self {
         match self {
@@ -1409,7 +1412,8 @@ impl<A: Referable> view::RankedSliceable for ActorMeshRef<A> {
 
 impl<A: Referable> PartialEq for DataActorMeshRef<A> {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.members == other.members
+        self.id == other.id
+            && (Arc::ptr_eq(&self.members, &other.members) || self.members() == other.members())
     }
 }
 impl<A: Referable> Eq for DataActorMeshRef<A> {}
@@ -1417,7 +1421,7 @@ impl<A: Referable> Eq for DataActorMeshRef<A> {}
 impl<A: Referable> Hash for DataActorMeshRef<A> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
-        self.members.hash(state);
+        self.members().hash(state);
     }
 }
 
@@ -1523,10 +1527,16 @@ impl std::fmt::Debug for ActorMeshCastDomain {
 
 impl ActorMeshCastDomain {
     fn new(destinations: Arc<ValueMesh<CastDestination>>) -> Self {
+        Self::derived(destinations, default_cast_tiling_policy())
+    }
+
+    /// A domain whose id is derived from its destinations and tiling policy,
+    /// so equal member sets share relay routing state.
+    fn derived(destinations: Arc<ValueMesh<CastDestination>>, tiling_policy: TilingPolicy) -> Self {
         Self::with_config(
-            CastDomainId::new(),
+            CastDomainId::for_destinations(&destinations, tiling_policy),
             destinations,
-            default_cast_tiling_policy(),
+            tiling_policy,
         )
     }
 
@@ -2451,6 +2461,8 @@ mod tests {
     use crate::proc_mesh::USE_DIRECT_SPAWN;
     use crate::resource;
     use crate::supervision::MeshFailure;
+    use crate::supervision::ProcFailure;
+    use crate::supervision::typed_proc_failure;
     use crate::test_utils::local_host_mesh;
     use crate::testactor;
     use crate::testing;
@@ -2767,7 +2779,7 @@ mod tests {
             panic!("data slice changed variant");
         };
         assert_ne!(slice_data.cast_domain.id, cast_domain_id);
-        assert!(!Arc::ptr_eq(&data.monitor, &slice_data.monitor));
+        assert!(Arc::ptr_eq(&data.monitor, &slice_data.monitor));
         assert_eq!(slice.id(), &id);
         assert_eq!(slice.region(), &slice_region);
         assert_eq!(slice.values().count(), 1);
@@ -2821,17 +2833,34 @@ mod tests {
             .range("replicas", 1..2)
             .expect("rank 1 slice should exist");
 
-        let slice = data.sliced(slice_region);
+        let slice = data.sliced(slice_region.clone());
 
         assert!(matches!(
             slice.cast_domain.tiling_policy,
             TilingPolicy::BlockPartitioning
         ));
         assert_ne!(slice.cast_domain.id, data.cast_domain.id);
+        assert_eq!(
+            data.sliced(slice_region).cast_domain.id,
+            slice.cast_domain.id,
+            "equal slices should share a cast domain"
+        );
+        assert_ne!(
+            data.sliced(region.range("replicas", 0..1).unwrap())
+                .cast_domain
+                .id,
+            slice.cast_domain.id,
+            "slices of different members should not share a cast domain"
+        );
+        assert_eq!(
+            data.sliced(region).cast_domain.id,
+            data.sliced(data.region().clone()).cast_domain.id,
+            "full-region slices should share a cast domain"
+        );
     }
 
     #[tokio::test]
-    async fn test_data_slice_monitor_released_with_slice() {
+    async fn test_data_monitor_released_with_last_ref() {
         let proc = Proc::isolated();
         let sender = proc.actor_instance::<()>("sender").unwrap();
         sender.instance.bind::<()>();
@@ -2847,9 +2876,6 @@ mod tests {
         .expect("data ref should be valid");
         let baseline = proc.all_instance_keys().len();
 
-        // Each slice spawns its own monitor, which a call activates; the
-        // activation schedules a delayed poll that is still pending when the
-        // slice is dropped.
         for _ in 0..20 {
             let slice = mesh.sliced(region.clone());
             let ActorMeshRef::Data(data) = &slice else {
@@ -2860,6 +2886,14 @@ mod tests {
             tokio::task::yield_now().await;
             drop(activation);
         }
+        let last_slice = mesh.sliced(region);
+        drop(mesh);
+        assert_eq!(
+            proc.all_instance_keys().len(),
+            baseline + 1,
+            "the last slice still owns the shared monitor"
+        );
+        drop(last_slice);
 
         tokio::time::timeout(Duration::from_secs(10), async {
             while proc.all_instance_keys().len() > baseline {
@@ -2867,7 +2901,95 @@ mod tests {
             }
         })
         .await
-        .expect("dropped slices' monitor actors should be released");
+        .expect("dropping the last ref should release the shared monitor");
+    }
+
+    #[tokio::test]
+    async fn test_data_overlapping_slices_share_mesh_monitor() {
+        let proc = Proc::isolated();
+        let sender = proc.actor_instance::<()>("sender").unwrap();
+        sender.instance.bind::<()>();
+        let targets: Vec<_> = (0..3)
+            .map(|rank| {
+                sender
+                    .instance
+                    .spawn_with_label(&format!("rank{rank}"), testactor::TestActor)
+            })
+            .collect();
+        let region: Region = extent!(replicas = 3).into();
+        let mesh = DataActorMeshRef::try_new(
+            ActorMeshId::instance(Label::new("data").unwrap()),
+            region.clone(),
+            targets
+                .iter()
+                .map(|target| target.bind::<testactor::TestActor>())
+                .collect(),
+        )
+        .expect("data ref should be valid");
+        let baseline = proc.all_instance_keys().len();
+
+        let left = mesh.sliced(region.range("replicas", 0..2).unwrap());
+        let left_clone = left.clone();
+        let right = mesh.sliced(region.range("replicas", 1..3).unwrap());
+        let left_monitor = left.shared_monitor(&sender.instance);
+        assert!(Arc::ptr_eq(
+            &left_monitor,
+            &left_clone.shared_monitor(&sender.instance)
+        ));
+        let right_monitor = right.shared_monitor(&sender.instance);
+        let mesh_monitor = mesh.shared_monitor(&sender.instance);
+        assert!(Arc::ptr_eq(
+            &mesh_monitor,
+            &mesh.clone().shared_monitor(&sender.instance)
+        ));
+        let left_active = left_monitor.activate(&sender.instance);
+        let _right_active = right_monitor.activate(&sender.instance);
+        assert_eq!(
+            proc.all_instance_keys().len(),
+            baseline + 1,
+            "one monitor actor watches the mesh and both slices"
+        );
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while (0..3).any(|rank| mesh_monitor.status(rank) == Some(ActorStatus::Unknown)) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a poll of both active slices should update every root rank");
+
+        targets[1].drain_and_stop("rank complete").unwrap();
+        let failure = tokio::time::timeout(
+            Duration::from_secs(10),
+            left.next_supervision_event(&sender.instance),
+        )
+        .await
+        .expect("the left slice should observe its member's stop");
+        assert_eq!(failure.crashed_ranks, vec![1]);
+        let failure = tokio::time::timeout(
+            Duration::from_secs(10),
+            right.next_supervision_event(&sender.instance),
+        )
+        .await
+        .expect("the right slice should observe its member's stop");
+        assert_eq!(failure.crashed_ranks, vec![0]);
+        let failure = tokio::time::timeout(Duration::from_secs(10), &*mesh_monitor)
+            .await
+            .expect("the dormant root view should observe its member's stop");
+        assert_eq!(failure.crashed_ranks, vec![1]);
+        assert!(matches!(
+            mesh_monitor.status(1),
+            Some(ActorStatus::Stopped(ref reason)) if reason == "rank complete"
+        ));
+        assert!(!mesh_monitor.status(0).unwrap().is_terminal());
+
+        let cached_view = Arc::downgrade(&left_monitor);
+        drop(left_active);
+        drop(left_monitor);
+        drop(left);
+        assert!(cached_view.upgrade().is_some());
+        drop(left_clone);
+        assert!(cached_view.upgrade().is_none());
     }
 
     #[tokio::test]
@@ -3264,7 +3386,7 @@ mod tests {
                     .starts_with(child_name.label().unwrap().as_str())
             );
             let cause = event.caused_by();
-            if let ActorStatus::Failed(ActorErrorKind::Generic(msg)) = &cause.actor_status {
+            if let Some(ActorErrorKind::Generic(msg)) = cause.actor_status.error() {
                 assert!(msg.contains("panic"), "{}", msg);
                 assert!(msg.contains("for testing"), "{}", msg);
             } else {
@@ -3389,11 +3511,15 @@ mod tests {
                     .starts_with(child_name.label().unwrap().as_str())
             );
             let cause = event.caused_by();
-            if let ActorStatus::Failed(ActorErrorKind::Generic(msg)) = &cause.actor_status {
-                assert!(msg.contains("exited with non-zero code 1"), "{}", msg);
-            } else {
-                panic!("actor status is not failed: {}", cause.actor_status);
-            }
+            let (message, failure) = typed_proc_failure(&cause.actor_status);
+            assert!(message.contains("exited with non-zero code 1"), "{message}");
+            assert_eq!(
+                failure,
+                ProcFailure::Exited {
+                    code: 1,
+                    stderr_tail: vec![],
+                },
+            );
         };
         check_event(&failure.event);
 
@@ -3481,7 +3607,7 @@ mod tests {
                     .as_str()
                     .starts_with(child_name.label().unwrap().as_str())
             );
-            if let ActorStatus::Failed(ActorErrorKind::Generic(msg)) = &event.actor_status {
+            if let Some(ActorErrorKind::Generic(msg)) = event.actor_status.error() {
                 assert!(msg.contains("panic"));
                 assert!(msg.contains("for testing"));
             } else {

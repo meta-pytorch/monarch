@@ -6,6 +6,7 @@
 
 import asyncio
 import contextlib
+import fcntl
 import importlib
 import math
 import os
@@ -64,10 +65,13 @@ from monarch._src.job.job import (
 from monarch._src.job.job_components import JobComponent, JobComponents, MountComponent
 from monarch._src.job.mount_config import Mounts, MountsHandle
 from monarch._src.job.once_daemon import (
+    _LockRecord,
     _Shutdown,
     _wait_for_pid_exit,
     _wait_for_socket,
+    _write_record,
     daemon_log_path,
+    find_daemon,
     OnceDaemon,
 )
 from monarch._src.job.process import ProcessJob
@@ -256,7 +260,7 @@ def test_spawn_module_uses_module_command_outside_par():
     assert lock_path == "lock"
     assert config_key == "key"
     assert command == [sys.executable, "-m", "monarch.fake_module"]
-    assert create.call_args.kwargs == {"env": None}
+    assert create.call_args.kwargs == {"env": None, "replace": True}
 
 
 def test_spawn_module_passes_transport_arg_outside_par():
@@ -281,7 +285,7 @@ def test_spawn_module_passes_transport_arg_outside_par():
         "--runtime-transport",
         "metatls",
     ]
-    assert create.call_args.kwargs == {"env": None}
+    assert create.call_args.kwargs == {"env": None, "replace": True}
 
 
 def test_spawn_module_reenters_parent_binary_inside_par():
@@ -297,7 +301,8 @@ def test_spawn_module_reenters_parent_binary_inside_par():
     assert config_key == "key"
     assert command == ["/tmp/parent.par"]
     assert create.call_args.kwargs == {
-        "env": {"PAR_MAIN_OVERRIDE": "monarch.fake_module"}
+        "env": {"PAR_MAIN_OVERRIDE": "monarch.fake_module"},
+        "replace": True,
     }
 
 
@@ -395,8 +400,180 @@ def test_create_job_sidecar_spawns_job_sidecar_worker_module():
         "tcp://127.0.0.1:45678",
     ]
     assert create.call_args.kwargs == {
-        "env": {"HYPERACTOR_PROCESS_NAME": "job_sidecar"}
+        "env": {"HYPERACTOR_PROCESS_NAME": "job_sidecar"},
+        "replace": True,
     }
+
+
+def test_spawn_module_adds_env_to_the_daemon_environment():
+    with (
+        patch.object(js, "_IN_PAR", False),
+        patch("monarch._src.job.once_daemon.OnceDaemon.create") as create,
+    ):
+        js.spawn_module(
+            "lock",
+            "key",
+            "monarch.fake_module",
+            process_name="job_sidecar",
+            env={"MONARCH_TLS_PEER_POLICY": "door:install"},
+        )
+
+    assert create.call_args.kwargs["env"] == {
+        "HYPERACTOR_PROCESS_NAME": "job_sidecar",
+        "MONARCH_TLS_PEER_POLICY": "door:install",
+    }
+
+
+_EXPECTATION = js.SidecarExpectation(
+    {"REQUIRED": "1", "MONARCH_TLS_PEER_POLICY": "door:install"}, "metatls"
+)
+
+
+def _sidecar_running(key: object) -> OnceDaemon:
+    return OnceDaemon("/unused.sock", 123, key)
+
+
+def test_sidecar_expectation_ignores_mapping_order():
+    assert js.SidecarExpectation({"B": "2", "A": "1"}, "tls") == js.SidecarExpectation(
+        {"A": "1", "B": "2"}, "tls"
+    )
+    assert js.SidecarExpectation({"B": "2", "A": "1"}, "tls").env == (
+        ("A", "1"),
+        ("B", "2"),
+    )
+
+
+# JS-2 (job_sidecar.py)
+def test_create_job_sidecar_runs_the_expectation():
+    with (
+        patch.dict(js._expectations, {"apply_id": _EXPECTATION}, clear=True),
+        patch.object(js, "_IN_PAR", False),
+        patch("monarch._src.job.once_daemon.OnceDaemon.create") as create,
+    ):
+        js.create_job_sidecar("apply_id", attach_to="tcp://127.0.0.1:45678")
+
+    lock_path, config_key, command = create.call_args.args
+    assert config_key == (
+        "apply_id",
+        "metatls",
+        "tcp://127.0.0.1:45678",
+        _EXPECTATION.env,
+    )
+    assert command[command.index("--runtime-transport") + 1] == "metatls"
+    assert create.call_args.kwargs == {
+        "env": {
+            "HYPERACTOR_PROCESS_NAME": "job_sidecar",
+            "MONARCH_TLS_PEER_POLICY": "door:install",
+            "REQUIRED": "1",
+        },
+        "replace": False,
+    }
+
+
+# JS-1 (job_sidecar.py)
+def test_matching_or_missing_sidecar_passes_the_expectation():
+    matching = _sidecar_running(
+        ("apply_id", "metatls", "tcp://gateway", _EXPECTATION.env)
+    )
+    with (
+        patch.dict(js._expectations, {"apply_id": _EXPECTATION}, clear=True),
+        patch.object(js, "create_job_sidecar") as create,
+    ):
+        with patch.object(js, "find_daemon", return_value=None):
+            js.check_job_sidecar("apply_id")
+        with patch.object(js, "find_daemon", return_value=matching):
+            js.check_job_sidecar("apply_id")
+            assert js.find_job_sidecar("apply_id") is matching
+            assert js.get_job_sidecar("apply_id") is matching
+    create.assert_not_called()
+
+
+# JS-1 (job_sidecar.py)
+@pytest.mark.parametrize(
+    "key",
+    [
+        ("apply_id", "metatls", None),
+        ("apply_id", "tcp", None, _EXPECTATION.env),
+        ("apply_id", "metatls", None, (("MONARCH_TLS_PEER_POLICY", "other:install"),)),
+    ],
+)
+def test_mismatched_sidecar_is_refused_and_left_running(key):
+    mismatched = _sidecar_running(key)
+    with (
+        patch.dict(js._expectations, {"apply_id": _EXPECTATION}, clear=True),
+        patch.object(js, "find_daemon", return_value=mismatched),
+        patch.object(OnceDaemon, "shutdown") as shutdown,
+        patch.object(OnceDaemon, "send") as send,
+        patch.object(js, "create_job_sidecar") as create,
+    ):
+        for call in (js.check_job_sidecar, js.find_job_sidecar, js.get_job_sidecar):
+            with pytest.raises(js.DaemonMismatch, match="pid 123"):
+                call("apply_id")
+    shutdown.assert_not_called()
+    send.assert_not_called()
+    create.assert_not_called()
+
+
+# JS-1 (job_sidecar.py)
+def test_create_refuses_a_live_daemon_with_another_key(tmp_path):
+    lock_path = str(tmp_path / "sidecar.lock")
+    holder = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _write_record(holder, _LockRecord(b"another config", 123, "/unused.sock"))
+        with (
+            patch.object(OnceDaemon, "shutdown") as shutdown,
+            pytest.raises(js.DaemonMismatch, match="pid 123"),
+        ):
+            OnceDaemon.create(lock_path, "expected", ["true"], replace=False)
+        shutdown.assert_not_called()
+        assert find_daemon(lock_path) is not None, "the live daemon is untouched"
+    finally:
+        os.close(holder)
+
+
+# JS-1 (job_sidecar.py)
+def test_held_lock_with_an_unreadable_record_is_refused(tmp_path):
+    lock_path = str(tmp_path / "sidecar.lock")
+    holder = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.write(holder, b"partly written")
+        with (
+            patch.dict(js._expectations, {"apply_id": _EXPECTATION}, clear=True),
+            patch.object(js, "job_sidecar_lock_path", return_value=lock_path),
+        ):
+            for call in (js.check_job_sidecar, js.find_job_sidecar):
+                with pytest.raises(js.DaemonMismatch, match="can't be read"):
+                    call("apply_id")
+            assert js.find_job_sidecar("apply_id", any_config=True) is None
+        with pytest.raises(js.DaemonMismatch, match="no readable config"):
+            OnceDaemon.create(lock_path, "expected", ["true"], replace=False)
+    finally:
+        os.close(holder)
+
+
+def test_without_an_expectation_sidecar_calls_are_as_today():
+    other = _sidecar_running(("apply_id", "tcp", None))
+    with (
+        patch.dict(js._expectations, {}, clear=True),
+        patch.object(js, "find_daemon", return_value=other),
+    ):
+        js.check_job_sidecar("apply_id")
+        assert js.find_job_sidecar("apply_id") is other
+        assert js.get_job_sidecar("apply_id") is other
+
+
+def test_stop_job_sidecar_stops_a_mismatched_sidecar():
+    """kill() is the remedy the mismatch error names, so it must still work."""
+    daemon = MagicMock()
+    daemon.send.return_value.get.return_value = "ok"
+    with (
+        patch.dict(js._expectations, {"apply_id": _EXPECTATION}, clear=True),
+        patch.object(js, "find_daemon", return_value=daemon),
+    ):
+        js.stop_job_sidecar("apply_id")
+    daemon.shutdown.assert_called_once_with()
 
 
 def test_mounts_ensure_open_clears_existing_sidecar_when_empty():
@@ -1295,6 +1472,143 @@ def test_incompatible_cache_is_replaced_when_cleanup_context_fails():
     finally:
         if os.path.exists(cache_path):
             os.unlink(cache_path)
+
+
+_hook_calls: list[tuple[str, ...]] = []
+
+
+class HookRecordingJob(MockJobTrait):
+    """Records each lifecycle hook as (hook, receiver tag, argument tag)."""
+
+    def __init__(self, tag: str, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.tag = tag
+
+    def _before_launch(self) -> None:
+        _hook_calls.append(("launch", self.tag))
+
+    def _before_replacing_cached(self, cached: JobTrait) -> None:
+        _hook_calls.append(("replace", self.tag, cast(HookRecordingJob, cached).tag))
+
+    def _before_attach(self, spec: JobTrait) -> None:
+        _hook_calls.append(("attach", self.tag, cast(HookRecordingJob, spec).tag))
+
+
+class _BeforeConnectProbe(JobComponent):
+    def before_connect(self, job: JobTrait) -> None:
+        _hook_calls.append(("before_connect",))
+
+
+def _recording_spec(tag: str = "spec", **kwargs) -> HookRecordingJob:
+    job = HookRecordingJob(tag, **kwargs)
+    job._components = JobComponents(cast(MountComponent, _BeforeConnectProbe()))
+    return job
+
+
+# JL-1, JL-3 (job.py)
+def test_attach_hook_runs_first_on_running_and_fresh_jobs():
+    _hook_calls.clear()
+    fresh = _recording_spec()
+    fresh.state(cached_path=None)
+    assert _hook_calls == [
+        ("launch", "spec"),
+        ("attach", "spec", "spec"),
+        ("before_connect",),
+    ]
+
+    _hook_calls.clear()
+    fresh.state(cached_path=None)
+    assert _hook_calls == [("attach", "spec", "spec"), ("before_connect",)]
+
+
+# JL-3 (job.py)
+def test_attach_hook_runs_on_the_cached_job(tmp_path):
+    cache_path = str(tmp_path / "job.pkl")
+    cached = HookRecordingJob("cached")
+    cached.apply()
+    cached.dump(cache_path)
+
+    _hook_calls.clear()
+    _recording_spec().state(cached_path=cache_path)
+    assert _hook_calls == [("attach", "cached", "spec"), ("before_connect",)]
+
+
+# JL-3 (job.py)
+def test_attach_hook_runs_on_the_job_a_cached_batch_job_wraps(tmp_path, monkeypatch):
+    cache_path = str(tmp_path / "job.pkl")
+    BatchJob(HookRecordingJob("wrapped")).dump(cache_path)
+    monkeypatch.setenv("MONARCH_BATCH_JOB", "1")
+    monkeypatch.setattr("atexit.register", lambda _: None)
+
+    _hook_calls.clear()
+    spec = _recording_spec()
+    spec.state(cached_path=cache_path)
+    assert _hook_calls == [("attach", "wrapped", "spec"), ("before_connect",)]
+    assert spec.apply_id == job_load(cache_path).apply_id
+
+
+class _RefusingLaunch(MockJobTrait):
+    def _before_launch(self) -> None:
+        raise RuntimeError("launch refused")
+
+
+# JL-1 (job.py)
+def test_refused_launch_schedules_and_caches_nothing(tmp_path):
+    cache_path = str(tmp_path / "job.pkl")
+    job = _RefusingLaunch()
+    with pytest.raises(RuntimeError, match="launch refused"):
+        job.state(cached_path=cache_path)
+    assert not job.create_called
+    assert not job.active
+    assert not os.path.exists(cache_path)
+
+
+# JL-1 (job.py)
+def test_apply_alone_skips_the_launch_hook():
+    job = _RefusingLaunch()
+    job.apply()
+    assert job.create_called
+
+
+class _RefusingReplacement(MockJobTrait):
+    def _before_replacing_cached(self, cached: JobTrait) -> None:
+        raise RuntimeError("replacement refused")
+
+
+# JL-2 (job.py)
+def test_refused_replacement_leaves_the_cached_job_alone(tmp_path):
+    cache_path = str(tmp_path / "job.pkl")
+    cached = MockJobTrait(compatible_specs=[])
+    cached.apply()
+    cached.dump(cache_path)
+
+    spec = _RefusingReplacement()
+    with (
+        patch("monarch._src.job.job.stop_job_sidecar") as stop_sidecar,
+        patch.object(MockJobTrait, "_kill", autospec=True) as kill,
+        pytest.raises(RuntimeError, match="replacement refused"),
+    ):
+        spec.state(cached_path=cache_path)
+    stop_sidecar.assert_not_called()
+    kill.assert_not_called()
+    assert job_load(cache_path).apply_id == cached.apply_id
+    assert not spec.create_called
+
+
+# JL-2 (job.py)
+def test_replacement_hook_runs_before_the_teardown(tmp_path):
+    cache_path = str(tmp_path / "job.pkl")
+    cached = HookRecordingJob("cached", compatible_specs=[])
+    cached.apply()
+    cached.dump(cache_path)
+
+    _hook_calls.clear()
+    with patch(
+        "monarch._src.job.job.stop_job_sidecar",
+        side_effect=lambda _: _hook_calls.append(("stop_sidecar",)),
+    ):
+        _recording_spec().state(cached_path=cache_path)
+    assert _hook_calls[:2] == [("replace", "spec", "cached"), ("stop_sidecar",)]
 
 
 def test_state_no_cache():

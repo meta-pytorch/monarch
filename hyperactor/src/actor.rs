@@ -28,6 +28,7 @@ use futures::future::BoxFuture;
 use hyperactor_config::Flattrs;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use typeuri::Named;
@@ -87,7 +88,7 @@ wirevalue::register_type!(StopMode);
 
 /// An Actor is an independent, asynchronous thread of execution. Each
 /// actor instance has a mailbox, whose messages are delivered through
-/// the method [`Actor::handle`].
+/// the method [`Handler::handle`].
 ///
 /// Actors communicate with each other by way of message passing.
 /// Actors are assumed to be _deterministic_: that is, the state of an
@@ -391,7 +392,7 @@ pub trait Handler<M>: Actor {
 /// The actual delivery for these types goes through dedicated channels set up
 /// in `Instance::new`, not through Handler. See the matching sender-side check
 /// in [crate::ordering::Sequencer::assign_seq] and the registry of bypass types
-/// in [crate::ordering::is_bypass_workq_type_id].
+/// in `crate::ordering::is_bypass_workq_type_id`.
 #[async_trait]
 impl<A: Actor> Handler<crate::introspect::IntrospectMessage> for A {
     async fn handle(
@@ -643,14 +644,85 @@ pub enum ActorErrorKind {
     #[error("{0}")]
     SyntheticSupervision(Box<crate::monitor::SyntheticSupervision>),
 
-    /// The actor was explicitly aborted with the provided reason.
-    #[error("actor explicitly aborted due to: {0}")]
-    Aborted(String),
+    /// A failure observed outside the actor loop, such as a process exit
+    /// reported by its host. The structured cause is defined outside
+    /// `hyperactor`. A runtime kill request produces [`ActorErrorKind::Aborted`].
+    /// Failures that `hyperactor` itself needs to inspect should have their own
+    /// variant. Use `Generic` for a text-only report.
+    #[error("{0}")]
+    External(TypedError),
+
+    /// The actor loop terminated in response to a runtime kill request.
+    #[error("{0}")]
+    Aborted(AbortReason),
 
     /// The actor's signal channel was closed before the actor loop exited
     /// normally.
     #[error("signal channel closed")]
     SignalChannelClosed,
+}
+
+/// Why an actor was killed.
+#[derive(thiserror::Error, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AbortReason {
+    /// A reason given by whoever killed the actor.
+    #[error("actor explicitly aborted due to: {0}")]
+    Message(String),
+
+    /// The structured cause of a runtime kill request, such as a Python
+    /// exception that escaped the actor's code. The runtime that requested
+    /// the kill defines the error's type.
+    #[error("{0}")]
+    Error(TypedError),
+}
+
+impl AbortReason {
+    /// The reason's text, without the typed error.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Message(reason) => reason,
+            Self::Error(error) => &error.message,
+        }
+    }
+}
+
+/// A failure report with a typed cause. The cause is a self-describing
+/// [`wirevalue::Any`]. Receivers can decode the cause or use the report on its
+/// own.
+#[derive(thiserror::Error, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[error("{message}")]
+pub struct TypedError {
+    /// A human-readable report of the failure.
+    pub message: String,
+    /// The typed cause.
+    pub error: wirevalue::Any,
+}
+
+impl TypedError {
+    /// A failure reported as `message` and caused by `error`.
+    /// Use the cause's `Display` output when it supplies the full report, so
+    /// receivers can print it without decoding the cause.
+    pub fn new<T: Serialize + Named>(message: impl Into<String>, error: &T) -> Self {
+        Self {
+            message: message.into(),
+            error: wirevalue::Any::serialize_with_encoding(wirevalue::Encoding::Multipart, error)
+                .expect("typed error must serialize"),
+        }
+    }
+
+    /// Decode the cause as `T`, or return the original report as a generic error
+    /// if the type differs or the cause cannot be decoded.
+    pub fn decode_or_generic<T: DeserializeOwned + Named>(&self) -> Result<T, ActorErrorKind> {
+        self.error
+            .deserialized()
+            .map_err(|_| ActorErrorKind::Generic(self.message.clone()))
+    }
+}
+
+impl From<&str> for AbortReason {
+    fn from(reason: &str) -> Self {
+        Self::Message(reason.to_string())
+    }
 }
 
 impl ActorErrorKind {
@@ -710,10 +782,13 @@ impl ActorErrorKind {
                     *cause,
                 )
             }
-            Self::Aborted(reason) => ActorSupervisionEvent::new(
+            kind @ (Self::Generic(_)
+            | Self::External(_)
+            | Self::Aborted(_)
+            | Self::SignalChannelClosed) => ActorSupervisionEvent::new(
                 actor_id.clone(),
                 display_name(),
-                ActorStatus::Failed(Self::Aborted(reason)),
+                ActorStatus::failed(kind),
                 None,
             ),
             Self::SyntheticSupervision(synthetic) => {
@@ -721,17 +796,11 @@ impl ActorErrorKind {
                 ActorSupervisionEvent::new(
                     actor_id.clone(),
                     display_name(),
-                    ActorStatus::Failed(Self::SyntheticSupervision(synthetic)),
+                    ActorStatus::failed(Self::SyntheticSupervision(synthetic)),
                     None,
                 )
                 .with_local_fence(local_fence)
             }
-            kind => ActorSupervisionEvent::new(
-                actor_id.clone(),
-                display_name(),
-                ActorStatus::generic_failure(kind.to_string()),
-                None,
-            ),
         }
     }
 }
@@ -800,7 +869,7 @@ pub enum Signal {
     /// Kill the actor. This will exit the actor loop with an error,
     /// causing a supervision event to propagate up the supervision
     /// hierarchy.
-    Kill(String),
+    Kill(AbortReason),
 }
 
 impl fmt::Display for Signal {
@@ -810,7 +879,7 @@ impl fmt::Display for Signal {
             Signal::Stop(reason) => write!(f, "Stop({})", reason),
             Signal::ExitRequested(reason) => write!(f, "ExitRequested({})", reason),
             Signal::ChildStopped(uid) => write!(f, "ChildStopped({})", uid),
-            Signal::Kill(reason) => write!(f, "Kill({})", reason),
+            Signal::Kill(reason) => write!(f, "Kill({})", reason.text()),
         }
     }
 }
@@ -874,6 +943,10 @@ impl fmt::Display for ActorStoppingReason {
 }
 
 /// The runtime status of an actor.
+///
+/// `Failed` boxes its error because a status is stored for every actor and
+/// copied on every transition, so the failure payload doesn't set the size
+/// every status reserves.
 #[derive(
     Debug,
     Serialize,
@@ -905,7 +978,7 @@ pub enum ActorStatus {
     /// It is no longer processing messages.
     Stopped(String),
     /// The actor failed with the provided actor error.
-    Failed(ActorErrorKind),
+    Failed(Box<ActorErrorKind>),
 }
 
 impl ActorStatus {
@@ -929,9 +1002,32 @@ impl ActorStatus {
         matches!(self, Self::Stopping(ActorStoppingReason::Zombie(_)))
     }
 
+    /// Create a failure status with the provided error.
+    pub fn failed(error: ActorErrorKind) -> Self {
+        Self::Failed(Box::new(error))
+    }
+
+    /// The error the actor failed with, or `None` if it has not failed.
+    pub fn error(&self) -> Option<&ActorErrorKind> {
+        match self {
+            Self::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+
     /// Create a generic failure status with the provided error message.
     pub fn generic_failure(message: impl Into<String>) -> Self {
-        Self::Failed(ActorErrorKind::Generic(message.into()))
+        Self::failed(ActorErrorKind::Generic(message.into()))
+    }
+
+    /// Report a failure observed outside the actor loop with a structured
+    /// cause defined outside `hyperactor`. Use a dedicated [`ActorErrorKind`]
+    /// variant for failures that `hyperactor` itself inspects, and
+    /// [`Self::generic_failure`] for text-only reports.
+    /// `message` is also the report for receivers that cannot decode the cause.
+    /// [`Instance::kill_with_reason`] reports a kill as [`ActorErrorKind::Aborted`].
+    pub fn external_failure<T: Serialize + Named>(message: impl Into<String>, cause: &T) -> Self {
+        Self::failed(ActorErrorKind::External(TypedError::new(message, cause)))
     }
 
     fn span_string(&self) -> &'static str {
@@ -1022,7 +1118,7 @@ impl<A: Actor> ActorHandle<A> {
     /// Signal the actor to terminate immediately.
     pub fn kill(&self, reason: &str) -> Result<(), ActorError> {
         tracing::info!("actor handle kill called: {}", self.actor_addr());
-        self.cell.signal(Signal::Kill(reason.to_string()))
+        self.cell.signal(Signal::Kill(reason.into()))
     }
 
     /// A watch that observes the lifecycle state of the actor.
@@ -1148,7 +1244,7 @@ impl AnyActorHandle {
 
     /// Signal the actor to terminate immediately.
     pub fn kill(&self, reason: &str) -> Result<(), ActorError> {
-        self.cell.signal(Signal::Kill(reason.to_string()))
+        self.cell.signal(Signal::Kill(reason.into()))
     }
 
     /// A watch that observes the lifecycle state of the actor.
@@ -1313,7 +1409,7 @@ impl<A: Actor> Clone for ActorHandle<A> {
 /// remote references across process boundaries.
 ///
 /// It is not limited to concrete [`Actor`] implementations. For
-/// example, façade types generated by [`behavior!`] implement
+/// example, façade types generated by [`behavior!`](crate::behavior) implement
 /// `Referable` so that you can hand out restricted or stable APIs
 /// while still using the same remote messaging machinery.
 ///
@@ -1332,11 +1428,11 @@ pub trait Binds<A: Actor>: Referable {
     fn bind(ports: &HandlerPorts<A>);
 }
 
-/// Handles is a marker trait specifying that message type [`M`]
+/// Handles is a marker trait specifying that message type `M`
 /// is handled by a specific actor type.
 pub trait RemoteHandles<M: RemoteMessage>: Referable {}
 
-/// Check if the actor behaves-as the a given behavior (defined by [`behavior!`]).
+/// Check if the actor behaves-as a given behavior (defined by [`behavior!`](crate::behavior)).
 ///
 /// ```
 /// # use serde::Serialize;

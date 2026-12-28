@@ -46,7 +46,6 @@ def _wait_for_parent_death(fd: int) -> None:
                 flush=True,
             )
             os._exit(1)
-            return
         if not data:
             # Parent closed the pipe — parent process exited. Our job is done.
             os._exit(0)

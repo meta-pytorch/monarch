@@ -791,7 +791,7 @@ impl ProcMeshRef {
     /// does not roll back the other ranks.
     ///
     /// Services are owned by their proc, not by the caller: each proc's
-    /// [`ServiceRegistry`](crate::service_registry::ServiceRegistry) creates
+    /// [`ServiceRegistry`] creates
     /// its services as local children and replies once they have finished
     /// `init()`. The returned [`ActorMeshRef`] is a non-owning cast/address
     /// surface: it cannot stop the services, stopping the caller does not
@@ -958,9 +958,10 @@ impl ProcMeshRef {
     }
 
     /// Spawn an actor on all procs in this mesh under the given
-    /// [`ActorMeshId`](crate::mesh_id::ActorMeshId), returning a new `ActorMesh`.
+    /// [`ActorMeshId`], returning a new `ActorMesh`.
     ///
-    /// This is the underlying implementation used by [`spawn`]; it
+    /// This is the underlying implementation used by
+    /// [`spawn`](Self::spawn); it
     /// differs only in that the actor mesh id is passed explicitly
     /// rather than as a `&str`.
     /// System actor meshes with instance ids also follow [`USE_DIRECT_SPAWN`];
@@ -1606,6 +1607,10 @@ mod tests {
     #[cfg(fbcode_build)]
     use crate::service_registry::ServiceError;
     #[cfg(fbcode_build)]
+    use crate::supervision::ProcFailure;
+    #[cfg(fbcode_build)]
+    use crate::supervision::typed_proc_failure;
+    #[cfg(fbcode_build)]
     use crate::testactor;
     #[cfg(fbcode_build)]
     use crate::testing;
@@ -1849,9 +1854,13 @@ mod tests {
             "the failure should name the actor by its point in the spawned mesh"
         );
         assert_eq!(
-            failure.event.actor_status,
-            ActorStatus::generic_failure(
-                "the process this actor was running on exited with non-zero code 1"
+            typed_proc_failure(&failure.event.actor_status),
+            (
+                "the process this actor was running on exited with non-zero code 1",
+                ProcFailure::Exited {
+                    code: 1,
+                    stderr_tail: vec![],
+                },
             ),
             "the failure should report its process's exit status"
         );
@@ -1917,9 +1926,13 @@ mod tests {
         .await
         .expect("the host should answer for the actor of an exited process");
         assert_eq!(
-            status,
-            ActorStatus::generic_failure(
-                "the process this actor was running on exited with non-zero code 70"
+            typed_proc_failure(&status),
+            (
+                "the process this actor was running on exited with non-zero code 70",
+                ProcFailure::Exited {
+                    code: 70,
+                    stderr_tail: vec![],
+                },
             )
         );
 

@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use hyperactor::runtime_identity::RuntimeKind;
+use hyperactor::runtime_identity::data_plane_shutdown_started;
 use hyperactor::runtime_identity::shutdown_data_plane_runtimes;
 use hyperactor::runtime_identity::tag_current_thread;
 pub use monarch_gil::GilSite;
@@ -524,7 +525,22 @@ pub fn register_python_bindings(runtime_mod: &Bound<'_, PyModule>) -> PyResult<(
     )?;
     runtime_mod.add_function(force_unsanctioned_gil_on_control_plane_fn)?;
 
+    let data_plane_shutdown_started_fn =
+        wrap_pyfunction!(py_data_plane_shutdown_started, runtime_mod.py())?;
+    data_plane_shutdown_started_fn.setattr(
+        "__module__",
+        "monarch._rust_bindings.monarch_hyperactor.runtime",
+    )?;
+    runtime_mod.add_function(data_plane_shutdown_started_fn)?;
+
     Ok(())
+}
+
+/// Whether data-plane shutdown has begun in this process. For tests.
+#[pyfunction]
+#[pyo3(name = "_data_plane_shutdown_started")]
+fn py_data_plane_shutdown_started() -> bool {
+    data_plane_shutdown_started()
 }
 
 struct SimpleRuntime;

@@ -154,9 +154,6 @@ fn main() {
         .allowlist_function("deregister_segments")
         .allowlist_function("ensure_cuda_driver_loaded")
         .allowlist_function("rdmaxcel_cu.*")
-        .allowlist_function("get_cuda_pci_address_from_ptr")
-        .allowlist_function("rdmaxcel_print_device_info")
-        .allowlist_function("rdmaxcel_error_string")
         .allowlist_function("rdmaxcel_qp_.*")
         .allowlist_function("rdmaxcel_register_segment_scanner")
         .allowlist_function("rdmaxcel_set_mem_location_id")
@@ -169,7 +166,6 @@ fn main() {
         .allowlist_function("completion_cache_.*")
         // EFA functions (ibverbs-based)
         .allowlist_function("rdmaxcel_efa_.*")
-        .allowlist_function("rdmaxcel_is_efa_dev")
         .allowlist_function("efadv_.*")
         // Types
         .allowlist_type("ibv_.*")
@@ -200,6 +196,16 @@ fn main() {
         // Block specific types that are manually defined in lib.rs
         .blocklist_type("ibv_wc")
         .blocklist_type("mlx5_wqe_ctrl_seg")
+        // lib.rs declares these functions itself, with doc comments and
+        // explicit signatures. Generating them too leaves dead copies in
+        // `inner` that the explicit declarations shadow. This matches the
+        // `--blocklist-function` flags in the Buck `rust_bindgen_library`.
+        .blocklist_function("rdmaxcel_error_string")
+        .blocklist_function("rdmaxcel_print_device_info")
+        .blocklist_function("rdmaxcel_is_efa_dev")
+        .blocklist_function("rdmaxcel_efa_connect")
+        .blocklist_function("rdmaxcel_qp_post_op")
+        .blocklist_function("get_cuda_pci_address_from_ptr")
         // Enum handling
         .bitfield_enum("ibv_access_flags")
         .bitfield_enum("ibv_qp_attr_mask")
@@ -279,7 +285,10 @@ fn main() {
             .include(&compute_include_path)
             .flag("-fPIC")
             .cpp(true)
-            .flag("-std=c++14");
+            // The host sources use structured bindings and init-statements.
+            // Buck's `rdmaxcel` gpu_cpp_library pins no `-std`, so it gets
+            // the fbcode default; only device code pins C++14, as below.
+            .flag("-std=c++17");
 
         if is_rocm {
             cpp_build

@@ -436,32 +436,12 @@ class ProcMesh(MeshTrait):
     def spawn(
         self, name: str, Class: Type[TActor], *args: Any, **kwargs: Any
     ) -> TActor:
-        """
-        Spawn a T-typed actor mesh on the process mesh.
+        """Spawn one actor per process and return the actor mesh immediately.
 
-        Args:
-        - `name`: The name of the actor.
-        - `Class`: The class of the actor to spawn.
-        - `args`: Positional arguments to pass to the actor's constructor.
-        - `kwargs`: Keyword arguments to pass to the actor's constructor.
-
-        Returns:
-        - The actor mesh reference typed as T.
-
-        Note:
-
-        The method returns immediately, initializing the underlying actor instances
-        asynchronously. Thus, return of this method does not guarantee the actor's
-        __init__ has be executed; but rather that __init__ will be executed before the
-        first call to the actor's endpoints.
-
-        Nonblocking enhances composition, permitting the user to easily pipeline mesh
-        creation, for exmaple to construct complex mesh object graphs without introducing
-        additional latency.
-
-
-        If __init__ fails, the actor will be stopped and a supervision event will
-        be raised.
+        Each actor runs ``Class(*args, **kwargs)`` as its constructor and has
+        the given ``name`` in its process. You can call endpoints immediately.
+        Each actor finishes initialization before handling its first message.
+        If initialization fails, the actor stops and its supervisor is notified.
         """
         from monarch._src.actor.mock import get_actor_class
 

@@ -8,7 +8,7 @@
 
 """
 Simulation of GRPO without Tensor Engine
-=====================================
+========================================
 Demonstrates working with grpo_actor.py to show that GRPO can be simulated
 without real GPUs.
 
