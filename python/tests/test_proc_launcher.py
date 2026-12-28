@@ -36,7 +36,7 @@ from typing import cast, Literal, TypedDict
 import psutil
 import pytest
 from isolate_in_subprocess import isolate_in_subprocess
-from monarch._src.actor.actor_mesh import Actor, Port, shutdown_context
+from monarch._src.actor.actor_mesh import Actor, ActorMesh, Port, shutdown_context
 from monarch._src.actor.endpoint import endpoint
 from monarch._src.actor.host_mesh import HostMesh
 from monarch._src.actor.proc_launcher import (
@@ -899,10 +899,8 @@ def test_failed_launcher_does_not_hang_host() -> None:
 def test_terminate_routes_to_launcher() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         params = _launcher_params(tmp)
-        # TODO: on data meshes, stopping a proc mesh with a suspended proc does
-        # not finish.
         with (
-            configured(process_exit_timeout="2s", use_direct_spawn=False),
+            configured(process_exit_timeout="2s"),
             scoped_state(ProcessJob({"hosts": 1}), cached_path=None) as state,
         ):
             hosts = state.hosts
@@ -922,6 +920,14 @@ def test_terminate_routes_to_launcher() -> None:
                 .get(timeout=30)
             )
             _wait_until_stopped(stopped_pid)
+
+            pending = cast(
+                ActorMesh[_TokenReporter],
+                procs.spawn("created_while_paused", _TokenReporter),
+            )
+            pending._created.get(timeout=5)
+            with pytest.raises(TimeoutError):
+                pending.initialized.get(timeout=0.25)
 
             procs.stop().get(timeout=60)
             events = _exited(params, set(proc_ids))

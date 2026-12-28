@@ -23,7 +23,7 @@ use hyperactor::Handler;
 use hyperactor::Instance;
 use hyperactor::RemoteSpawn;
 use hyperactor::context::Mailbox;
-use hyperactor_mesh::ActorMesh;
+use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::ProcMesh;
 use hyperactor_mesh::bootstrap::BootstrapCommand;
 use hyperactor_mesh::context;
@@ -95,7 +95,7 @@ pub struct ProxyActor {
     exe_path: String,
     host_mesh: Option<HostMesh>,
     proc_mesh: Option<Arc<ProcMesh>>,
-    actor_mesh: Option<ActorMesh<TestActor>>,
+    actor_mesh: Option<DataActorMesh<TestActor>>,
 }
 
 impl fmt::Debug for ProxyActor {
@@ -134,7 +134,7 @@ impl Actor for ProxyActor {
                 .spawn(this, "proxy", extent! { replica = 1 }, None, None)
                 .await?,
         );
-        self.actor_mesh = Some(proc_mesh.spawn(this, "echo", &()).await?);
+        self.actor_mesh = Some(proc_mesh.spawn(this, "echo", &())?);
         self.proc_mesh = Some(proc_mesh);
         self.host_mesh = Some(host_mesh);
         Ok(())
@@ -198,9 +198,8 @@ async fn run_client(exe_path: PathBuf, keep_alive: bool) -> Result<(), anyhow::E
     let proc_mesh = host_mesh
         .spawn(instance, "client", extent! { replica = 1 }, None, None)
         .await?;
-    let actor_mesh: ActorMesh<ProxyActor> = proc_mesh
-        .spawn(instance, "proxy", &exe_path.to_str().unwrap().to_string())
-        .await?;
+    let actor_mesh: DataActorMesh<ProxyActor> =
+        proc_mesh.spawn(instance, "proxy", &exe_path.to_str().unwrap().to_string())?;
     let proxy_actor = actor_mesh.get(0).unwrap();
     let (tx, mut rx) = instance.mailbox().open_port::<String>();
     proxy_actor.post(instance, Echo("hello!".to_owned(), tx.bind()));

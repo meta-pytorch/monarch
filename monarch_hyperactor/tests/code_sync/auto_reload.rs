@@ -10,7 +10,7 @@ use anyhow::Result;
 use anyhow::anyhow;
 use hyperactor::Endpoint as _;
 use hyperactor::context::Mailbox;
-use hyperactor_mesh::ActorMesh;
+use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::context;
 use hyperactor_mesh::test_utils;
 use monarch_hyperactor::code_sync::auto_reload::AutoReloadActor;
@@ -61,9 +61,8 @@ CONSTANT = "initial_constant"
         .await
         .unwrap();
     let params = AutoReloadParams {};
-    let actor_mesh: ActorMesh<AutoReloadActor> = proc_mesh
-        .spawn(instance, "auto_reload_test", &params)
-        .await?;
+    let actor_mesh: DataActorMesh<AutoReloadActor> =
+        proc_mesh.spawn(instance, "auto_reload_test", &params)?;
     // The actor installs its import hook during construction, so it must
     // start before the test imports the module it should track.
     actor_mesh.wait_started(instance).await?;

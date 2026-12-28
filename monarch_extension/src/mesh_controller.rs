@@ -29,7 +29,6 @@ use hyperactor::HandleClient;
 use hyperactor::Handler;
 use hyperactor::Instance;
 use hyperactor::OncePortHandle;
-use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::ActorStatus;
 use hyperactor::context;
 use hyperactor::id::Label;
@@ -38,7 +37,6 @@ use hyperactor_mesh::ActorMesh;
 use hyperactor_mesh::ActorMeshRef;
 use hyperactor_mesh::ProcMeshRef;
 use hyperactor_mesh::mesh_id::ActorMeshId;
-use hyperactor_mesh::supervision::MeshFailure;
 use hyperactor_mesh::value_mesh::ValueOverlay;
 use monarch_hyperactor::actor::PythonMessage;
 use monarch_hyperactor::actor::PythonMessageKind;
@@ -931,10 +929,10 @@ impl Actor for MeshControllerActor {
         // Workers and brokers are owned by this controller, which stops them
         // in `StopWorkers`, and their names are unique per controller
         // instance, so neither is a shared singleton service.
-        let workers = self
+        let workers: ActorMesh<WorkerActor> = self
             .proc_mesh_ref
-            .spawn(this, &format!("tensor_engine_workers_{}", self.id), &param)
-            .await?;
+            .spawn(this, &format!("tensor_engine_workers_{}", self.id), &param)?
+            .into();
         workers.cast(this, AssignRankMessage::AssignRank())?;
 
         self.workers = Some(workers);
@@ -943,16 +941,15 @@ impl Actor for MeshControllerActor {
         // singleton id fixes only the name: unlike `spawn_service`, whose
         // services are owned by their proc and cannot be stopped by the
         // caller, `spawn_with_name` returns a mesh owned by this controller.
-        let brokers = self
+        let brokers: ActorMesh<LocalStateBrokerActor> = self
             .proc_mesh_ref
             .spawn_with_name(
                 this,
                 ActorMeshId::singleton(Label::strip(&format!("tensor_engine_brokers_{}", self.id))),
                 &(),
                 None,
-                false,
-            )
-            .await?;
+            )?
+            .into();
         self.brokers = Some(brokers);
         Ok(())
     }
@@ -1075,14 +1072,5 @@ impl Handler<ClientToControllerMessage> for MeshControllerActor {
             }
         }
         Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<MeshFailure> for MeshControllerActor {
-    async fn handle(&mut self, _this: &Context<Self>, message: MeshFailure) -> anyhow::Result<()> {
-        // If an actor spawned by this one fails, we can't handle it. We fail
-        // ourselves with a chained error and bubble up to the next owner.
-        Err(ActorErrorKind::UnhandledSupervisionEvent(Box::new(message.event)).into())
     }
 }

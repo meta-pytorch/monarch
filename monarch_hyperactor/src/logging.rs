@@ -16,7 +16,7 @@ use anyhow::Result;
 use hyperactor::ActorHandle;
 use hyperactor::Endpoint as _;
 use hyperactor::context;
-use hyperactor_mesh::ActorMesh;
+use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::actor_mesh::ActorMeshRef;
 use hyperactor_mesh::bootstrap::MESH_ENABLE_LOG_FORWARDING;
 use hyperactor_mesh::logging::LogClientActor;
@@ -79,7 +79,7 @@ pub struct LoggingMeshClient {
     // Per-proc LogForwardActor mesh (optional). When enabled, each
     // remote proc forwards its stdout/stderr back to the client. This
     // actor does not interact with the embedded Python runtime.
-    forwarder_mesh: Option<ActorMesh<LogForwardActor>>,
+    forwarder_mesh: Option<DataActorMesh<LogForwardActor>>,
 
     // Client-side LogClientActor. Lives in the client process;
     // receives forwarded output, aggregates and buffers it, and
@@ -224,7 +224,6 @@ impl LoggingMeshClient {
                 // Spawn a `LogFwdActor` on every proc.
                 let mesh = proc_mesh
                     .spawn(instance.deref(), "log_forwarder", &client_actor_ref)
-                    .await
                     .map_err(anyhow::Error::from)?;
 
                 Some(mesh)
@@ -340,7 +339,7 @@ impl LoggingMeshClient {
         let forwarder_mesh_opt = self
             .forwarder_mesh
             .as_ref()
-            .map(|mesh| mesh.deref().clone());
+            .map(|mesh| mesh.actor_mesh_ref());
         let client_actor = self.client_actor.clone();
         let instance = instance.clone();
 

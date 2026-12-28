@@ -20,7 +20,6 @@ use hyperactor::ActorAddr;
 use hyperactor::ActorId;
 use hyperactor::ActorRef;
 use hyperactor::Endpoint as _;
-use hyperactor::Handler;
 use hyperactor::ProcAddr;
 use hyperactor::RemoteMessage;
 use hyperactor::RemoteSpawn;
@@ -51,7 +50,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use typeuri::Named;
 
-use crate::ActorMesh;
 use crate::ActorMeshRef;
 use crate::DataActorMesh;
 use crate::DataActorMeshRef;
@@ -64,8 +62,6 @@ use crate::host_mesh::GET_PROC_STATE_MAX_IDLE;
 use crate::host_mesh::host_agent::GetHostProcStates;
 use crate::host_mesh::host_agent::ProcState;
 use crate::host_mesh::mesh_to_rankedvalues_with_default;
-use crate::mesh_controller::ActorMeshControlPlane;
-use crate::mesh_controller::ActorMeshController;
 use crate::mesh_id::ActorMeshId;
 use crate::mesh_id::ProcMeshId;
 use crate::mesh_id::ResourceId;
@@ -80,17 +76,8 @@ use crate::service_registry::EnsureService;
 use crate::service_registry::EnsureServiceReply;
 use crate::service_registry::ServiceRegistry;
 use crate::service_registry::service_registry_ref;
-use crate::supervision::MeshFailure;
 
 declare_attrs! {
-    /// Whether instance actor mesh spawns, including system actors, use the
-    /// direct spawn path.
-    @meta(CONFIG = ConfigAttr::new(
-        Some("HYPERACTOR_MESH_USE_DIRECT_SPAWN".to_string()),
-        Some("use_direct_spawn".to_string()),
-    ))
-    pub attr USE_DIRECT_SPAWN: bool = true;
-
     /// Maximum gap between worker keepalives before its data mesh owner is
     /// notified. Workers send keepalives every 5s, so the owner does not
     /// report a worker whose process freezes for this timeout less 5s.
@@ -186,14 +173,6 @@ pub struct ProcMesh {
     id: ProcMeshId,
     current_ref: ProcMeshRef,
     controller: Option<ActorRef<crate::mesh_controller::ProcMeshController>>,
-}
-
-enum SpawnedActorMesh<A: RemoteSpawn> {
-    Managed {
-        mesh: ActorMesh<A>,
-        statuses: crate::StatusMesh,
-    },
-    Data(ActorMesh<A>),
 }
 
 impl ProcMesh {
@@ -752,28 +731,29 @@ impl ProcMeshRef {
         self.ranks.iter().map(|proc_ref| proc_ref.proc_id.clone())
     }
 
-    /// Spawn an actor on all of the procs in this mesh, returning a
-    /// new ActorMesh.
+    /// Spawn an actor on all of the procs in this mesh, returning a new
+    /// [`DataActorMesh`] named by a fresh instance id derived from `name`.
+    ///
+    /// The spawn does not wait for the actors to start; see
+    /// [`ProcMeshRef::spawn_with_name`].
     ///
     /// Bounds:
     /// - `A: Actor` - the actor actually runs inside each proc.
     /// - `A: Referable` - so we can return typed `ActorRef<A>`s
-    ///   inside the `ActorMesh`.
+    ///   inside the mesh.
     /// - `A::Params: RemoteMessage` - spawn parameters must be
     ///   serializable and routable.
-    pub async fn spawn<A: RemoteSpawn, C: context::Actor>(
+    pub fn spawn<A: RemoteSpawn, C: context::Actor>(
         &self,
         cx: &C,
         name: &str,
         params: &A::Params,
-    ) -> crate::Result<ActorMesh<A>>
+    ) -> crate::Result<DataActorMesh<A>>
     where
         A::Params: RemoteMessage,
-        C::A: Handler<MeshFailure>,
     {
-        // Spawning from a string is never a system actor.
         let id = ActorMeshId::instance(Label::strip(name));
-        self.spawn_with_name(cx, id, params, None, false).await
+        self.spawn_with_name(cx, id, params, None)
     }
 
     /// Ensure a 'service' actor on every proc in this mesh. Service actors
@@ -798,10 +778,9 @@ impl ProcMeshRef {
     /// stop them, and they stop with their proc. A service that stops or
     /// fails is terminal and is not recreated.
     ///
-    /// Ownership, not naming, is what distinguishes a service. To give an
-    /// actor a singleton uid while keeping it owned by the caller, use
-    /// [`spawn_with_name`](Self::spawn_with_name) with
-    /// [`ActorMeshId::singleton`]: the caller owns the returned [`ActorMesh`]
+    /// To use a singleton uid while keeping the actors owned by the caller,
+    /// use [`spawn_with_name`](Self::spawn_with_name) with
+    /// [`ActorMeshId::singleton`]. The caller owns the returned [`DataActorMesh`]
     /// and can stop it.
     #[hyperactor::instrument(fields(
         host_mesh=self.host_mesh_id().map(|id| id.to_string()),
@@ -902,18 +881,33 @@ impl ProcMeshRef {
         Ok(mesh_ref)
     }
 
-    /// Spawn an actor on all procs in this mesh using the new data-only mesh API.
-    /// `actor_mesh_id` identifies the mesh and its members, and must be an
-    /// instance id. `supervision_display_name` names the actors in telemetry.
+    /// Spawn an actor on all procs in this mesh under the given
+    /// [`ActorMeshId`], returning a new [`DataActorMesh`].
+    /// `actor_mesh_id` identifies the mesh and its members, and must be used
+    /// for a single spawn: share the resulting mesh reference rather than
+    /// spawning the same id twice. `supervision_display_name` names the actors
+    /// in telemetry.
     ///
-    /// This spawns through each proc's actor spawner without waiting for the
-    /// actors to start; see [`DataActorMeshRef::spawn`].
+    /// This posts a spawn request to each proc's actor spawner and returns
+    /// without waiting for the actors to start; see
+    /// [`DataActorMeshRef::spawn`]. Messages sent to the mesh are queued behind
+    /// the spawn request.
+    ///
+    /// Data meshes deliver unhandled failures to the owner's
+    /// [`Actor::handle_supervision_event`](hyperactor::Actor::handle_supervision_event).
+    /// Observe a mesh without owning it with
+    /// [`DataActorMeshRef::next_supervision_event`].
     ///
     /// Bounds:
     /// - `A: Actor` - the actor actually runs inside each proc.
-    /// - `A: Referable` - so we can return typed `ActorRef<A>`s inside the `ActorMesh`.
+    /// - `A: Referable` - so we can return typed `ActorRef<A>`s inside the mesh.
     /// - `A::Params: RemoteMessage` - spawn parameters must be serializable and routable.
-    pub fn spawn_data<A: RemoteSpawn, C: context::Actor>(
+    #[hyperactor::instrument(fields(
+        host_mesh=self.host_mesh_id().map(|id| id.to_string()),
+        proc_mesh=self.id.to_string(),
+        actor_name=actor_mesh_id.to_string(),
+    ))]
+    pub fn spawn_with_name<A: RemoteSpawn, C: context::Actor>(
         &self,
         cx: &C,
         actor_mesh_id: ActorMeshId,
@@ -923,11 +917,28 @@ impl ProcMeshRef {
     where
         A::Params: RemoteMessage,
     {
-        if !actor_mesh_id.uid().is_instance() {
-            return Err(Error::ConfigurationError(anyhow::anyhow!(
-                "data-backed actor meshes require instance ids"
-            )));
+        tracing::info!(name = "ActorMeshStatus", status = "Spawn::Attempt");
+        let result =
+            self.spawn_with_name_inner(cx, actor_mesh_id, params, supervision_display_name);
+        match &result {
+            Ok(_) => tracing::info!(name = "ActorMeshStatus", status = "Spawn::Success"),
+            Err(error) => {
+                tracing::error!(name = "ActorMeshStatus", status = "Spawn::Failed", %error)
+            }
         }
+        result
+    }
+
+    fn spawn_with_name_inner<A: RemoteSpawn, C: context::Actor>(
+        &self,
+        cx: &C,
+        actor_mesh_id: ActorMeshId,
+        params: &A::Params,
+        supervision_display_name: Option<String>,
+    ) -> crate::Result<DataActorMesh<A>>
+    where
+        A::Params: RemoteMessage,
+    {
         let actor_type = Remote::collect()
             .name_of::<A>()
             .ok_or(Error::ActorTypeNotRegistered(type_name::<A>().to_string()))?
@@ -955,284 +966,6 @@ impl ProcMeshRef {
             self.ranks.iter().map(ProcRef::spawner).collect(),
         )
         .expect("proc mesh has one proc per rank")
-    }
-
-    /// Spawn an actor on all procs in this mesh under the given
-    /// [`ActorMeshId`], returning a new `ActorMesh`.
-    ///
-    /// This is the underlying implementation used by
-    /// [`spawn`](Self::spawn); it
-    /// differs only in that the actor mesh id is passed explicitly
-    /// rather than as a `&str`.
-    /// System actor meshes with instance ids also follow [`USE_DIRECT_SPAWN`];
-    /// `is_system_actor` suppresses the controller on the managed path.
-    ///
-    /// Bounds:
-    /// - `A: Actor` - the actor actually runs inside each proc.
-    /// - `A: Referable` - so we can return typed `ActorRef<A>`s
-    ///   inside the `ActorMesh`.
-    /// - `A::Params: RemoteMessage` - spawn parameters must be
-    ///   serializable and routable.
-    /// - `C::A: Handler<MeshFailure>` - in order to spawn actors,
-    ///   the actor must accept messages of type `MeshFailure`. Managed
-    ///   meshes deliver unhandled failures this way. Data meshes deliver them
-    ///   to the owner's `handle_supervision_event`. Observe a
-    ///   mesh without owning it with [`ActorMeshRef::next_supervision_event`].
-    #[hyperactor::instrument(fields(
-        host_mesh=self.host_mesh_id().map(|id| id.to_string()),
-        proc_mesh=self.id.to_string(),
-        actor_name=name.to_string(),
-    ))]
-    pub async fn spawn_with_name<A: RemoteSpawn, C: context::Actor>(
-        &self,
-        cx: &C,
-        name: ActorMeshId,
-        params: &A::Params,
-        supervision_display_name: Option<String>,
-        is_system_actor: bool,
-    ) -> crate::Result<ActorMesh<A>>
-    where
-        A::Params: RemoteMessage,
-        C::A: Handler<MeshFailure>,
-    {
-        tracing::info!(
-            name = "ProcMeshStatus",
-            status = "ActorMesh::Spawn::Attempt",
-        );
-        tracing::info!(name = "ActorMeshStatus", status = "Spawn::Attempt");
-        let result = self
-            .spawn_with_name_inner(cx, name, params, supervision_display_name, is_system_actor)
-            .await;
-        match &result {
-            Ok(_) => {
-                tracing::info!(
-                    name = "ProcMeshStatus",
-                    status = "ActorMesh::Spawn::Success",
-                );
-                tracing::info!(name = "ActorMeshStatus", status = "Spawn::Success");
-            }
-            Err(error) => {
-                tracing::error!(name = "ProcMeshStatus", status = "ActorMesh::Spawn::Failed", %error);
-                tracing::error!(name = "ActorMeshStatus", status = "Spawn::Failed", %error);
-            }
-        }
-        result
-    }
-
-    async fn spawn_with_name_inner<A: RemoteSpawn, C: context::Actor>(
-        &self,
-        cx: &C,
-        actor_mesh_id: ActorMeshId,
-        params: &A::Params,
-        supervision_display_name: Option<String>,
-        is_system_actor: bool,
-    ) -> crate::Result<ActorMesh<A>>
-    where
-        C::A: Handler<MeshFailure>,
-    {
-        let spawned = self
-            .spawn_mesh_inner(cx, actor_mesh_id, params, supervision_display_name.clone())
-            .await?;
-        match spawned {
-            SpawnedActorMesh::Data(mesh) => Ok(mesh),
-            SpawnedActorMesh::Managed { mut mesh, statuses } => {
-                // System actors are managed by their owning runtime, not an
-                // ActorMeshController.
-                if !is_system_actor {
-                    // Spawn a unique mesh manager for each actor mesh, so the type of the
-                    // mesh can be preserved.
-                    let controller: ActorMeshController<A> = ActorMeshController::new(
-                        ActorMeshControlPlane::new(mesh.deref().clone(), self.clone()),
-                        supervision_display_name,
-                        Some(cx.instance().port().bind()),
-                        statuses,
-                    );
-                    // hyperactor::proc AI-3: controller name must include mesh
-                    // identity for proc-wide ActorAddr uniqueness. A fixed base name alone
-                    // collides across parents because pid allocation is
-                    // parent-scoped.
-                    let controller_name = format!(
-                        "{}_{}",
-                        crate::mesh_controller::ACTOR_MESH_CONTROLLER_NAME,
-                        mesh.id()
-                    );
-                    let controller = cx.spawn_with_label(&controller_name, controller);
-                    // Controller and ActorMesh both depend on references from each other, break
-                    // the cycle by setting the controller after the fact.
-                    mesh.set_controller(Some(controller.bind()));
-                }
-                Ok(mesh)
-            }
-        }
-    }
-
-    async fn spawn_mesh_inner<A: RemoteSpawn, C: context::Actor>(
-        &self,
-        cx: &C,
-        actor_mesh_id: ActorMeshId,
-        params: &A::Params,
-        supervision_display_name: Option<String>,
-    ) -> crate::Result<SpawnedActorMesh<A>> {
-        if hyperactor_config::global::get(USE_DIRECT_SPAWN) && actor_mesh_id.uid().is_instance() {
-            return self
-                .spawn_data(cx, actor_mesh_id, params, supervision_display_name)
-                .map(|mesh| SpawnedActorMesh::Data(mesh.into()));
-        }
-
-        let (mesh, statuses) = self
-            .spawn_managed_mesh_inner(cx, actor_mesh_id, params, supervision_display_name)
-            .await?;
-        Ok(SpawnedActorMesh::Managed { mesh, statuses })
-    }
-
-    /// The managed spawn path for explicit singleton ids and for instance
-    /// spawns when [`USE_DIRECT_SPAWN`] is disabled: the create/update cast,
-    /// the accumulator port, the bounded
-    /// `GetRankStatus::wait` with terminal / timeout mapping, mesh
-    /// materialization, and telemetry. It carries **no**
-    /// `C::A: Handler<MeshFailure>` bound — that is required only by the
-    /// controller construction (`cx.instance().port().bind()`), which the
-    /// bounded caller layers on afterward. Returns the mesh together with the
-    /// final `StatusMesh` (moved into the controller for non-system actors;
-    /// discarded for system actors).
-    async fn spawn_managed_mesh_inner<A: RemoteSpawn, C: context::Actor>(
-        &self,
-        cx: &C,
-        actor_mesh_id: ActorMeshId,
-        params: &A::Params,
-        supervision_display_name: Option<String>,
-    ) -> crate::Result<(ActorMesh<A>, crate::StatusMesh)> {
-        let remote = Remote::collect();
-        // `RemoteSpawn` + `register_spawnable!(A)` ensure that `A` has a
-        // `SpawnableActor` entry in this registry, so
-        // `name_of::<A>()` can resolve its global type name.
-        let actor_type = remote
-            .name_of::<A>()
-            .ok_or(Error::ActorTypeNotRegistered(type_name::<A>().to_string()))?
-            .to_string();
-
-        let serialized_params = bincode::serde::encode_to_vec(params, bincode::config::legacy())?;
-        self.proc_agent_mesh.cast(
-            cx,
-            resource::CreateOrUpdate::<proc_agent::ActorSpec> {
-                id: actor_mesh_id.resource_id().clone(),
-                rank: Default::default(),
-                spec: proc_agent::ActorSpec {
-                    actor_type: actor_type.clone(),
-                    params_data: serialized_params.clone(),
-                    actor_environment: cx.instance().actor_environment().clone(),
-                },
-            },
-        )?;
-
-        let region = self.region().clone();
-        // Open an accum port that *receives overlays* and *emits full
-        // meshes*.
-        //
-        // NOTE: Mailbox initializes the accumulator state via
-        // `Default`, which is an *empty* ValueMesh (0 ranks). Our
-        // Accumulator<ValueMesh<T>> implementation detects this on
-        // the first update and replaces it with the caller-supplied
-        // template (the `self` passed into open_idle_flush_accum_port), which we
-        // seed here as "full NotExist over the target region".
-        let (port, rx) = cx.mailbox().open_idle_flush_accum_port(
-            // Initial state for the accumulator: full mesh seeded to
-            // NotExist.
-            crate::StatusMesh::from_single(region.clone(), Status::NotExist),
-            IdleFlushReducerOpts {
-                idle_timeout: Duration::from_millis(50),
-                abandon_timeout: Duration::from_secs(30),
-                expected_updates_per_destination: NonZeroUsize::MIN,
-            },
-        );
-
-        let mut reply = port.bind();
-        // If this proc dies or some other issue renders the reply undeliverable,
-        // the reply does not need to be returned to the sender.
-        reply.return_undeliverable(false);
-        // Send a message to all ranks. They reply with overlays to
-        // `port`.
-        self.proc_agent_mesh.cast(
-            cx,
-            resource::GetRankStatus {
-                id: actor_mesh_id.resource_id().clone(),
-                // Filled by the cast layer with this recipient's dense view rank.
-                rank: Default::default(),
-                reply,
-            },
-        )?;
-
-        let start_time = tokio::time::Instant::now();
-
-        // Wait for all ranks to report a terminal or running status.
-        // If any proc reports a failure (via supervision) or the mesh
-        // times out, `wait()` returns Err with the final snapshot.
-        //
-        // `rx` is the accumulator output stream: each time reduced
-        // overlays are applied, it emits a new StatusMesh snapshot.
-        // `wait()` loops on it, deciding when the stream is
-        // "complete" (no more NotExist) or times out.
-        let statuses = match GetRankStatus::wait(
-            rx,
-            self.ranks.len(),
-            hyperactor_config::global::get(ACTOR_SPAWN_MAX_IDLE),
-            region.clone(), // fallback
-        )
-        .await
-        {
-            Ok(statuses) => {
-                // Spawn succeeds only if no rank has reported a
-                // supervision/terminal state. This preserves the old
-                // `first_terminating().is_none()` semantics.
-                let has_terminating = statuses.values().any(|s| s.is_terminating());
-                if !has_terminating {
-                    Ok(statuses)
-                } else {
-                    let legacy = mesh_to_rankedvalues_with_default(
-                        &statuses,
-                        Status::NotExist,
-                        Status::is_not_exist,
-                        self.ranks.len(),
-                    );
-                    Err(Error::ActorSpawnError { statuses: legacy })
-                }
-            }
-            Err(complete) => {
-                // Fill remaining ranks with a timeout status, now
-                // handled via the legacy shim.
-                let elapsed = start_time.elapsed();
-                let legacy = mesh_to_rankedvalues_with_default(
-                    &complete,
-                    Status::Timeout(elapsed),
-                    Status::is_not_exist,
-                    self.ranks.len(),
-                );
-                Err(Error::ActorSpawnError { statuses: legacy })
-            }
-        }?;
-
-        let actor_mesh_members = Arc::new(
-            self.ranks
-                .iter()
-                .map(|rank| rank.actor_addr(&actor_mesh_id))
-                .collect_mesh::<ValueMesh<_>>(self.region().clone())
-                .map_err(|error| crate::Error::ConfigurationError(error.into()))?,
-        );
-
-        let mesh = ActorMesh::new(
-            self.clone(),
-            actor_mesh_id.clone(),
-            None,
-            actor_mesh_members,
-        );
-        self.notify_actor_mesh_created(
-            telemetry_actor_mesh_id(self.id(), &actor_mesh_id),
-            &actor_mesh_id,
-            actor_type,
-            supervision_display_name.as_deref(),
-        );
-
-        Ok((mesh, statuses))
     }
 
     /// Record an actor mesh and each of its actors in telemetry under
@@ -1570,13 +1303,9 @@ mod tests {
     use super::ProcMeshRef;
     #[cfg(fbcode_build)]
     use super::ProcRef;
-    #[cfg(fbcode_build)]
-    use super::USE_DIRECT_SPAWN;
     use super::data_mesh_supervision;
     #[cfg(fbcode_build)]
     use super::telemetry_data_actor_mesh_id;
-    #[cfg(fbcode_build)]
-    use crate::ActorMesh;
     #[cfg(fbcode_build)]
     use crate::ActorMeshRef;
     #[cfg(fbcode_build)]
@@ -1600,8 +1329,6 @@ mod tests {
     use crate::proc_agent::PROC_AGENT_ACTOR_NAME;
     #[cfg(fbcode_build)]
     use crate::proc_agent::ProcAgent;
-    #[cfg(fbcode_build)]
-    use crate::resource::RankedValues;
     #[cfg(fbcode_build)]
     use crate::resource::Status;
     #[cfg(fbcode_build)]
@@ -1687,8 +1414,8 @@ mod tests {
             .spawn(&instance, "test", extent!(gpus = 1), None, None)
             .await
             .unwrap();
-        let actor_mesh = proc_mesh.spawn(instance, "test", &()).await.unwrap();
-        testactor::assert_mesh_shape(actor_mesh).await;
+        let actor_mesh = proc_mesh.spawn(instance, "test", &()).unwrap();
+        testactor::assert_mesh_shape(actor_mesh.actor_mesh_ref()).await;
 
         let _ = hm.shutdown(instance).await;
     }
@@ -1704,7 +1431,7 @@ mod tests {
             .expect("spawn proc mesh");
 
         let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("default_spawner")),
                 &(),
@@ -1789,7 +1516,7 @@ mod tests {
 
         let before = testactor::SerializeCountingParams::times_serialized();
         let mut actor_mesh: DataActorMesh<testactor::SerializeCountingActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("serialize_once")),
                 &testactor::SerializeCountingParams,
@@ -1822,7 +1549,7 @@ mod tests {
             .await
             .expect("spawn proc mesh");
         let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("named_data")),
                 &(),
@@ -1881,7 +1608,7 @@ mod tests {
             .await
             .expect("spawn proc mesh");
         let actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("exited")),
                 &(),
@@ -2046,7 +1773,7 @@ mod tests {
             .await
             .expect("spawn proc mesh");
         let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 instance,
                 ActorMeshId::instance(Label::strip("telemetry_mesh")),
                 &(),
@@ -2090,68 +1817,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 300)]
     #[cfg(fbcode_build)]
-    async fn spawn_uses_managed_path_when_direct_spawn_is_disabled() {
-        let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
-        let instance = testing::instance();
-        let mut hm = testing::host_mesh(1).await;
-        let proc_mesh = hm
-            .spawn(
-                instance,
-                "configured_managed_spawn",
-                extent!(gpus = 1),
-                None,
-                None,
-            )
-            .await
-            .expect("spawn proc mesh");
-
-        let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
-            .spawn(instance, "configured_managed_actor", &())
-            .await
-            .expect("spawn managed actor mesh");
-        assert!(
-            actor_mesh.as_managed().is_some(),
-            "disabled direct spawn should return a managed mesh"
-        );
-
-        let system_actor: ActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_with_name(
-                instance,
-                ActorMeshId::instance(Label::strip("configured_managed_system_actor")),
-                &(),
-                None,
-                true,
-            )
-            .await
-            .expect("spawn managed system actor");
-        assert!(
-            system_actor
-                .as_managed()
-                .expect("disabled direct spawn should return a managed system mesh")
-                .controller()
-                .is_none(),
-            "managed system mesh should have no controller"
-        );
-        testactor::assert_casting_correctness(&system_actor, instance, None).await;
-
-        actor_mesh
-            .stop(instance, "test complete".to_string())
-            .expect("stop managed actor mesh");
-        actor_mesh
-            .wait_for_terminal(instance)
-            .await
-            .expect("wait for managed actor mesh to stop");
-        hm.shutdown(instance)
-            .await
-            .expect("host mesh shutdown should complete");
-    }
-
-    #[async_timed_test(timeout_secs = 300)]
-    #[cfg(fbcode_build)]
-    async fn spawn_uses_direct_path_when_configured_and_services_return_data_refs() {
-        let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, true);
+    async fn spawn_returns_data_mesh_and_services_return_data_refs() {
         let instance = testing::instance();
         let mut hm = testing::host_mesh(1).await;
         let proc_mesh = hm
@@ -2165,14 +1831,9 @@ mod tests {
             .await
             .expect("spawn proc mesh");
 
-        let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
+        let mut actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
             .spawn(instance, "configured_data_actor", &())
-            .await
-            .expect("initiate configured data actor mesh spawn");
-        assert!(
-            actor_mesh.as_managed().is_none(),
-            "configured instance spawn should return a data mesh"
-        );
+            .expect("initiate data actor mesh spawn");
         assert_eq!(
             actor_mesh.region().num_ranks(),
             2,
@@ -2195,36 +1856,25 @@ mod tests {
             "service spawn should return a non-owning data ref"
         );
 
-        let mut system_actor: ActorMesh<testactor::TestActor> = proc_mesh
+        let mut singleton: DataActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
-                ActorMeshId::instance(Label::strip("configured_data_system_actor")),
+                ActorMeshId::singleton(Label::strip("owned_singleton")),
                 &(),
                 None,
-                true,
             )
-            .await
-            .expect("spawn data system actor");
+            .expect("spawn caller-owned singleton actors");
         assert!(
-            system_actor.as_managed().is_none(),
-            "configured system actor spawn should return a data mesh"
+            singleton
+                .values()
+                .all(|actor| actor.actor_addr().uid().is_singleton())
         );
-        testactor::assert_casting_correctness(&system_actor, instance, None).await;
-        system_actor
-            .stop(instance, "test complete".to_string())
-            .expect("stop data system actor mesh");
-        system_actor
-            .wait_for_terminal(instance)
-            .await
-            .expect("wait for data system actor mesh to stop");
+        testactor::assert_casting_correctness(&singleton.actor_mesh_ref(), instance, None).await;
+        singleton.stop("test complete".to_string());
+        singleton.wait_for_terminal(instance).await;
 
-        actor_mesh
-            .stop(instance, "test complete".to_string())
-            .expect("stop configured data actor mesh");
-        actor_mesh
-            .wait_for_terminal(instance)
-            .await
-            .expect("wait for configured data actor mesh to stop");
+        actor_mesh.stop("test complete".to_string());
+        actor_mesh.wait_for_terminal(instance).await;
         hm.shutdown(instance)
             .await
             .expect("host mesh shutdown should complete");
@@ -2233,8 +1883,6 @@ mod tests {
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
     async fn test_system_actor_init_failure_reports_via_supervision() {
-        let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, true);
         let instance = testing::instance();
         let mut owner = instance
             .proc()
@@ -2252,9 +1900,8 @@ mod tests {
             .await
             .expect("spawn proc mesh");
         let mesh_id = ActorMeshId::instance(Label::strip("failed_system_actor"));
-        let mesh: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
-            .spawn_with_name(&owner.instance, mesh_id.clone(), &(), None, true)
-            .await
+        let mesh: DataActorMesh<testactor::FailingCreateTestActor> = proc_mesh
+            .spawn_with_name(&owner.instance, mesh_id.clone(), &(), None)
             .expect("data system spawn returns before construction finishes");
         let error = mesh
             .wait_started(&owner.instance)
@@ -2282,8 +1929,6 @@ mod tests {
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
     async fn test_system_actor_stops_with_requester() {
-        let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, true);
         let instance = testing::instance();
         let owner = instance
             .proc()
@@ -2294,17 +1939,15 @@ mod tests {
             .spawn(instance, "system_owner_stop", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
-        let mesh: ActorMesh<testactor::TestActor> = proc_mesh
+        let mesh: DataActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 &owner.instance,
                 ActorMeshId::instance(Label::strip("owned_system_actor")),
                 &(),
                 None,
-                true,
             )
-            .await
             .expect("spawn system actor mesh");
-        testactor::assert_casting_correctness(&mesh, instance, None).await;
+        testactor::assert_casting_correctness(&mesh.actor_mesh_ref(), instance, None).await;
         let monitor = mesh.monitor(instance);
         owner.instance.stop_children("owner stopping").await;
         owner.instance.close_client("owner stopped");
@@ -2318,11 +1961,10 @@ mod tests {
             )),
             "requester teardown should stop every system actor: {outcomes:?}"
         );
-        let survivor: ActorMesh<testactor::TestActor> = proc_mesh
+        let survivor: DataActorMesh<testactor::TestActor> = proc_mesh
             .spawn(instance, "surviving_proc", &())
-            .await
             .expect("requester teardown should keep the target procs alive");
-        testactor::assert_casting_correctness(&survivor, instance, None).await;
+        testactor::assert_casting_correctness(&survivor.actor_mesh_ref(), instance, None).await;
         hm.shutdown(instance).await.expect("shut down host mesh");
     }
 
@@ -2497,7 +2139,7 @@ mod tests {
             .unwrap();
 
         let started: DataActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 owner,
                 ActorMeshId::instance(Label::strip("started")),
                 &(),
@@ -2510,7 +2152,7 @@ mod tests {
             .expect("constructed data actors start");
 
         let failed: DataActorMesh<testactor::FailingCreateTestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 owner,
                 ActorMeshId::instance(Label::strip("failed")),
                 &(),
@@ -2547,7 +2189,7 @@ mod tests {
             .await
             .unwrap();
         let actor_mesh: DataActorMesh<testactor::TestActor> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 owner,
                 ActorMeshId::instance(Label::strip("exited")),
                 &(),
@@ -2655,7 +2297,7 @@ mod tests {
             .instance
             .open_port::<testactor::ActorEnvironmentObservation>();
         let mut actor_mesh: DataActorMesh<testactor::ActorEnvironmentProbe> = proc_mesh
-            .spawn_data(
+            .spawn_with_name(
                 &root.instance,
                 ActorMeshId::instance(Label::strip("direct_spawn_probe")),
                 &testactor::ActorEnvironmentProbeParams {
@@ -2828,18 +2470,14 @@ mod tests {
         )
         .unwrap();
 
-        // A system actor spawn: ProcAgent-tracked (so `actor_states` can
-        // report it) without a per-caller controller.
-        let actor_mesh = controller_view
-            .spawn_with_name::<testactor::TestActor, _>(
-                instance,
-                ActorMeshId::singleton(Label::strip("location_mismatch_actor")),
-                &(),
-                None,
-                true,
-            )
-            .await
-            .unwrap();
+        let actor_mesh = testing::spawn_actor_mesh::<testactor::TestActor>(
+            instance,
+            &controller_view,
+            "location_mismatch_actor",
+            &(),
+        )
+        .await
+        .unwrap();
         let expected_actor = actor_mesh.get(0).unwrap().actor_addr();
         let states = controller_view
             .actor_states(instance, actor_mesh.id().clone())
@@ -2895,9 +2533,9 @@ mod tests {
     async fn spawn_for_seq_test(
         cx: &Instance<testing::TestRootClient>,
         proc_mesh: &super::ProcMeshRef,
-    ) -> ActorMesh<testactor::TestActor> {
-        let actor_mesh: ActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(cx, "test", &()).await.unwrap();
+    ) -> DataActorMesh<testactor::TestActor> {
+        let actor_mesh: DataActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(cx, "test", &()).unwrap();
 
         let instance = cx
             .proc()
@@ -2945,7 +2583,7 @@ mod tests {
                     let actor_mesh = spawn_for_seq_test(instance, &proc_mesh_ref_clone).await;
                     let expected_seqs = vec![1; 2];
                     testactor::assert_casting_correctness(
-                        &actor_mesh,
+                        &actor_mesh.actor_mesh_ref(),
                         instance,
                         Some((session_id, expected_seqs)),
                     )
@@ -2986,7 +2624,7 @@ mod tests {
         // First cast. The seq should be 1 for all actors.
         let expected_seqs = vec![1; 3];
         testactor::assert_casting_correctness(
-            &actor_mesh,
+            &actor_mesh.actor_mesh_ref(),
             instance,
             Some((session_id, expected_seqs)),
         )
@@ -2997,7 +2635,7 @@ mod tests {
         // Second cast. The seq should be 2 for actors in the sliced mesh.
         let expected_seqs = vec![2; 2];
         testactor::assert_casting_correctness(
-            &sliced_actor_mesh,
+            &ActorMeshRef::from(sliced_actor_mesh.clone()),
             instance,
             Some((session_id, expected_seqs)),
         )
@@ -3010,7 +2648,7 @@ mod tests {
         // be 2.
         let expected_seqs = vec![2, 3];
         testactor::assert_casting_correctness(
-            &sliced_actor_mesh,
+            &ActorMeshRef::from(sliced_actor_mesh.clone()),
             instance,
             Some((session_id, expected_seqs)),
         )
@@ -3066,7 +2704,7 @@ mod tests {
             let expected_seqs = vec![1; 2];
             let session_id = inst.sequencer().session_id();
             testactor::assert_casting_correctness(
-                &actor_mesh,
+                &actor_mesh.actor_mesh_ref(),
                 inst,
                 Some((session_id, expected_seqs)),
             )
@@ -3076,51 +2714,12 @@ mod tests {
         let _ = hm.shutdown(&instance).await;
     }
 
-    #[cfg(fbcode_build)]
-    #[assert_no_process_leak]
-    #[tokio::test]
-    async fn test_failing_spawn_actor() {
-        hyperactor_telemetry::initialize_logging(hyperactor_telemetry::DefaultTelemetryClock {});
-
-        let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
-        let _guard = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(60));
-        let _guard2 = config.override_key(
-            hyperactor::config::HOST_SPAWN_READY_TIMEOUT,
-            Duration::from_secs(60),
-        );
-
-        let instance = testing::instance();
-
-        let mut hm = testing::host_mesh(1).await;
-        let proc_mesh = hm
-            .spawn(&instance, "test", extent!(gpus = 1), None, None)
-            .await
-            .unwrap();
-        let err = proc_mesh
-            .spawn::<testactor::FailingCreateTestActor, Instance<testing::TestRootClient>>(
-                instance,
-                "testfail",
-                &(),
-            )
-            .await
-            .unwrap_err();
-        let statuses = err.into_actor_spawn_error().unwrap();
-        assert_eq!(
-            statuses,
-            RankedValues::from((0..1, Status::Failed("test failure".to_string()))),
-        );
-
-        let _ = hm.shutdown(instance).await;
-    }
-
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
     async fn test_failing_spawn_actor_data_reports_via_supervision() {
         hyperactor_telemetry::initialize_logging(hyperactor_telemetry::DefaultTelemetryClock {});
 
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, true);
         let _guard = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(60));
         let _guard2 = config.override_key(
             hyperactor::config::HOST_SPAWN_READY_TIMEOUT,
@@ -3134,22 +2733,16 @@ mod tests {
             .spawn(&instance, "test", extent!(gpus = 1), None, None)
             .await
             .unwrap();
-        let mut actor_mesh: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
+        let mut actor_mesh: DataActorMesh<testactor::FailingCreateTestActor> = proc_mesh
             .spawn(instance, "testfail_data", &())
-            .await
             .expect("data spawn returns before remote initialization");
-        assert!(
-            actor_mesh.as_managed().is_none(),
-            "direct spawn should return a data mesh"
-        );
 
         let failure = tokio::time::timeout(
             Duration::from_secs(30),
             actor_mesh.next_supervision_event(instance),
         )
         .await
-        .expect("timed out waiting for init failure supervision event")
-        .expect("supervision event should be available");
+        .expect("timed out waiting for init failure supervision event");
         assert_eq!(
             failure.actor_mesh_name,
             Some(actor_mesh.id().to_string()),
@@ -3162,13 +2755,8 @@ mod tests {
             failure.event.actor_status
         );
 
-        actor_mesh
-            .stop(instance, "test complete".to_string())
-            .expect("stop data actor mesh after init failure");
-        actor_mesh
-            .wait_for_terminal(instance)
-            .await
-            .expect("wait for data actor mesh to stop after init failure");
+        actor_mesh.stop("test complete".to_string());
+        actor_mesh.wait_for_terminal(instance).await;
         let _ = hm.shutdown(instance).await;
     }
 
@@ -3221,9 +2809,12 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 60)]
     #[cfg(fbcode_build)]
-    async fn test_spawn_actor_on_proc_mesh_slice_only_spawns_slice_members() {
+    async fn test_spawn_data_actor_on_proc_mesh_slice_only_spawns_slice_members() {
         let config = hyperactor_config::global::lock();
-        let _mode = config.override_key(USE_DIRECT_SPAWN, false);
+        let _timeout = config.override_key(
+            hyperactor::config::ACTOR_MONITOR_REQUEST_TIMEOUT,
+            Duration::from_secs(1),
+        );
         let instance = testing::instance();
 
         let mut hm = testing::host_mesh(2).await;
@@ -3233,38 +2824,56 @@ mod tests {
             .unwrap();
         let host1 = proc_mesh.range("hosts", 1..2).unwrap();
         let actor_name = crate::mesh_id::ActorMeshId::instance(
-            hyperactor::id::Label::new("slice_only").unwrap(),
+            hyperactor::id::Label::new("slice_only_data").unwrap(),
         );
 
         let actor_mesh = host1
-            .spawn_with_name::<testactor::TestActor, _>(
+            .spawn_with_name::<testactor::TestActor, _>(instance, actor_name.clone(), &(), None)
+            .unwrap();
+        assert_eq!(actor_mesh.region(), host1.region());
+        testactor::assert_casting_correctness(&actor_mesh.actor_mesh_ref(), instance, None).await;
+
+        let excluded = proc_mesh.range("hosts", 0..1).unwrap();
+        for proc in excluded.proc_ids() {
+            let monitor = hyperactor::ActorMonitor::spawn_persistent(
                 instance,
-                actor_name.clone(),
-                &(),
-                None,
-                false,
+                proc.actor_addr_uid(actor_name.uid().clone()),
+            );
+            let failure = tokio::time::timeout(
+                Duration::from_secs(20),
+                monitor.guard(std::future::pending::<()>()),
             )
             .await
-            .unwrap();
-        testactor::assert_casting_correctness(&actor_mesh, instance, None).await;
-
-        let slice_states = host1
-            .actor_states(instance, actor_name.clone())
-            .await
-            .unwrap();
-        assert_eq!(slice_states.extent(), host1.extent());
-
-        let err = proc_mesh
-            .actor_states(instance, actor_name.clone())
-            .await
+            .unwrap()
             .unwrap_err();
-        let expected_name = actor_name.into();
-        match err {
-            crate::Error::NotExist(name) if name == expected_name => {}
-            other => panic!("expected NotExist for {expected_name}, got {other:?}"),
+            assert!(matches!(
+                failure,
+                hyperactor::monitor::MonitorFailure::StatusRequestTimedOut { .. }
+                    | hyperactor::monitor::MonitorFailure::ActorGone { .. }
+            ));
         }
 
         let _ = hm.shutdown(instance).await;
+    }
+
+    #[async_timed_test(timeout_secs = 60)]
+    #[cfg(fbcode_build)]
+    async fn test_spawn_empty_mesh_rejected() {
+        let instance = testing::instance();
+        let mut hm = testing::host_mesh(1).await;
+        let procs = hm
+            .spawn(instance, "empty", extent!(gpus = 1), None, None)
+            .await
+            .unwrap();
+        let empty = ndslice::view::RankedSliceable::sliced(
+            procs.deref(),
+            extent!(hosts = 1, gpus = 0).into(),
+        );
+        let error = empty
+            .spawn::<testactor::TestActor, _>(instance, "empty_actor", &())
+            .unwrap_err();
+        assert!(matches!(error, crate::Error::ConfigurationError(_)));
+        hm.shutdown(instance).await.unwrap();
     }
 
     /// `proc_states` must resolve exactly the procs of the (possibly sliced)
@@ -3486,7 +3095,6 @@ mod tests {
                     )),
                 },
             )
-            .await
             .unwrap();
 
         // The requester's own observation, then the singleton's (posted by
@@ -3504,10 +3112,8 @@ mod tests {
 
         // Stop the first requester. The singleton it created is owned by
         // its proc and must persist.
-        requester
-            .stop(&instance, "requester done".to_string())
-            .unwrap();
-        requester.wait_for_terminal(&instance).await.unwrap();
+        requester.stop("requester done".to_string());
+        requester.wait_for_terminal(&instance).await;
 
         let service = proc_mesh
             .spawn_service::<testactor::ActorEnvironmentProbe, _>(

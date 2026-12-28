@@ -20,8 +20,8 @@ use futures::future::FutureExt;
 use futures::future::Shared;
 use hyperactor::Instance;
 use hyperactor::supervision::ActorSupervisionEvent;
-use hyperactor_mesh::actor_mesh::ActorMesh;
 use hyperactor_mesh::actor_mesh::ActorMeshRef;
+use hyperactor_mesh::actor_mesh::DataActorMesh;
 use monarch_types::py_global;
 use monarch_types::py_module_add_function;
 use ndslice::view::Ranked;
@@ -646,7 +646,9 @@ impl SupervisableActorMesh for AsyncActorMesh {
     from_py_object
 )]
 pub(crate) struct PyActorMesh {
-    mesh: ActorMesh<PythonActor>,
+    mesh: DataActorMesh<PythonActor>,
+    /// `mesh` as an [`ActorMeshRef`], for the ref-based protocol surface.
+    mesh_ref: ActorMeshRef<PythonActor>,
     /// The instance that spawned the mesh, used to wait for it to start.
     instance: Arc<Instance<PythonActor>>,
 }
@@ -675,10 +677,11 @@ pub(crate) enum PythonActorMeshImpl {
 impl PythonActorMeshImpl {
     /// Get a new owned [`PythonActorMeshImpl`].
     pub(crate) fn new_owned(
-        inner: ActorMesh<PythonActor>,
+        inner: DataActorMesh<PythonActor>,
         instance: Instance<PythonActor>,
     ) -> Self {
         PythonActorMeshImpl::Owned(PyActorMesh {
+            mesh_ref: inner.actor_mesh_ref(),
             mesh: inner,
             instance: Arc::new(instance),
         })
@@ -691,7 +694,7 @@ impl PythonActorMeshImpl {
 
     fn mesh_ref(&self) -> &ActorMeshRef<PythonActor> {
         match self {
-            PythonActorMeshImpl::Owned(inner) => &inner.mesh,
+            PythonActorMeshImpl::Owned(inner) => &inner.mesh_ref,
             PythonActorMeshImpl::Ref(inner) => &inner.mesh,
         }
     }
@@ -759,13 +762,9 @@ impl ActorMeshProtocol for PythonActorMeshImpl {
             PythonActorMeshImpl::Owned(mut mesh) => Ok(async move {
                 // The Rust-level stop only sends the stop; Python's `stop()`
                 // also waits for the actors to terminate.
-                mesh.mesh
-                    .stop(instance.deref(), reason)
-                    .map_err(|err| PyValueError::new_err(err.to_string()))?;
-                mesh.mesh
-                    .wait_for_terminal(instance.deref())
-                    .await
-                    .map_err(|err| PyValueError::new_err(err.to_string()))
+                mesh.mesh.stop(reason);
+                mesh.mesh.wait_for_terminal(instance.deref()).await;
+                Ok(())
             }
             .boxed()),
             PythonActorMeshImpl::Ref(_) => Err(PyNotImplementedError::new_err(
@@ -786,7 +785,7 @@ impl ActorMeshProtocol for PythonActorMeshImpl {
     /// Return a future that waits for every actor of an owned mesh to start.
     /// A mesh reference does not own its actors and completes immediately.
     fn initialized(&self) -> BoxFuture<'static, PyResult<Option<()>>> {
-        let PythonActorMeshImpl::Owned(PyActorMesh { mesh, instance }) = self.clone() else {
+        let PythonActorMeshImpl::Owned(PyActorMesh { mesh, instance, .. }) = self.clone() else {
             return future::ready(Ok(None)).boxed();
         };
         async move {

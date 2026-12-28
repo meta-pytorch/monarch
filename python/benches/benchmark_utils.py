@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import logging
 import statistics
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 
 from monarch.actor import HostMesh, ProcMesh
-from monarch.config import configured, get_global_config
 
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -44,20 +42,6 @@ def summarize_samples(samples: Sequence[float]) -> dict[str, float]:
         "max": ordered[-1],
         "stdev": statistics.stdev(ordered),
     }
-
-
-@contextmanager
-def data_actor_mesh_config(enabled: bool) -> Iterator[None]:
-    if not enabled:
-        yield
-        return
-
-    if "use_direct_spawn" not in get_global_config():
-        raise RuntimeError(
-            "data actor mesh mode is unavailable: use_direct_spawn is not configured"
-        )
-    with configured(use_direct_spawn=True):
-        yield
 
 
 def stop_proc_mesh(proc_mesh: ProcMesh) -> None:

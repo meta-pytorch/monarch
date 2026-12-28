@@ -82,7 +82,6 @@ if TYPE_CHECKING:
             prefix_with_rank: NotRequired[bool]
             actor_spawn_max_idle: NotRequired[str]
             get_actor_state_max_idle: NotRequired[str]
-            use_direct_spawn: NotRequired[bool]
             data_supervision_timeout: NotRequired[str]
             supervision_watchdog_timeout: NotRequired[str]
             proc_stop_max_idle: NotRequired[str]
@@ -208,7 +207,6 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
 
     - ``actor_spawn_max_idle``: Maximum idle time while spawning actors (humantime).
     - ``get_actor_state_max_idle``: Maximum idle time for actor state queries (humantime).
-    - ``use_direct_spawn``: Use data-backed actor meshes for ordinary instance actor mesh spawns.
     - ``data_supervision_timeout``: Maximum gap between data worker keepalives before notifying
       the owner of a permanent supervision failure (humantime, default 30s);
       workers send keepalives every 5s. See actor_monitor_request_timeout for the

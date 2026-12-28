@@ -26,21 +26,31 @@ use hyperactor::Context;
 use hyperactor::Handler;
 use hyperactor::Instance;
 use hyperactor::Proc;
+use hyperactor::RemoteMessage;
+use hyperactor::RemoteSpawn;
 use hyperactor::actor::ActorError;
 use hyperactor::actor::ActorErrorKind;
 use hyperactor::actor::Signal;
+use hyperactor::actor::remote::Remote;
 use hyperactor::channel::ChannelTransport;
+use hyperactor::context;
+use hyperactor::id::Label;
 use hyperactor::proc::ActorWorkReceiver;
 use hyperactor::supervision::ActorSupervisionEvent;
+use ndslice::ViewExt as _;
+use ndslice::view::Ranked as _;
 #[cfg(fbcode_build)]
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::ActorMesh;
 #[cfg(fbcode_build)]
 use crate::Bootstrap;
 #[cfg(fbcode_build)]
 use crate::HostMeshRef;
+use crate::ProcMeshRef;
+use crate::ValueMesh;
 use crate::actor_mesh::ACTOR_MESH_ID;
 #[cfg(fbcode_build)]
 use crate::bootstrap::HostBootstrapReady;
@@ -48,7 +58,66 @@ use crate::bootstrap::HostBootstrapReady;
 use crate::host_mesh::HostMesh;
 #[cfg(fbcode_build)]
 use crate::host_mesh::HostMeshShutdownGuard;
+use crate::mesh_controller::ActorMeshControlPlane;
+use crate::mesh_controller::ActorMeshController;
+use crate::mesh_id::ActorMeshId;
+use crate::proc_agent::ActorSpec;
+use crate::resource;
 use crate::supervision::MeshFailure;
+
+/// Create ProcAgent-tracked actors without a controller for control-plane tests.
+pub async fn spawn_actor_mesh<A: RemoteSpawn>(
+    cx: &impl context::Actor,
+    procs: &ProcMeshRef,
+    name: &str,
+    params: &A::Params,
+) -> crate::Result<ActorMesh<A>>
+where
+    A::Params: RemoteMessage,
+{
+    let id = ActorMeshId::singleton(Label::strip(name));
+    procs.agent_mesh().cast(
+        cx,
+        resource::CreateOrUpdate {
+            id: id.resource_id().clone(),
+            rank: Default::default(),
+            spec: ActorSpec {
+                actor_type: Remote::collect().name_of::<A>().unwrap().to_string(),
+                params_data: bincode::serde::encode_to_vec(params, bincode::config::legacy())?,
+                actor_environment: cx.instance().actor_environment().clone(),
+            },
+        },
+    )?;
+    let states = procs.actor_states(cx, id.clone()).await?;
+    assert!(states.values().all(|state| state.status.is_running()));
+    let members = ValueMesh::new(
+        procs.region().clone(),
+        procs.values().map(|proc| proc.actor_addr(&id)).collect(),
+    )?;
+    Ok(ActorMesh::new(procs.clone(), id, None, Arc::new(members)))
+}
+
+/// Create a tracked actor mesh with a controller for lifecycle tests.
+pub async fn spawn_managed_actor_mesh<A: RemoteSpawn>(
+    cx: &impl context::Actor,
+    procs: &ProcMeshRef,
+    name: &str,
+    params: &A::Params,
+) -> crate::Result<ActorMesh<A>>
+where
+    A::Params: RemoteMessage,
+{
+    let mut mesh = spawn_actor_mesh(cx, procs, name, params).await?;
+    let controller = ActorMeshController::new(
+        ActorMeshControlPlane::new((*mesh).clone(), procs.clone()),
+        None,
+        None,
+        crate::StatusMesh::from_single(procs.region().clone(), resource::Status::Running),
+    );
+    let controller = cx.spawn_with_label(&format!("controller_{}", mesh.id()), controller);
+    mesh.set_controller(Some(controller.bind()));
+    Ok(mesh)
+}
 
 /// Guard that fails the test if it leaves new child processes behind.
 pub struct ChildProcessGuard {

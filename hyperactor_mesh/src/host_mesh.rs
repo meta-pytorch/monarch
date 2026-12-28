@@ -2266,9 +2266,9 @@ mod tests {
 
     use super::*;
     #[cfg(fbcode_build)]
-    use crate::ActorMesh;
-    #[cfg(fbcode_build)]
     use crate::Bootstrap;
+    #[cfg(fbcode_build)]
+    use crate::DataActorMesh;
     #[cfg(fbcode_build)]
     use crate::bootstrap::MESH_TAIL_LOG_LINES;
     #[cfg(fbcode_build)]
@@ -2364,12 +2364,10 @@ mod tests {
             .await
             .unwrap();
 
-        let actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
-            .spawn(&testing::instance(), "test", &())
-            .await
-            .unwrap();
+        let actor_mesh: DataActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(&testing::instance(), "test", &()).unwrap();
 
-        testactor::assert_mesh_shape(actor_mesh).await;
+        testactor::assert_mesh_shape(actor_mesh.actor_mesh_ref()).await;
 
         HostMesh::take(host_mesh)
             .shutdown(&instance)
@@ -2574,8 +2572,8 @@ mod tests {
         assert_eq!(proc_ids.len(), 2);
         assert_eq!(unique_proc_ids.len(), proc_ids.len());
 
-        let actor_mesh: ActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(instance, "test", &()).await.unwrap();
+        let actor_mesh: DataActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(instance, "test", &()).unwrap();
 
         let mut attrs_override = Attrs::new();
         attrs_override.set(

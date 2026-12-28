@@ -48,9 +48,9 @@ use typeuri::Named;
 #[cfg(test)]
 use uuid::Uuid;
 
-use crate::ActorMesh;
 #[cfg(test)]
 use crate::ActorMeshRef;
+use crate::DataActorMesh;
 use crate::ProcMeshRef;
 use crate::actor_mesh::ACTOR_MESH_ID;
 use crate::casting::CAST_POINT;
@@ -499,12 +499,12 @@ pub struct NextSupervisionFailure(pub hyperactor::PortRef<Option<MeshFailure>>);
 /// need to reach the client. This just wraps and forwards all messages to TestActor.
 /// The supervision events are sent back to "supervisor".
 #[derive(Debug)]
-#[hyperactor::export(CauseSupervisionEvent, MeshFailure, NextSupervisionFailure)]
+#[hyperactor::export(CauseSupervisionEvent, NextSupervisionFailure)]
 #[hyperactor::spawnable]
 pub struct WrapperActor {
     proc_mesh: ProcMeshRef,
-    // Needs to be a mesh so we own this actor and have a controller for it.
-    mesh: Option<ActorMesh<TestActor>>,
+    // Owned so that failures of its actors reach this actor.
+    mesh: Option<DataActorMesh<TestActor>>,
     supervisor: hyperactor::PortRef<ActorSupervisionEvent>,
     test_name: ActorMeshId,
 }
@@ -533,11 +533,11 @@ impl hyperactor::RemoteSpawn for WrapperActor {
 #[async_trait]
 impl Actor for WrapperActor {
     async fn init(&mut self, this: &Instance<Self>) -> anyhow::Result<()> {
-        self.mesh = Some(
-            self.proc_mesh
-                .spawn_with_name(this, self.test_name.clone(), &(), None, false)
-                .await?,
-        );
+        self.mesh =
+            Some(
+                self.proc_mesh
+                    .spawn_with_name(this, self.test_name.clone(), &(), None)?,
+            );
         Ok(())
     }
 
@@ -589,27 +589,14 @@ impl Handler<NextSupervisionFailure> for WrapperActor {
             msg.0.post(cx, None);
             return Ok(());
         };
-        let failure = match tokio::time::timeout(
+        // If we time out, send back None.
+        let failure = tokio::time::timeout(
             tokio::time::Duration::from_secs(20),
             mesh.next_supervision_event(cx),
         )
         .await
-        {
-            Ok(Ok(failure)) => Some(failure),
-            // Any error in next_supervision_event is treated the same.
-            Ok(Err(_)) => None,
-            // If we timeout, send back None.
-            Err(_) => None,
-        };
+        .ok();
         msg.0.post(cx, failure);
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Handler<MeshFailure> for WrapperActor {
-    async fn handle(&mut self, cx: &Context<Self>, msg: MeshFailure) -> Result<(), anyhow::Error> {
-        self.supervisor.post(cx, msg.event);
         Ok(())
     }
 }
@@ -618,7 +605,7 @@ impl Handler<MeshFailure> for WrapperActor {
 /// Asserts that the provided actor mesh has the expected shape,
 /// and all actors are assigned the correct ranks. We also test
 /// slicing the mesh.
-pub async fn assert_mesh_shape(actor_mesh: ActorMesh<TestActor>) {
+pub async fn assert_mesh_shape(actor_mesh: ActorMeshRef<TestActor>) {
     let instance = testing::instance();
     // Verify casting to the root actor mesh
     assert_casting_correctness(&actor_mesh, instance, None).await;
