@@ -996,6 +996,11 @@ def _create_endpoint_message(
         PythonMessage ready to be sent to the actor mesh
     """
     _check_endpoint_arguments(method_name, signature, args, kwargs)
+    # TODO: for endpoints declared with ``copy=False``, skip this defensive
+    # copy when it is safe to do so, for example by passing object references
+    # between actors in the same process or by pickling tensors and numpy
+    # arrays out of band with pickle protocol 5. Until then, arguments are
+    # always copied, regardless of the option.
     pickling_state = pickle(
         (args, kwargs),
         allow_tensor_engine_references=True,
@@ -1348,6 +1353,9 @@ class Port(Generic[R]):
     def _send_message(self, message: PythonMessage) -> None: ...
 
     def _pending_result(self, result: object) -> PendingMessage:
+        # TODO: for endpoints declared with ``copy=False``, the return value
+        # may later skip this defensive copy under the same rules as the
+        # arguments. Until then, replies are always copied.
         state = pickle(
             result,
             allow_tensor_engine_references=False,

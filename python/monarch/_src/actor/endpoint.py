@@ -167,6 +167,7 @@ class EndpointProperty(Generic[P, R]):
         propagator: Propagator,
         explicit_response_port: bool,
         instrument: bool = True,
+        copy: bool = True,
     ) -> None: ...
 
     @overload
@@ -176,6 +177,7 @@ class EndpointProperty(Generic[P, R]):
         propagator: Propagator,
         explicit_response_port: bool,
         instrument: bool = True,
+        copy: bool = True,
     ) -> None: ...
 
     def __init__(
@@ -184,11 +186,13 @@ class EndpointProperty(Generic[P, R]):
         propagator: Propagator,
         explicit_response_port: bool,
         instrument: bool = True,
+        copy: bool = True,
     ) -> None:
         self._method = method
         self._propagator = propagator
         self._explicit_response_port = explicit_response_port
         self._instrument = instrument
+        self._copy = copy
 
     def __get__(self, instance: Any, owner: Any) -> Endpoint[P, R]:
         # this is a total lie, but we have to actually
@@ -254,6 +258,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[False] = False,
     instrument: bool = True,
+    copy: bool = True,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -264,6 +269,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[False] = False,
     instrument: bool = True,
+    copy: bool = True,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -273,6 +279,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[False] = False,
     instrument: bool = True,
+    copy: bool = True,
 ) -> EndpointIfy: ...
 
 
@@ -283,6 +290,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[True],
     instrument: bool = True,
+    copy: bool = True,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -293,6 +301,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[True],
     instrument: bool = True,
+    copy: bool = True,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -302,6 +311,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[True],
     instrument: bool = True,
+    copy: bool = True,
 ) -> PortedEndpointIfy: ...
 
 
@@ -311,6 +321,7 @@ def endpoint(
     propagate: Any = None,
     explicit_response_port: bool = False,
     instrument: bool = True,
+    copy: bool = True,
 ) -> Any:
     """Mark an ``Actor`` method as an endpoint callable from other actors.
 
@@ -351,6 +362,17 @@ def endpoint(
             be ``None``.
         instrument: When ``True`` (the default), wrap each invocation in a
             tracing span named for the method.
+        copy: Whether Monarch may defensively copy the endpoint's arguments
+            and return value. ``True`` (the default) keeps the current
+            behavior: messages are serialized, so the receiver gets a copy.
+            ``copy=False`` states that the caller and the actor treat the
+            arguments and the return value as immutable while they are in
+            transit, and accept the risk if that is not the case. It is an
+            optimization hint: it must not change the results of a call based
+            on where the actor is placed, so the same code keeps working
+            whether the actor runs in the caller's process, in another
+            process, or on another host. ``copy=False`` is not implemented
+            yet and currently behaves the same as ``copy=True``.
 
     Returns:
         An ``EndpointProperty`` descriptor. Accessing it on a spawned actor
@@ -362,10 +384,12 @@ def endpoint(
             propagate=propagate,
             explicit_response_port=explicit_response_port,
             instrument=instrument,
+            copy=copy,
         )
     return EndpointProperty(
         method,
         propagator=propagate,
         explicit_response_port=explicit_response_port,
         instrument=instrument,
+        copy=copy,
     )
