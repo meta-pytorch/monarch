@@ -68,7 +68,7 @@ use crate::service_registry::ServiceRegistry;
 use crate::service_registry::service_registry_ref;
 
 declare_attrs! {
-    /// Maximum gap between worker keepalives before its data mesh owner is
+    /// Maximum gap between worker keepalives before its actor mesh owner is
     /// notified. Workers send keepalives every 5s, so the owner does not
     /// report a worker whose process freezes for this timeout less 5s.
     /// Keep this greater than `ACTOR_MONITOR_REQUEST_TIMEOUT` plus the monitor's
@@ -97,14 +97,16 @@ declare_attrs! {
 /// The name of the mesh formed by a proc mesh's actor spawners.
 const ACTOR_SPAWNER_MESH_NAME: &str = "actor_spawners";
 
-/// Returns the telemetry `meshes.id` value for an actor mesh.
-pub fn telemetry_actor_mesh_id(proc_mesh_id: &ProcMeshId, actor_mesh_id: &ActorMeshId) -> u64 {
+/// Returns the telemetry `meshes.id` value for the synthetic client mesh
+/// in a proc mesh. The client mesh has a singleton id, so the proc mesh id
+/// distinguishes it from the client meshes of other proc meshes.
+pub fn telemetry_client_mesh_id(proc_mesh_id: &ProcMeshId, actor_mesh_id: &ActorMeshId) -> u64 {
     hash_to_u64(&(proc_mesh_id, actor_mesh_id))
 }
 
-/// Returns the telemetry `meshes.id` value for a data actor mesh whose
+/// Returns the telemetry `meshes.id` value for an actor mesh whose
 /// members share `uid`.
-pub fn telemetry_data_actor_mesh_id(uid: &Uid) -> u64 {
+pub fn telemetry_actor_mesh_id(uid: &Uid) -> u64 {
     hash_to_u64(uid)
 }
 
@@ -635,12 +637,7 @@ impl ProcMeshRef {
             .await?;
 
         let mesh_ref = ActorMeshRef::try_new(id.clone(), region, members)?;
-        self.notify_actor_mesh_created(
-            telemetry_data_actor_mesh_id(id.uid()),
-            &id,
-            actor_type,
-            None,
-        );
+        self.notify_actor_mesh_created(telemetry_actor_mesh_id(id.uid()), &id, actor_type, None);
         Ok(mesh_ref)
     }
 
@@ -656,7 +653,7 @@ impl ProcMeshRef {
     /// [`ActorMeshRef::spawn`]. Messages sent to the mesh are queued behind
     /// the spawn request.
     ///
-    /// Data meshes deliver unhandled failures to the owner's
+    /// Actor meshes deliver unhandled failures to the owner's
     /// [`Actor::handle_supervision_event`](hyperactor::Actor::handle_supervision_event).
     /// Observe a mesh without owning it with
     /// [`ActorMeshRef::next_supervision_event`].
@@ -713,7 +710,7 @@ impl ProcMeshRef {
             supervision_display_name.clone(),
         )?;
         self.notify_actor_mesh_created(
-            telemetry_data_actor_mesh_id(actor_mesh_id.uid()),
+            telemetry_actor_mesh_id(actor_mesh_id.uid()),
             &actor_mesh_id,
             actor_type,
             supervision_display_name.as_deref(),
@@ -809,19 +806,19 @@ impl view::RankedSliceable for ProcMeshRef {
     }
 }
 
-/// How often data mesh workers send keepalives, independent of the timeouts
+/// How often actor mesh workers send keepalives, independent of the timeouts
 /// unless a timeout is shorter than twice this.
-const DATA_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+const ACTOR_MESH_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
-/// The keepalive link and supervision options for data mesh workers. The
+/// The keepalive link and supervision options for actor mesh workers. The
 /// owner detects failures after [`DATA_SUPERVISION_TIMEOUT`]; workers clean up
 /// orphaned actors after [`MESH_ORPHAN_TIMEOUT`]. Without an orphan timeout,
 /// the keepalive still detects failures for the owner, but a worker that loses
 /// its owner leaves the actor running. Workers send keepalives every
-/// [`DATA_KEEPALIVE_INTERVAL`], or every half of the shorter timeout if that
+/// [`ACTOR_MESH_KEEPALIVE_INTERVAL`], or every half of the shorter timeout if that
 /// is shorter, so that each keepalive supersedes the supervisor's deadline
 /// before it expires.
-pub(crate) fn data_mesh_supervision() -> (KeepaliveLink, SupervisionOptions) {
+pub(crate) fn actor_mesh_supervision() -> (KeepaliveLink, SupervisionOptions) {
     let orphan_timeout = hyperactor_config::global::get(MESH_ORPHAN_TIMEOUT);
     let supervision_timeout = hyperactor_config::global::get(DATA_SUPERVISION_TIMEOUT);
     let options = SupervisionOptions {
@@ -831,7 +828,7 @@ pub(crate) fn data_mesh_supervision() -> (KeepaliveLink, SupervisionOptions) {
         },
     };
     let orphan_timeout = orphan_timeout.unwrap_or(Duration::from_secs(60));
-    let interval = DATA_KEEPALIVE_INTERVAL
+    let interval = ACTOR_MESH_KEEPALIVE_INTERVAL
         .min(orphan_timeout.min(supervision_timeout) / 2)
         .max(Duration::from_millis(1));
     let liveness =
@@ -915,9 +912,9 @@ mod tests {
     use uuid::Uuid;
 
     use super::DATA_SUPERVISION_TIMEOUT;
-    use super::data_mesh_supervision;
+    use super::actor_mesh_supervision;
     #[cfg(fbcode_build)]
-    use super::telemetry_data_actor_mesh_id;
+    use super::telemetry_actor_mesh_id;
     #[cfg(fbcode_build)]
     use crate::ActorMesh;
     #[cfg(fbcode_build)]
@@ -945,13 +942,13 @@ mod tests {
     use crate::testing;
 
     #[test]
-    fn data_mesh_supervision_follows_orphan_timeout() {
+    fn actor_mesh_supervision_follows_orphan_timeout() {
         let config = hyperactor_config::global::lock();
         let _supervision = config.override_key(DATA_SUPERVISION_TIMEOUT, Duration::from_secs(4));
         {
             let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(10)));
             assert_eq!(
-                data_mesh_supervision(),
+                actor_mesh_supervision(),
                 (
                     KeepaliveLink::new(Duration::from_secs(2), Duration::from_secs(10))
                         .with_supervisor_timeout(Duration::from_secs(4)),
@@ -964,7 +961,7 @@ mod tests {
         }
 
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, None);
-        let (_, options) = data_mesh_supervision();
+        let (_, options) = actor_mesh_supervision();
         assert_eq!(
             options.orphan_policy,
             OrphanPolicy::Detach,
@@ -973,12 +970,12 @@ mod tests {
     }
 
     #[test]
-    fn data_mesh_supervision_keeps_the_keepalive_interval() {
+    fn actor_mesh_supervision_keeps_the_keepalive_interval() {
         let monitor_timeout = *hyperactor::config::ACTOR_MONITOR_REQUEST_TIMEOUT
             .default()
             .unwrap();
         assert!(
-            monitor_timeout + Duration::from_secs(2) + super::DATA_KEEPALIVE_INTERVAL
+            monitor_timeout + Duration::from_secs(2) + super::ACTOR_MESH_KEEPALIVE_INTERVAL
                 < *DATA_SUPERVISION_TIMEOUT.default().unwrap(),
             "the default monitor timeout must leave polling, keepalive, and delivery margin before owner failure"
         );
@@ -994,7 +991,7 @@ mod tests {
         let config = hyperactor_config::global::lock();
         let _supervision = config.override_key(DATA_SUPERVISION_TIMEOUT, Duration::from_secs(30));
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(60)));
-        let (liveness, _) = data_mesh_supervision();
+        let (liveness, _) = actor_mesh_supervision();
         assert_eq!(
             liveness,
             KeepaliveLink::new(Duration::from_secs(5), Duration::from_secs(60))
@@ -1022,11 +1019,11 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 300)]
     #[cfg(fbcode_build)]
-    async fn spawn_data_uses_default_actor_spawner() {
+    async fn spawn_uses_default_actor_spawner() {
         let instance = testing::instance();
         let mut hm = testing::host_mesh(1).await;
         let proc_mesh = hm
-            .spawn(instance, "spawn_data", extent!(gpus = 2), None, None)
+            .spawn(instance, "spawn", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
 
@@ -1037,7 +1034,7 @@ mod tests {
                 &(),
                 None,
             )
-            .expect("spawn data actor mesh through default spawner");
+            .expect("spawn actor mesh through default spawner");
         assert_eq!(actor_mesh.region().num_ranks(), 2);
         let actor_uids: HashSet<_> = actor_mesh
             .values()
@@ -1046,7 +1043,7 @@ mod tests {
         assert_eq!(
             actor_uids.len(),
             1,
-            "all data mesh actors should share one uid"
+            "all actor mesh members should share one uid"
         );
 
         // Message every rank before any of them can have started.
@@ -1075,7 +1072,7 @@ mod tests {
         let mut supervision = Box::pin(actor_mesh_ref.next_supervision_event(instance));
         tokio::select! {
             failure = &mut supervision => {
-                panic!("data mesh ref failed before owner stop: {failure:?}")
+                panic!("actor mesh ref failed before owner stop: {failure:?}")
             }
             _ = tokio::task::yield_now() => {}
         }
@@ -1083,7 +1080,7 @@ mod tests {
         actor_mesh.stop("test complete".to_string());
         let failure = tokio::time::timeout(Duration::from_secs(10), supervision)
             .await
-            .expect("timed out waiting for the data mesh ref to observe owner stop");
+            .expect("timed out waiting for the actor mesh ref to observe owner stop");
         assert!(
             failure.event.actor_status.is_terminal(),
             "owner stop should remain visible as a terminal status to refs"
@@ -1106,7 +1103,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 300)]
     #[cfg(fbcode_build)]
-    async fn spawn_data_serializes_params_once() {
+    async fn spawn_serializes_params_once() {
         let instance = testing::instance();
         let mut hm = testing::host_mesh(1).await;
         let proc_mesh = hm
@@ -1122,7 +1119,7 @@ mod tests {
                 &testactor::SerializeCountingParams,
                 None,
             )
-            .expect("spawn data actor mesh");
+            .expect("spawn actor mesh");
         assert_eq!(
             testactor::SerializeCountingParams::times_serialized() - before,
             1,
@@ -1141,21 +1138,21 @@ mod tests {
     /// observed through a slice.
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
-    async fn spawn_data_names_actors_lost_with_their_process() {
+    async fn spawn_names_actors_lost_with_their_process() {
         let instance = testing::instance();
         let mut hm = testing::host_mesh(1).await;
         let proc_mesh = hm
-            .spawn(instance, "named_data", extent!(gpus = 2), None, None)
+            .spawn(instance, "named_actors", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
         let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
             .spawn_with_name(
                 instance,
-                ActorMeshId::instance(Label::strip("named_data")),
+                ActorMeshId::instance(Label::strip("named_actors")),
                 &(),
-                Some("client.<testactor.TestActor named_data>".to_string()),
+                Some("client.<testactor.TestActor named_actors>".to_string()),
             )
-            .expect("spawn data actor mesh");
+            .expect("spawn actor mesh");
         let rank1 = actor_mesh
             .range("gpus", 1..2)
             .expect("rank 1 slice should be valid");
@@ -1177,7 +1174,7 @@ mod tests {
         .expect("timed out waiting for the lost actor's failure");
         assert_eq!(
             failure.event.display_name.as_deref(),
-            Some("client.<testactor.TestActor named_data{'hosts': 0/1, 'gpus': 1/2}>"),
+            Some("client.<testactor.TestActor named_actors{'hosts': 0/1, 'gpus': 1/2}>"),
             "the failure should name the actor by its point in the spawned mesh"
         );
         assert_eq!(
@@ -1214,7 +1211,7 @@ mod tests {
                 &(),
                 None,
             )
-            .expect("spawn data actor mesh");
+            .expect("spawn actor mesh");
         let actor = actor_mesh
             .values()
             .next()
@@ -1292,18 +1289,18 @@ mod tests {
 
         let instance = testing::instance();
         let region: ndslice::Region = extent!(ranks = 0).into();
-        let data_id = ActorMeshId::instance(Label::strip("empty_data"));
-        let data_mesh = ActorMeshRef::<testactor::TestActor>::try_new(
-            data_id.clone(),
+        let mesh_id = ActorMeshId::instance(Label::strip("empty_mesh"));
+        let actor_mesh = ActorMeshRef::<testactor::TestActor>::try_new(
+            mesh_id.clone(),
             region.clone(),
             Vec::new(),
         )
         .unwrap();
-        let mesh_ids = [telemetry_data_actor_mesh_id(data_id.uid())];
+        let mesh_ids = [telemetry_actor_mesh_id(mesh_id.uid())];
         let (port, _replies) = instance.open_port();
         let message = testactor::GetActorId(port.bind());
-        data_mesh.cast(instance, message.clone()).unwrap();
-        data_mesh.cast_choose_with_headers(instance, Flattrs::new(), message.clone());
+        actor_mesh.cast(instance, message.clone()).unwrap();
+        actor_mesh.cast_choose_with_headers(instance, Flattrs::new(), message.clone());
 
         // The marker shares the event queue with sent messages, so receiving it
         // confirms that all preceding cast telemetry has been consumed.
@@ -1339,7 +1336,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 300)]
     #[cfg(fbcode_build)]
-    async fn spawn_data_emits_mesh_telemetry() {
+    async fn spawn_emits_actor_mesh_telemetry() {
         hyperactor_telemetry::initialize_logging_for_test();
         let (sender, events) = std::sync::mpsc::channel();
         hyperactor_telemetry::register_sink(Box::new(EntityEventSink(sender)));
@@ -1357,21 +1354,21 @@ mod tests {
                 &(),
                 Some("telemetry_mesh<test.TelemetryActor>".to_string()),
             )
-            .expect("spawn data actor mesh");
+            .expect("spawn actor mesh");
         let (port, _replies) = instance.open_port();
         actor_mesh
             .cast(instance, testactor::GetActorId(port.bind()))
-            .expect("cast to data actor mesh");
+            .expect("cast to actor mesh");
 
         let mesh_id =
-            telemetry_data_actor_mesh_id(actor_mesh.get(0).expect("rank 0").actor_addr().uid());
+            telemetry_actor_mesh_id(actor_mesh.get(0).expect("rank 0").actor_addr().uid());
         let mut mesh = None;
         let mut actor_ranks = HashSet::new();
         let mut sent = false;
         while mesh.is_none() || actor_ranks.len() < 2 || !sent {
             match events
                 .recv_timeout(Duration::from_secs(30))
-                .expect("timed out waiting for data mesh telemetry")
+                .expect("timed out waiting for actor mesh telemetry")
             {
                 EntityEvent::Mesh(event) if event.id == mesh_id => mesh = Some(event),
                 EntityEvent::Actor(event) if event.mesh_id == mesh_id => {
@@ -1395,23 +1392,17 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 300)]
     #[cfg(fbcode_build)]
-    async fn spawn_returns_data_mesh_and_services_return_data_refs() {
+    async fn spawn_returns_actor_mesh_and_services_return_refs() {
         let instance = testing::instance();
         let mut hm = testing::host_mesh(1).await;
         let proc_mesh = hm
-            .spawn(
-                instance,
-                "configured_data_spawn",
-                extent!(gpus = 2),
-                None,
-                None,
-            )
+            .spawn(instance, "configured_spawn", extent!(gpus = 2), None, None)
             .await
             .expect("spawn proc mesh");
 
         let mut actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
-            .spawn(instance, "configured_data_actor", &())
-            .expect("initiate data actor mesh spawn");
+            .spawn(instance, "configured_actor", &())
+            .expect("initiate actor mesh spawn");
         assert_eq!(
             actor_mesh.region().num_ranks(),
             2,
@@ -1419,8 +1410,7 @@ mod tests {
         );
         assert!(
             actor_mesh.values().all(|actor| {
-                actor.actor_addr().label().map(|label| label.as_str())
-                    == Some("configured_data_actor")
+                actor.actor_addr().label().map(|label| label.as_str()) == Some("configured_actor")
             }),
             "spawn should preserve the requested actor label"
         );
@@ -1476,7 +1466,7 @@ mod tests {
         let mesh_id = ActorMeshId::instance(Label::strip("failed_system_actor"));
         let mesh: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
             .spawn_with_name(&owner.instance, mesh_id.clone(), &(), None)
-            .expect("data system spawn returns before construction finishes");
+            .expect("spawn returns before construction finishes");
         let error = mesh
             .wait_started(&owner.instance)
             .await
@@ -1696,7 +1686,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
-    async fn spawn_data_wait_started() {
+    async fn actor_mesh_wait_started() {
         let instance = testing::instance();
         // The failing mesh reports its rank's failure to its owner. This owner
         // runs no message loop, so the event stays queued instead of failing
@@ -1723,7 +1713,7 @@ mod tests {
         started
             .wait_started(owner)
             .await
-            .expect("constructed data actors start");
+            .expect("constructed actors start");
 
         let failed: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
             .spawn_with_name(
@@ -1747,7 +1737,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
-    async fn spawn_data_wait_started_ends_when_its_proc_exits() {
+    async fn actor_mesh_wait_started_ends_when_its_proc_exits() {
         let instance = testing::instance();
         // The lost actor's supervisor reports to its owner. This owner runs no
         // message loop, so the event stays queued instead of failing the test
@@ -1823,7 +1813,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 300)]
     #[cfg(fbcode_build)]
-    async fn direct_spawn_shapes_cast_point() {
+    async fn spawn_shapes_cast_point() {
         const SENTINEL: u64 = 0xD1EC;
 
         let base = testing::instance();
@@ -1838,7 +1828,7 @@ mod tests {
         let root = base
             .proc()
             .actor_instance_in_environment::<testing::TestRootClient>(
-                &format!("direct_spawn_root_{}", Uuid::now_v7()),
+                &format!("cast_point_root_{}", Uuid::now_v7()),
                 environment,
             )
             .expect("create seeded root instance");
@@ -1847,7 +1837,7 @@ mod tests {
         let proc_mesh = hm
             .spawn(
                 &root.instance,
-                "direct_spawn_env",
+                "cast_point_env",
                 extent!(gpus = 2),
                 None,
                 None,
@@ -1873,9 +1863,9 @@ mod tests {
         let mut actor_mesh: ActorMesh<testactor::ActorEnvironmentProbe> = proc_mesh
             .spawn_with_name(
                 &root.instance,
-                ActorMeshId::instance(Label::strip("direct_spawn_probe")),
+                ActorMeshId::instance(Label::strip("cast_point_probe")),
                 &testactor::ActorEnvironmentProbeParams {
-                    label: "direct".to_string(),
+                    label: "cast_point".to_string(),
                     reply: reply.bind(),
                     nested: None,
                 },
@@ -2201,7 +2191,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 120)]
     #[cfg(fbcode_build)]
-    async fn test_failing_spawn_actor_data_reports_via_supervision() {
+    async fn test_failing_actor_spawn_reports_via_supervision() {
         hyperactor_telemetry::initialize_logging(hyperactor_telemetry::DefaultTelemetryClock {});
 
         let config = hyperactor_config::global::lock();
@@ -2219,8 +2209,8 @@ mod tests {
             .await
             .unwrap();
         let mut actor_mesh: ActorMesh<testactor::FailingCreateTestActor> = proc_mesh
-            .spawn(instance, "testfail_data", &())
-            .expect("data spawn returns before remote initialization");
+            .spawn(instance, "testfail", &())
+            .expect("spawn returns before remote initialization");
 
         let failure = tokio::time::timeout(
             Duration::from_secs(30),
@@ -2294,7 +2284,7 @@ mod tests {
 
     #[async_timed_test(timeout_secs = 60)]
     #[cfg(fbcode_build)]
-    async fn test_spawn_data_actor_on_proc_mesh_slice_only_spawns_slice_members() {
+    async fn test_spawn_on_proc_mesh_slice_only_spawns_slice_members() {
         let config = hyperactor_config::global::lock();
         let _timeout = config.override_key(
             hyperactor::config::ACTOR_MONITOR_REQUEST_TIMEOUT,
@@ -2309,7 +2299,7 @@ mod tests {
             .unwrap();
         let host1 = proc_mesh.range("hosts", 1..2).unwrap();
         let actor_name = crate::mesh_id::ActorMeshId::instance(
-            hyperactor::id::Label::new("slice_only_data").unwrap(),
+            hyperactor::id::Label::new("slice_only").unwrap(),
         );
 
         let actor_mesh = host1

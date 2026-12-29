@@ -19,7 +19,7 @@
 //! name as an `on mesh "{name}"` segment when `actor_mesh_name`
 //! is populated; stable identifiers continue to appear in detail
 //! segments where the renderer already includes them.
-//! A data actor mesh labels each member's supervision events with
+//! An actor mesh labels each member's supervision events with
 //! its mesh id, so the owner's supervision handler names the failed
 //! mesh from the event (see `ACTOR_MESH_ID` in `actor_mesh.rs` and
 //! `PythonActor::handle_supervision_event` in
@@ -150,7 +150,7 @@ pub(crate) fn typed_proc_failure(status: &ActorStatus) -> (&str, ProcFailure) {
 pub struct MeshFailure {
     /// Mesh name carried by the `MeshFailure` construction site,
     /// when locally available. On the direct actor-handled path
-    /// this is the failed member's recorded data mesh id. On
+    /// this is the failed member's recorded actor mesh id. On
     /// controller-owned paths this is the monitored mesh name
     /// supplied by the controller path.
     pub actor_mesh_name: Option<String>,

@@ -2922,7 +2922,7 @@ class SliceHolderActor(Actor):
 
 
 @pytest.mark.timeout(30)
-async def test_data_mesh_slices_as_constructor_arguments() -> None:
+async def test_actor_mesh_slices_as_constructor_arguments() -> None:
     workers_pm = this_host().spawn_procs(per_host={"gpus": 2})
     controller_pm = this_host().spawn_procs()
     workers = workers_pm.spawn("slice_workers", SliceRankActor)
@@ -2937,7 +2937,7 @@ async def test_data_mesh_slices_as_constructor_arguments() -> None:
 
 
 @pytest.mark.timeout(30)
-async def test_data_mesh_slice_stop_and_repeated_owner_stop() -> None:
+async def test_actor_mesh_slice_stop_and_repeated_owner_stop() -> None:
     with unittest.mock.patch(
         "monarch.actor.unhandled_fault_hook", lambda failure: None
     ):

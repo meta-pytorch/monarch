@@ -41,7 +41,7 @@ use hyperactor_mesh::mesh_id::ProcMeshId;
 use hyperactor_mesh::proc_agent::GetProcClient;
 use hyperactor_mesh::proc_launcher::ProcReachability;
 use hyperactor_mesh::proc_mesh::ProcRef;
-use hyperactor_mesh::proc_mesh::telemetry_actor_mesh_id;
+use hyperactor_mesh::proc_mesh::telemetry_client_mesh_id;
 use hyperactor_mesh::shared_cell::SharedCell;
 use hyperactor_mesh::transport::default_bind_spec;
 use hyperactor_telemetry::hash_to_u64;
@@ -772,7 +772,7 @@ fn bootstrap_host(
 
             let client_mesh_actor_id = ActorMeshId::singleton(Label::new("client").unwrap());
             let client_mesh_name = format!("{}/client", proc_mesh.id());
-            let client_mesh_id = telemetry_actor_mesh_id(proc_mesh.id(), &client_mesh_actor_id);
+            let client_mesh_id = telemetry_client_mesh_id(proc_mesh.id(), &client_mesh_actor_id);
             hyperactor_telemetry::notify_mesh_created(hyperactor_telemetry::MeshEvent {
                 id: client_mesh_id,
                 timestamp: now,

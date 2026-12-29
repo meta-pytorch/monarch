@@ -175,7 +175,7 @@ def configure(
         prefix_with_rank: Prefix log lines with rank information
         actor_spawn_max_idle: Maximum idle time while spawning actors
             (humantime)
-        data_supervision_timeout: Maximum data worker keepalive gap before
+        data_supervision_timeout: Maximum worker keepalive gap before
             notifying the owner (humantime, default 30s); workers send
             keepalives every 5s; independent of mesh_orphan_timeout, which
             should be at least as long

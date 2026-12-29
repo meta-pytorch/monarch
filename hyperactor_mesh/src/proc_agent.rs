@@ -199,7 +199,7 @@ impl ProcAgent {
             hyperactor_cast::cast_actor::CastActor::default(),
         )?;
 
-        // `spawn_data` discovers the per-proc ActorSpawner at its well-known UID,
+        // Actor mesh spawning discovers the per-proc ActorSpawner at its well-known UID,
         // so legacy ProcAgent bootstrapping must install it. This compatibility
         // step goes away when proc bootstrapping moves off ProcAgent entirely.
         let actor_spawner = proc.spawn_bound_with_uid(actor_spawner_uid(), ActorSpawner)?;

@@ -196,7 +196,7 @@ Timeouts
 
     Read when the monitor is spawned. A timeout fails the observer with
     ``StatusRequestTimedOut``; it does not stop the monitored actor unless
-    the monitor is used as a supervisor. For data meshes, keep this plus
+    the monitor is used as a supervisor. For actor meshes, keep this plus
     the initial polling delay (2s) and worker keepalive interval (5s)
     below ``data_supervision_timeout``.
 
@@ -224,7 +224,7 @@ Timeouts
     requires messages in flight to trigger.
 
 ``data_supervision_timeout``
-    Maximum gap between data worker keepalives before the owner permanently
+    Maximum gap between worker keepalives before the owner permanently
     fails the worker.
 
     - **Type**: ``str`` (duration format)

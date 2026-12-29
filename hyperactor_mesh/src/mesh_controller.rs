@@ -1788,7 +1788,7 @@ mod tests {
 
     #[tokio::test]
     #[cfg(fbcode_build)]
-    async fn test_data_mesh_orphaned_actors_cleaned_up_on_owner_crash() {
+    async fn test_orphaned_actors_cleaned_up_on_owner_crash() {
         assert_orphaned_actors_cleaned_up_on_owner_crash().await;
     }
 

@@ -158,7 +158,7 @@ its environment variable.
 | `supervision_poll_frequency` | `HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY` | 10s | Interval between controller polls of proc state; also the heartbeat cadence to subscribers when nothing changed. |
 | `get_proc_state_max_idle` | `HYPERACTOR_MESH_GET_PROC_STATE_MAX_IDLE` | 1m | No `GetState` reply progress from a `HostAgent` for this long; the proc is reported as `host unreachable`. |
 
-### Data mesh keepalives
+### Actor mesh keepalives
 
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
@@ -281,5 +281,5 @@ want to know when an error occurs.
 
 Actor meshes have no controller. Their owners hear about failures from each
 rank's local supervisor proxy, and fail a rank whose keepalives stop (see
-"Data mesh keepalives" above). Holders of an `ActorMeshRef` that do not own
+"Actor mesh keepalives" above). Holders of an `ActorMeshRef` that do not own
 the mesh monitor its actors directly.
