@@ -27,7 +27,7 @@ syn = { version = "3.0.12", features = ["extra-traits", "fold", "full", "visit",
 
 [dev-dependencies]
 anyhow = "1.0.105"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 hyperactor = { version = "0.0.0", path = "../hyperactor" }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 static_assertions = "1.1.0"

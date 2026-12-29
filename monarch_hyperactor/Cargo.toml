@@ -18,7 +18,7 @@ path = "tests/lib.rs"
 [dependencies]
 anyhow = "1.0.105"
 async-once-cell = "0.5.4"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 bincode = { version = "2", features = ["serde"] }
 bytes = { version = "1.12.2", features = ["serde"] }
 erased-serde = "0.4.12"

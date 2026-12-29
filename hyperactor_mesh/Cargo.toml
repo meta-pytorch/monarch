@@ -21,7 +21,7 @@ path = "benches/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = { version = "0.23.1", features = ["alloc"] }
 bincode = { version = "2", features = ["serde"] }

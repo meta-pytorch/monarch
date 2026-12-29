@@ -33,7 +33,7 @@ path = "benches/main.rs"
 algebra = { version = "0.0.0", path = "../algebra" }
 anyhow = "1.0.105"
 async-channel = "2.5.0"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 backoff = { version = "0.4.0", features = ["futures", "tokio"] }
 bincode = { version = "2", features = ["serde"] }
 bytes = { version = "1.12.2", features = ["serde"] }
