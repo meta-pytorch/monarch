@@ -488,6 +488,22 @@ where
 
         LatticeMap { inner: out }
     }
+
+    /// In-place join: merges `other` into `self` without cloning the
+    /// existing entries of `self`. Produces the same map as
+    /// [`JoinSemilattice::join`].
+    fn join_assign(&mut self, other: &Self) {
+        for (k, v_other) in &other.inner {
+            match self.inner.get_mut(k) {
+                Some(v_here) => {
+                    *v_here = v_here.join(v_other);
+                }
+                None => {
+                    self.inner.insert(k.clone(), v_other.clone());
+                }
+            }
+        }
+    }
 }
 
 impl<K, V> BoundedJoinSemilattice for LatticeMap<K, V>
@@ -1169,5 +1185,29 @@ mod tests {
     #[test]
     fn unit_is_idempotent() {
         assert_eq!(().join(&()), ());
+    }
+
+    #[test]
+    fn lattice_map_join_assign_matches_join() {
+        use crate::JoinSemilattice;
+        let mut a: LatticeMap<usize, Max<u64>> = LatticeMap::new();
+        a.insert(1, Max(3));
+        a.insert(2, Max(7));
+        let mut b: LatticeMap<usize, Max<u64>> = LatticeMap::new();
+        b.insert(2, Max(5));
+        b.insert(3, Max(9));
+        let expected = a.join(&b);
+        let mut got = a.clone();
+        got.join_assign(&b);
+        assert_eq!(got.as_inner(), expected.as_inner());
+        // Also when `other` is larger than `self`, and with empty maps.
+        let expected = b.join(&a);
+        let mut got = b.clone();
+        got.join_assign(&a);
+        assert_eq!(got.as_inner(), expected.as_inner());
+        let empty: LatticeMap<usize, Max<u64>> = LatticeMap::new();
+        let mut got = empty.clone();
+        got.join_assign(&a);
+        assert_eq!(got.as_inner(), a.as_inner());
     }
 }
