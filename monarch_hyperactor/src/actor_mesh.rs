@@ -1061,7 +1061,7 @@ mod tests {
         );
         let member: ActorRef<PythonActor> = ActorRef::attest(proc_addr.actor_addr("member"));
         ActorMeshRef::try_new(id.clone(), extent!(members = 1).into(), vec![member])
-            .expect("a one-rank data mesh should be valid")
+            .expect("a one-rank actor mesh should be valid")
     }
 
     /// Drive the native name future to completion.
@@ -1122,12 +1122,12 @@ mod tests {
                 &mesh_ref
             )),
             expected,
-            "the ref wrapper must report the data mesh id"
+            "the ref wrapper must report the actor mesh id"
         );
         assert_eq!(
             drive_name(<PythonActorMeshImpl as ActorMeshProtocol>::name(&mesh_impl)),
             expected,
-            "the impl wrapper must report the data mesh id"
+            "the impl wrapper must report the actor mesh id"
         );
     }
 

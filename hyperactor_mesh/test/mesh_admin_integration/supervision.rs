@@ -10,9 +10,8 @@
 //!
 //! In this integration environment, the stable admin contract is the
 //! tree view: the local proc is present, the sieve actor is visible,
-//! and the actors supervising that sieve workload are also visible: an
-//! actor-mesh controller for a managed mesh, or supervisor proxies for
-//! a data mesh. Direct actor→actor child resolution has proven flaky
+//! and the supervisor proxies supervising that sieve workload are also
+//! visible. Direct actor→actor child resolution has proven flaky
 //! under this target even when the workload itself is healthy.
 
 use std::future::Future;

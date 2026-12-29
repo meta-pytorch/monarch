@@ -296,13 +296,12 @@ impl ExchangeSide {
     /// The reference this side receives, if the delivered side satisfies
     /// what it expected (TJ-2, TJ-6).
     ///
-    /// An `Equals` expectation receives the offered reference unchanged, a
-    /// managed one included. A `OneRank` expectation receives one actor: the
-    /// offered rank-zero member, with its own address and routes, as a
-    /// detached one-rank data mesh over the canonical scalar region, the
-    /// shape Python built for it at the call. The offered mesh's controller
-    /// doesn't come with it, so the receiver observes the actor through the
-    /// data mesh's member monitor, as for any instance offer.
+    /// An `Equals` expectation receives the offered reference unchanged. A
+    /// `OneRank` expectation receives one actor: the offered rank-zero
+    /// member, with its own address and routes, as a detached one-rank actor
+    /// mesh over the canonical scalar region, the shape Python built for it
+    /// at the call. The receiver observes the actor through that mesh's
+    /// member monitor, as for any instance offer.
     fn received(
         self,
         expects: &RegionPredicate,
@@ -363,7 +362,7 @@ impl ExchangeSide {
                         "an offered instance needs a one-rank region, not '{region}'"
                     )));
                 }
-                // The instance's own actor, as the single member of a data mesh.
+                // The instance's own actor, as the single member of an actor mesh.
                 // SAFETY: `PyInstance` wraps an `Instance<PythonActor>`, so the
                 // actor at `self_addr()` is a `PythonActor`, the root client
                 // included (`actor.rs`, "create client PythonActor"). `attest`
@@ -565,7 +564,7 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(30);
 
-    /// A one-rank data mesh over a made-up actor, with `region`. Its member
+    /// A one-rank actor mesh over a made-up actor, with `region`. Its member
     /// is never messaged.
     fn side(offered: Region, expects: impl Into<RegionPredicate>) -> ExchangeSide {
         let proc_addr = ProcAddr::new(

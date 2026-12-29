@@ -23,7 +23,7 @@
 //!
 //! A side offers a reference it holds, or itself, and what it offers always
 //! crosses as a mesh reference. A mesh offers its own reference. The
-//! caller's own instance is offered as a one-rank data mesh over its own
+//! caller's own instance is offered as a one-rank actor mesh over its own
 //! actor, which neither owns nor stops that actor, though its on-demand
 //! monitor can still report the actor's failure. Only the caller's own
 //! instance can be offered, so an instance offer always names the caller
@@ -58,7 +58,7 @@
 //!   is checked at the rendezvous before commit, and again by the receiver
 //!   against the reference it receives, before queued calls are released. A
 //!   `ONE_RANK` expectation receives one actor: the offered member, as a
-//!   one-rank data mesh over the scalar region.
+//!   one-rank actor mesh over the scalar region.
 //! - **TJ-3 (failures stay local).** A failed or abandoned pairing fails the
 //!   pending mesh's `initialized` and reply-bearing calls, never the calling
 //!   actor. A failed check reaches only the connector; the server's offer

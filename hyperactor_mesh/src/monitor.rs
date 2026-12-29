@@ -70,7 +70,7 @@ use uuid::Uuid;
 
 use crate::ActorMeshRef;
 use crate::ValueMesh;
-use crate::actor_mesh::DataMeshDisplayName;
+use crate::actor_mesh::ActorMeshDisplayName;
 use crate::mesh_id::ActorMeshId;
 use crate::resource::RankRepr;
 use crate::supervision::MeshFailure;
@@ -411,7 +411,7 @@ impl MeshMonitor {
         &self,
         cx: &impl context::Actor,
         mesh_id: &ActorMeshId,
-        display_name: Option<&DataMeshDisplayName>,
+        display_name: Option<&ActorMeshDisplayName>,
     ) -> MeshFailure {
         let _activation = self.activate(cx);
         let mut failure = self.wait_for_failure().await;
@@ -1279,7 +1279,7 @@ mod tests {
             region,
             actor_refs,
         )
-        .expect("data actor mesh should be valid");
+        .expect("actor mesh should be valid");
         let monitor = actor_mesh.monitor(&client);
 
         let (port, mut receiver) = client.open_port();
