@@ -329,7 +329,7 @@ impl Actor for GlobalClientActor {
 
     /// The global root client is the root of the supervision tree:
     /// there is no parent to escalate to. Child-actor failures (e.g.
-    /// ActorMeshControllers detecting dead procs after mesh teardown)
+    /// supervisor proxies detecting dead procs after mesh teardown)
     /// are expected and must not crash the process.
     async fn handle_supervision_event(
         &mut self,

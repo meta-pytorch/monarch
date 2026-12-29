@@ -71,9 +71,9 @@ use hyperactor::channel::ChannelTransport;
 use hyperactor::context::Mailbox as _;
 use hyperactor::id::Label;
 use hyperactor::supervision::ActorSupervisionEvent;
+use hyperactor_mesh::ActorMesh;
 use hyperactor_mesh::ActorMeshRef;
 use hyperactor_mesh::Bootstrap;
-use hyperactor_mesh::DataActorMesh;
 use hyperactor_mesh::HostBootstrapReady;
 use hyperactor_mesh::HostMeshRef;
 use hyperactor_mesh::casting::CastInfo;
@@ -566,7 +566,7 @@ pub async fn run(num_workers: usize, num_steps: usize) -> Result<(), anyhow::Err
         .unwrap();
 
     tracing::info!("spawning parameter server");
-    let ps_actor_mesh: DataActorMesh<ParameterServerActor> = ps_proc_mesh
+    let ps_actor_mesh: ActorMesh<ParameterServerActor> = ps_proc_mesh
         .spawn(
             instance,
             "parameter_server",
@@ -578,7 +578,7 @@ pub async fn run(num_workers: usize, num_steps: usize) -> Result<(), anyhow::Err
     let ps_actor = ps_actor_mesh.get(0).unwrap();
 
     tracing::info!("spawning worker actors");
-    let worker_actor_mesh: DataActorMesh<WorkerActor> = worker_proc_mesh
+    let worker_actor_mesh: ActorMesh<WorkerActor> = worker_proc_mesh
         .spawn(instance, "worker_actors", &())
         .unwrap();
 

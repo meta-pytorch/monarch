@@ -2340,8 +2340,8 @@ class ErrorActorWithSupervise(ErrorActor):
     @endpoint
     async def self_ungraceful_fail(self) -> None:
         """Fails this actor with an ungraceful error that runs no cleanup.
-        The controller actor on this process will be unreachable, and users
-        of any sub-actors owned by this one should observe that"""
+        Meshes this actor owns lose their owner, and users of those meshes
+        should observe that"""
         os._exit(1)
 
     @endpoint
@@ -2909,11 +2909,11 @@ async def test_supervise_not_starved_by_sync_endpoints(
 
 @pytest.mark.timeout(180)
 @isolate_in_subprocess
-async def test_actor_mesh_supervision_controller_dead() -> None:
+async def test_actor_mesh_supervision_owner_dead() -> None:
     """Tests what happens when the owner of an actor crashes ungracefully, and
     another proc has a ref to that actor. That actor should stop and the ref
     should get a supervision error"""
-    with configured(supervision_watchdog_timeout="2s"):
+    with configured(data_supervision_timeout="2s"):
         monarch.actor.unhandled_fault_hook = lambda failure: None
         pm = spawn_procs_on_this_host({"gpus": 1})
         second_mesh = spawn_procs_on_this_host({"gpus": 1})
@@ -2923,15 +2923,15 @@ async def test_actor_mesh_supervision_controller_dead() -> None:
         # the wrapper and inner has exited.
         await wrapper_mesh.stop_subworker.call()
 
-        # Cause a hard crash to make the controller unreachable.
-        # This will deliver a supervision event to the client which is ignored
-        # by the no-op fault hook.
+        # Crash the owner of the inner mesh. The client owns the wrapper mesh,
+        # so it gets a supervision event, which the no-op fault hook ignores.
+        # As owner, the client notices the crash within data_supervision_timeout
+        # at the latest, hence the short override.
         with pytest.raises(SupervisionError):
             await wrapper_mesh.self_ungraceful_fail.call_one()
 
-        # The inner mesh should not be reachable, and have a good error message
-        # explaining the problem. This will take as long as SUPERVISION_WATCHDOG_TIMEOUT
-        # because that is how long we wait before assuming the controller is dead.
+        # The inner actors were stopped above, so the ref fails on their
+        # stopped status with a good error message.
         with pytest.raises(
             SupervisionError,
             match="error_actor.*has status|stopped by client",
@@ -3006,7 +3006,6 @@ async def test_gil_stall():
     Python::with_gil with thread::sleep holds the GIL continuously.
     """
     # Set environment variables for actor/proc state polling intervals
-    os.environ["HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE"] = "1s"
     os.environ["HYPERACTOR_MESH_GET_PROC_STATE_MAX_IDLE"] = "2s"
 
     def timestamp():

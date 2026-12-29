@@ -324,11 +324,7 @@ impl ExchangeSide {
                     .expect("a one-rank region has rank 0");
                 let id =
                     ActorMeshId::instance(Label::new("received").expect("should be a valid label"));
-                Ok(ActorMeshRef::try_new_data(
-                    id,
-                    canonical_scalar(),
-                    vec![member],
-                )?)
+                Ok(ActorMeshRef::try_new(id, canonical_scalar(), vec![member])?)
             }
         }
     }
@@ -375,7 +371,7 @@ impl ExchangeSide {
                 let member: ActorRef<PythonActor> = ActorRef::attest(instance.self_addr().clone());
                 let id =
                     ActorMeshId::instance(Label::new("offered").expect("should be a valid label"));
-                let mesh = ActorMeshRef::try_new_data(id, region, vec![member])
+                let mesh = ActorMeshRef::try_new(id, region, vec![member])
                     .map_err(|e| PyValueError::new_err(e.to_string()))?;
                 (mesh, class)
             }
@@ -581,7 +577,7 @@ mod tests {
             .collect();
         let id = ActorMeshId::instance(Label::new("test").unwrap());
         ExchangeSide {
-            offered: ActorMeshRef::try_new_data(id, offered, members).unwrap(),
+            offered: ActorMeshRef::try_new(id, offered, members).unwrap(),
             offered_classes: vec!["test.Probe".into(), "test.Actor".into()],
             expects: expects.into(),
             expects_class: "test.Actor".into(),

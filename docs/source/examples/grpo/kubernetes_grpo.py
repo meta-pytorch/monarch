@@ -201,7 +201,6 @@ monarch.configure(
     rdma_allow_tcp_fallback=True,
     actor_spawn_max_idle="10m",
     get_proc_state_max_idle="10m",
-    supervision_watchdog_timeout="10m",
     enable_log_forwarding=True,
 )
 

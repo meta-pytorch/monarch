@@ -81,9 +81,7 @@ if TYPE_CHECKING:
             force_file_log: NotRequired[bool]
             prefix_with_rank: NotRequired[bool]
             actor_spawn_max_idle: NotRequired[str]
-            get_actor_state_max_idle: NotRequired[str]
             data_supervision_timeout: NotRequired[str]
-            supervision_watchdog_timeout: NotRequired[str]
             proc_stop_max_idle: NotRequired[str]
             get_proc_state_max_idle: NotRequired[str]
             mesh_admin_addr: NotRequired[str]
@@ -206,14 +204,11 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
     **Proc mesh timeouts**
 
     - ``actor_spawn_max_idle``: Maximum idle time while spawning actors (humantime).
-    - ``get_actor_state_max_idle``: Maximum idle time for actor state queries (humantime).
     - ``data_supervision_timeout``: Maximum gap between data worker keepalives before notifying
       the owner of a permanent supervision failure (humantime, default 30s);
       workers send keepalives every 5s. See actor_monitor_request_timeout for the
       recommended ordering; scheduling delays can change the observed order. Independent of
       mesh_orphan_timeout, which should be at least as long.
-    - ``supervision_watchdog_timeout``: Watchdog timeout for the actor-mesh supervision stream; prolonged
-      silence is interpreted as the controller being unreachable (humantime).
 
     **Host mesh timeouts**
 

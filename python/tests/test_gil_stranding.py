@@ -7,12 +7,12 @@
 """Guards against https://github.com/meta-pytorch/monarch/issues/4938 on real
 procs, channels, and GIL.
 
-Supervision polls each proc agent with GetState and declares the proc crashed
-when no reply arrives within ``GET_ACTOR_STATE_MAX_IDLE``. The agent and the
-channels that carry GetState and its reply are pure Rust, so a Python thread
-holding the GIL cannot delay them directly. It can delay them through the way
-Tokio's multi-threaded scheduler parks idle workers, if a Tokio worker waits
-for the GIL:
+Each actor mesh worker sends keepalives to its owner, and the owner fails the
+worker when no keepalive arrives within ``DATA_SUPERVISION_TIMEOUT``. The
+keepalive timer and the channel that carries keepalives are pure Rust, so a
+Python thread holding the GIL cannot delay them directly. It can delay them
+through the way Tokio's multi-threaded scheduler parks idle workers, if a Tokio
+worker waits for the GIL:
 
 - One idle worker at a time owns the I/O and timer driver and sleeps in
   ``epoll_wait``. The other idle workers sleep on condvars with no timeout and
@@ -24,11 +24,11 @@ for the GIL:
 - If handling the message blocks in ``Python::attach`` until the holder lets
   go, the owner does not return.
 - Socket readiness and timer expiry are what would wake a sleeping worker, and
-  only the driver observes them. With nobody polling it, the GetState that
-  arrives next sits unread in the socket. The channel reader waits for a
-  readiness event rather than sitting in a run queue, so the sleeping workers
-  have nothing to run. One call is therefore enough; later messages wait in
-  the socket too.
+  only the driver observes them. With nobody polling it, the next keepalive
+  timer expires unobserved, so the keepalive is never sent. The keepalive task
+  and the channel reader wait for the driver rather than sitting in a run
+  queue, so the sleeping workers have nothing to run. One call is therefore
+  enough; later messages wait in the socket too.
 
 The stall ends when the GIL is released, or when a thread outside the runtime
 wakes a worker, which then takes over the driver. In a busy proc another worker
@@ -58,7 +58,7 @@ HOLD_DELAY_SECS = 0.5
 
 _ENV = {
     "HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY": "1s",
-    "HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE": "5s",
+    "HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT": "5s",
 }
 
 
@@ -108,24 +108,23 @@ async def _faults_while_sleeping(keep_gil: bool, send_message: bool) -> list[str
 
 @pytest.mark.timeout(120)
 @isolate_in_subprocess(env=_ENV)
-async def test_gil_hold_with_python_message_keeps_get_state_alive() -> None:
+async def test_gil_hold_with_python_message_does_not_stall_keepalive() -> None:
     """One call to a Python endpoint while the GIL is held must not stall the
-    pure-Rust GetState. When it did, supervision declared the live proc crashed
-    with "timeout waiting for message from proc mesh agent"."""
+    pure-Rust keepalive, or the owner fails the live worker."""
     assert await _faults_while_sleeping(keep_gil=True, send_message=True) == []
 
 
 @pytest.mark.timeout(120)
 @isolate_in_subprocess(env=_ENV)
-async def test_gil_released_with_python_message_keeps_get_state_alive() -> None:
+async def test_gil_released_with_python_message_does_not_stall_keepalive() -> None:
     """The same sleep and call, but the sleep releases the GIL: the call alone
-    does not stall GetState."""
+    does not stall the keepalive."""
     assert await _faults_while_sleeping(keep_gil=False, send_message=True) == []
 
 
 @pytest.mark.timeout(120)
 @isolate_in_subprocess(env=_ENV)
-async def test_gil_hold_without_python_message_keeps_get_state_alive() -> None:
-    """The GIL is held just as long, but no Tokio worker needs it: the proc
-    agent answers GetState without the GIL."""
+async def test_gil_hold_without_python_message_does_not_stall_keepalive() -> None:
+    """The GIL is held just as long, but no Tokio worker needs it: the worker
+    sends keepalives without the GIL."""
     assert await _faults_while_sleeping(keep_gil=True, send_message=False) == []

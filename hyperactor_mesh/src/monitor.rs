@@ -1274,7 +1274,7 @@ mod tests {
             .map(|actor_ref| actor_ref.actor_addr().clone())
             .collect();
         let region: Region = extent!(replicas = 2).into();
-        let actor_mesh = ActorMeshRef::try_new_data(
+        let actor_mesh = ActorMeshRef::try_new(
             ActorMeshId::instance(Label::new("replicas").unwrap()),
             region,
             actor_refs,

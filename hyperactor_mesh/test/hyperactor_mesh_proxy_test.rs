@@ -23,7 +23,7 @@ use hyperactor::Handler;
 use hyperactor::Instance;
 use hyperactor::RemoteSpawn;
 use hyperactor::context::Mailbox;
-use hyperactor_mesh::DataActorMesh;
+use hyperactor_mesh::ActorMesh;
 use hyperactor_mesh::ProcMesh;
 use hyperactor_mesh::bootstrap::BootstrapCommand;
 use hyperactor_mesh::context;
@@ -95,7 +95,7 @@ pub struct ProxyActor {
     exe_path: String,
     host_mesh: Option<HostMesh>,
     proc_mesh: Option<Arc<ProcMesh>>,
-    actor_mesh: Option<DataActorMesh<TestActor>>,
+    actor_mesh: Option<ActorMesh<TestActor>>,
 }
 
 impl fmt::Debug for ProxyActor {
@@ -198,7 +198,7 @@ async fn run_client(exe_path: PathBuf, keep_alive: bool) -> Result<(), anyhow::E
     let proc_mesh = host_mesh
         .spawn(instance, "client", extent! { replica = 1 }, None, None)
         .await?;
-    let actor_mesh: DataActorMesh<ProxyActor> =
+    let actor_mesh: ActorMesh<ProxyActor> =
         proc_mesh.spawn(instance, "proxy", &exe_path.to_str().unwrap().to_string())?;
     let proxy_actor = actor_mesh.get(0).unwrap();
     let (tx, mut rx) = instance.mailbox().open_port::<String>();

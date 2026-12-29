@@ -1504,8 +1504,8 @@ impl Proc {
     ///
     /// The environment-carrying counterpart to
     /// [`spawn_with_uid`](Self::spawn_with_uid), used by the type-erased remote
-    /// root-spawn path to store the environment transported in `ActorSpec`
-    /// (AENV-3).
+    /// root-spawn path to store the environment transported with the spawn
+    /// request (AENV-3).
     pub(crate) fn spawn_with_uid_in_environment<A: Actor>(
         &self,
         uid: Uid,
