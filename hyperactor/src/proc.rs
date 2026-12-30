@@ -1144,6 +1144,35 @@ impl Proc {
         }
     }
 
+    /// Record that constructing the actor with `uid` failed with `error`, so
+    /// that status requests for it, including those held while it was
+    /// pending, report the failure instead of waiting for it to be created.
+    /// Does nothing if an actor with `uid` is running or already terminated.
+    pub(crate) fn tombstone_failed_spawn(&self, uid: Uid, error: &anyhow::Error) {
+        let actor_id = ActorId::new(uid, self.proc_id().clone(), None);
+        let tombstone = ActorEntry::Tombstoned(ActorTombstone::Failed(Box::new(
+            ActorErrorKind::Generic(format!("actor construction failed: {error:#}")),
+        )));
+        let pending = match self.inner.actors.entry(actor_id.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(tombstone);
+                Vec::new()
+            }
+            Entry::Occupied(mut entry) => {
+                let Some(pending) = entry.get_mut().as_pending_mut() else {
+                    return;
+                };
+                let pending = std::mem::take(pending);
+                entry.insert(tombstone);
+                pending
+            }
+        };
+        self.retain_tombstone(actor_id.clone());
+        for (_, message) in pending {
+            self.handle_status(&actor_id, message);
+        }
+    }
+
     /// Record a new tombstone for `actor_id`, then forget the oldest
     /// tombstones beyond [`config::ACTOR_TOMBSTONE_RETENTION`], both in
     /// [`ProcState::actors`] and in the mailbox muxer.
