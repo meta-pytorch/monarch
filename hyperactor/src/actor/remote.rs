@@ -197,6 +197,7 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::time::Duration;
 
     use async_trait::async_trait;
 
@@ -205,6 +206,10 @@ mod tests {
     use crate::Context;
     use crate::Handler;
     use crate::RemoteSpawn;
+    use crate::StatusMessage;
+    use crate::actor::ActorStatus;
+    use crate::context::Mailbox as _;
+    use crate::endpoint::Endpoint as _;
     use crate::id::Label;
 
     #[derive(Debug)]
@@ -317,6 +322,53 @@ mod tests {
 
         child.stop("test").unwrap();
         child.await;
+    }
+
+    #[tokio::test]
+    async fn test_failed_gspawn_child_reports_failed_status() {
+        let proc = Proc::isolated();
+        let parent = proc.client("parent");
+        let uid = Uid::instance(Label::new("child").unwrap());
+        let actor = proc.proc_addr().actor_addr_uid(uid.clone());
+        let get_status = || {
+            let (reply, receiver) = parent.mailbox().open_once_port::<Option<ActorStatus>>();
+            actor.status_port().post(
+                &parent,
+                StatusMessage::GetStatus {
+                    reply: reply.bind(),
+                    delivery: None,
+                },
+            );
+            receiver
+        };
+        // The proc holds this request while the actor does not exist yet.
+        let held = get_status();
+
+        parent
+            .gspawn_uid(
+                "hyperactor::actor::remote::tests::MyActor",
+                uid,
+                bincode::serde::encode_to_vec(false, bincode::config::legacy()).unwrap(),
+            )
+            .await
+            .unwrap_err();
+
+        let status = tokio::time::timeout(Duration::from_secs(5), held.recv())
+            .await
+            .expect("a failed spawn should answer the held status request")
+            .unwrap();
+        assert!(
+            matches!(status, Some(ActorStatus::Failed(ref error)) if error.to_string().contains("some failure")),
+            "a held request should report the construction failure, got {status:?}"
+        );
+        let status = tokio::time::timeout(Duration::from_secs(5), get_status().recv())
+            .await
+            .expect("a failed spawn should answer later status requests")
+            .unwrap();
+        assert!(
+            matches!(status, Some(ActorStatus::Failed(_))),
+            "a later request should report the construction failure, got {status:?}"
+        );
     }
 
     #[tokio::test]

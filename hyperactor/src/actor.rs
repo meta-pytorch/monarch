@@ -588,10 +588,20 @@ pub trait RemoteSpawn: Actor + Referable + Binds<Self> {
     ) -> Pin<Box<dyn Future<Output = Result<AnyActorHandle, anyhow::Error>> + Send>> {
         let proc = proc.clone();
         Box::pin(async move {
-            let params =
-                bincode::serde::decode_from_slice(&serialized_params, bincode::config::legacy())
-                    .map(|(v, _)| v)?;
-            let actor = Self::new(params, &environment).await?;
+            let constructed = async {
+                let (params, _) = bincode::serde::decode_from_slice(
+                    &serialized_params,
+                    bincode::config::legacy(),
+                )?;
+                Self::new(params, &environment).await
+            };
+            let actor = match constructed.await {
+                Ok(actor) => actor,
+                Err(error) => {
+                    proc.tombstone_failed_spawn(uid, &error);
+                    return Err(error);
+                }
+            };
             let handle =
                 proc.spawn_child_bound_with_uid_in_environment(parent, uid, actor, environment)?;
             Ok(handle.into_any())
