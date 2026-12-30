@@ -1076,7 +1076,6 @@ mod tests {
             }
             _ = tokio::task::yield_now() => {}
         }
-        let mut actor_mesh_clone = actor_mesh.clone();
         actor_mesh.stop("test complete".to_string());
         let failure = tokio::time::timeout(Duration::from_secs(10), supervision)
             .await
@@ -1085,7 +1084,8 @@ mod tests {
             failure.event.actor_status.is_terminal(),
             "owner stop should remain visible as a terminal status to refs"
         );
-        actor_mesh_clone.stop("test complete".to_string());
+        // A repeated stop does nothing.
+        actor_mesh.stop("test complete".to_string());
         actor_mesh.wait_for_terminal(instance).await;
         let outcomes = actor_mesh.monitor(instance).wait_all_terminal().await;
         assert!(

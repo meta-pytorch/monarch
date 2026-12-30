@@ -146,7 +146,8 @@ def test_actor_mesh() -> None:
         )
 
     actor_mesh = spawn()
-    assert actor_mesh.initialized().get(timeout=30) is None
+    instance = context().actor_instance._as_rust()
+    assert actor_mesh.initialized(instance).get(timeout=30) is None
 
 
 def test_buffer_read_write() -> None:

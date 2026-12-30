@@ -6,10 +6,12 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::fmt;
 use std::future::Future;
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -173,12 +175,18 @@ pub(crate) trait ActorMeshProtocol: Send + Sync {
         future::ready(Ok(None)).boxed()
     }
 
+    /// Whether Python's deferred native mesh construction has finished,
+    /// successfully or not. An already constructed mesh has.
+    fn is_created(&self) -> bool {
+        true
+    }
+
     /// Return a future that completes when the mesh's actors have started.
     ///
     /// Mesh references are already ready. Owned and pending meshes override
     /// this method to wait for native actor initialization.
     /// The completion value is exposed to Python as None.
-    fn initialized(&self) -> BoxFuture<'static, PyResult<Option<()>>> {
+    fn initialized(&self, _instance: &PyInstance) -> BoxFuture<'static, PyResult<Option<()>>> {
         future::ready(Ok(None)).boxed()
     }
 
@@ -272,15 +280,22 @@ impl PythonActorMesh {
         self.inner.stop(instance, reason).map(PyHandle::spawn)
     }
 
-    /// Wait for mesh creation and native actor initialization. Dropping the
-    /// Handle does not cancel creation.
-    fn initialized(&self) -> PyHandle {
-        PyHandle::spawn(self.inner.initialized())
+    /// Wait for mesh creation and native actor initialization, asking the
+    /// actors' procs on behalf of `instance`. Dropping the Handle does not
+    /// cancel creation.
+    fn initialized(&self, instance: &PyInstance) -> PyHandle {
+        PyHandle::spawn(self.inner.initialized(instance))
     }
 
     /// Wait only for Python's deferred native mesh construction.
     fn _created(&self) -> PyHandle {
         PyHandle::spawn(self.inner.created())
+    }
+
+    /// Whether Python's deferred native mesh construction has finished,
+    /// successfully or not, without waiting.
+    fn _is_created(&self) -> bool {
+        self.inner.is_created()
     }
 
     /// Return a Handle for the mesh's name, waiting for creation if necessary.
@@ -595,12 +610,17 @@ impl ActorMeshProtocol for AsyncActorMesh {
         .boxed()
     }
 
+    fn is_created(&self) -> bool {
+        self.mesh.peek().is_some()
+    }
+
     /// Return a future that waits for mesh creation, then for the created mesh
     /// to start, without adding a queue item. Creation or start errors fail
     /// the future; success is exposed to Python as None.
-    fn initialized(&self) -> BoxFuture<'static, PyResult<Option<()>>> {
+    fn initialized(&self, instance: &PyInstance) -> BoxFuture<'static, PyResult<Option<()>>> {
         let mesh = self.mesh.clone();
-        async move { mesh.await?.initialized().await }.boxed()
+        let instance = monarch_with_gil_blocking(GilSite::Convert, |_py| instance.clone());
+        async move { mesh.await?.initialized(&instance).await }.boxed()
     }
 
     /// Return a future that waits for mesh creation, then reads its name.
@@ -639,18 +659,21 @@ impl SupervisableActorMesh for AsyncActorMesh {
     }
 }
 
-#[derive(Debug, Clone)]
-#[pyclass(
-    name = "PyActorMesh",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
-    from_py_object
-)]
+/// The sole owner of a spawned mesh.
 pub(crate) struct PyActorMesh {
-    mesh: ActorMesh<PythonActor>,
-    /// `mesh` as an [`ActorMeshRef`], for the ref-based protocol surface.
+    /// The cast and supervision surface, which outlives the owned mesh.
     mesh_ref: ActorMeshRef<PythonActor>,
-    /// The instance that spawned the mesh, used to wait for it to start.
-    instance: Arc<Instance<PythonActor>>,
+    /// The owned mesh, until `stop` takes it to stop the actors and wait for
+    /// them to terminate.
+    mesh: Mutex<Option<ActorMesh<PythonActor>>>,
+}
+
+impl fmt::Debug for PyActorMesh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PyActorMesh")
+            .field("mesh_ref", &self.mesh_ref)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -663,39 +686,37 @@ pub(crate) struct PyActorMeshRef {
     mesh: ActorMeshRef<PythonActor>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 #[pyclass(
     name = "PythonActorMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh",
-    from_py_object
+    module = "monarch._rust_bindings.monarch_hyperactor.actor_mesh"
 )]
-pub(crate) enum PythonActorMeshImpl {
-    Owned(PyActorMesh),
+pub(crate) struct PythonActorMeshImpl(MeshImpl);
+
+#[derive(Debug)]
+enum MeshImpl {
+    Owned(Box<PyActorMesh>),
     Ref(PyActorMeshRef),
 }
 
 impl PythonActorMeshImpl {
     /// Get a new owned [`PythonActorMeshImpl`].
-    pub(crate) fn new_owned(
-        inner: ActorMesh<PythonActor>,
-        instance: Instance<PythonActor>,
-    ) -> Self {
-        PythonActorMeshImpl::Owned(PyActorMesh {
+    pub(crate) fn new_owned(inner: ActorMesh<PythonActor>) -> Self {
+        PythonActorMeshImpl(MeshImpl::Owned(Box::new(PyActorMesh {
             mesh_ref: inner.actor_mesh_ref(),
-            mesh: inner,
-            instance: Arc::new(instance),
-        })
+            mesh: Mutex::new(Some(inner)),
+        })))
     }
 
     /// Get a new ref-based [`PythonActorMeshImpl`].
     pub(crate) fn new_ref(inner: ActorMeshRef<PythonActor>) -> Self {
-        PythonActorMeshImpl::Ref(PyActorMeshRef { mesh: inner })
+        PythonActorMeshImpl(MeshImpl::Ref(PyActorMeshRef { mesh: inner }))
     }
 
     fn mesh_ref(&self) -> &ActorMeshRef<PythonActor> {
-        match self {
-            PythonActorMeshImpl::Owned(inner) => &inner.mesh_ref,
-            PythonActorMeshImpl::Ref(inner) => &inner.mesh,
+        match &self.0 {
+            MeshImpl::Owned(inner) => &inner.mesh_ref,
+            MeshImpl::Ref(inner) => &inner.mesh,
         }
     }
 }
@@ -744,30 +765,37 @@ impl ActorMeshProtocol for PythonActorMeshImpl {
         )
     }
 
-    /// Return a future that stops an owned mesh.
+    /// Return a future that stops an owned mesh and waits for its actors to
+    /// terminate, then drops the mesh. A repeated stop completes immediately.
     ///
     /// A mesh reference is rejected immediately with NotImplementedError.
-    /// Native stop failures make the returned future fail with ValueError.
     fn stop(
         &self,
         instance: &PyInstance,
         reason: String,
     ) -> PyResult<BoxFuture<'static, PyResult<()>>> {
-        let (slf, instance) =
-            monarch_with_gil_blocking(GilSite::Stop, |_py| (self.clone(), instance.clone()));
-        match slf {
-            PythonActorMeshImpl::Owned(mut mesh) => Ok(async move {
-                // The Rust-level stop only sends the stop; Python's `stop()`
-                // also waits for the actors to terminate.
-                mesh.mesh.stop(reason);
-                mesh.mesh.wait_for_terminal(instance.deref()).await;
-                Ok(())
-            }
-            .boxed()),
-            PythonActorMeshImpl::Ref(_) => Err(PyNotImplementedError::new_err(
+        let MeshImpl::Owned(owned) = &self.0 else {
+            return Err(PyNotImplementedError::new_err(
                 "Cannot call stop on an ActorMeshRef, requires an owned ActorMesh",
-            )),
+            ));
+        };
+        let instance = monarch_with_gil_blocking(GilSite::Stop, |_py| instance.clone());
+        let mesh = owned
+            .mesh
+            .lock()
+            .expect("should not be poisoned: no code panics while holding it")
+            .take();
+        Ok(async move {
+            let Some(mut mesh) = mesh else {
+                return Ok(());
+            };
+            // The Rust-level stop only sends the stop; Python's `stop()`
+            // also waits for the actors to terminate.
+            mesh.stop(reason);
+            mesh.wait_for_terminal(instance.deref()).await;
+            Ok(())
         }
+        .boxed())
     }
 
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
@@ -779,14 +807,19 @@ impl ActorMeshProtocol for PythonActorMeshImpl {
         Ok(PythonActorMeshImpl::mesh_ref(self).clone())
     }
 
-    /// Return a future that waits for every actor of an owned mesh to start.
-    /// A mesh reference does not own its actors and completes immediately.
-    fn initialized(&self) -> BoxFuture<'static, PyResult<Option<()>>> {
-        let PythonActorMeshImpl::Owned(PyActorMesh { mesh, instance, .. }) = self.clone() else {
+    /// Return a future that waits for every actor of an owned mesh to start;
+    /// see [`ActorMeshRef::wait_started`]. It fails once the mesh is stopping
+    /// or stopped. A mesh reference does not own its actors and completes
+    /// immediately.
+    fn initialized(&self, instance: &PyInstance) -> BoxFuture<'static, PyResult<Option<()>>> {
+        let MeshImpl::Owned(owned) = &self.0 else {
             return future::ready(Ok(None)).boxed();
         };
+        let mesh_ref = owned.mesh_ref.clone();
+        let instance = monarch_with_gil_blocking(GilSite::Convert, |_py| instance.clone());
         async move {
-            mesh.wait_started(&*instance)
+            mesh_ref
+                .wait_started(instance.deref())
                 .await
                 .map_err(anyhow::Error::from)?;
             Ok(None)
@@ -1156,18 +1189,19 @@ mod tests {
         let mesh_ref = test_mesh_ref(&id);
         let mesh_impl = PythonActorMeshImpl::new_ref(mesh_ref.clone());
 
-        drop(<ActorMeshRef<PythonActor> as ActorMeshProtocol>::initialized(&mesh_ref));
+        let instance = shared_py_instance();
+        drop(<ActorMeshRef<PythonActor> as ActorMeshProtocol>::initialized(&mesh_ref, instance));
         drop(<PythonActorMeshImpl as ActorMeshProtocol>::initialized(
-            &mesh_impl,
+            &mesh_impl, instance,
         ));
 
         for (future, which) in [
             (
-                <ActorMeshRef<PythonActor> as ActorMeshProtocol>::initialized(&mesh_ref),
+                <ActorMeshRef<PythonActor> as ActorMeshProtocol>::initialized(&mesh_ref, instance),
                 "ref",
             ),
             (
-                <PythonActorMeshImpl as ActorMeshProtocol>::initialized(&mesh_impl),
+                <PythonActorMeshImpl as ActorMeshProtocol>::initialized(&mesh_impl, instance),
                 "impl",
             ),
         ] {
@@ -1900,7 +1934,7 @@ mod tests {
         // on a failed prerequisite would block on a `Shared` that can never
         // resolve, turning the regression this test exists to catch into a hang
         // that kills the whole binary.
-        let readiness = completed.then(|| drive_bounded(mesh.initialized()));
+        let readiness = completed.then(|| drive_bounded(mesh.initialized(shared_py_instance())));
         let name = completed.then(|| bounded_name(mesh.name()));
 
         drop(mesh);
@@ -1989,7 +2023,7 @@ mod tests {
         let completed = awaited(&completed_rx);
         let dormant = slices.load(Ordering::SeqCst);
 
-        let readiness = completed.then(|| drive_bounded(slice.initialized()));
+        let readiness = completed.then(|| drive_bounded(slice.initialized(shared_py_instance())));
         let driven = slices.load(Ordering::SeqCst);
         let name = completed.then(|| bounded_name(slice.name()));
 
@@ -2049,6 +2083,16 @@ mod tests {
             .expect("an isolated proc should host a client instance")
             .instance;
         PyInstance::from(instance)
+    }
+
+    /// A client instance for tests that run on the shared runtime and need an
+    /// instance only to satisfy a signature. It is created once, so its
+    /// detached introspect tasks live as long as the test binary.
+    fn shared_py_instance() -> &'static PyInstance {
+        static INSTANCE: std::sync::OnceLock<PyInstance> = std::sync::OnceLock::new();
+        INSTANCE.get_or_init(|| {
+            get_tokio_runtime().block_on(async { isolated_py_instance("shared_test_client") })
+        })
     }
 
     /// A controlled mesh over a retained queue driver.

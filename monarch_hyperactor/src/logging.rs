@@ -530,10 +530,16 @@ mod tests {
                 .map_err(|error| pyo3::exceptions::PyTypeError::new_err(error.to_string()))
         })
         .await?;
-        let forwarder_mesh =
-            monarch_with_gil(GilSite::Test, |py| client.borrow(py).forwarder_mesh.clone()).await;
-        if let Some(mesh) = forwarder_mesh {
-            timeout(TEST_DEADLINE, mesh.wait_started(instance))
+        let forwarders = monarch_with_gil(GilSite::Test, |py| {
+            client
+                .borrow(py)
+                .forwarder_mesh
+                .as_ref()
+                .map(ActorMesh::actor_mesh_ref)
+        })
+        .await;
+        if let Some(forwarders) = forwarders {
+            timeout(TEST_DEADLINE, forwarders.wait_started(instance))
                 .await
                 .map_err(|_| anyhow::anyhow!("log forwarders exceeded {TEST_DEADLINE:?}"))??;
         }

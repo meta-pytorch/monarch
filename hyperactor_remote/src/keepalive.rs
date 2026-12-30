@@ -157,6 +157,12 @@ impl KeepaliveLink {
         self
     }
 
+    /// The supervisor's failure-detection timeout. A worker that has not sent
+    /// its first keepalive by then fails the supervisor.
+    pub fn supervisor_timeout(&self) -> Duration {
+        self.supervisor_timeout
+    }
+
     /// Spawn the supervisor side and return the worker-side link spec.
     pub fn spawn_supervisor<C: context::Actor>(
         self,
