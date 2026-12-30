@@ -198,7 +198,7 @@ Timeouts
     ``StatusRequestTimedOut``; it does not stop the monitored actor unless
     the monitor is used as a supervisor. For actor meshes, keep this plus
     the initial polling delay (2s) and worker keepalive interval (5s)
-    below ``data_supervision_timeout``.
+    below ``mesh_supervision_timeout``.
 
 ``actor_monitor_poll_interval``
     Interval between an actor monitor's status polls.
@@ -223,13 +223,13 @@ Timeouts
     means the actor made no mailbox dequeue progress while behind, so it
     requires messages in flight to trigger.
 
-``data_supervision_timeout``
+``mesh_supervision_timeout``
     Maximum gap between worker keepalives before the owner permanently
     fails the worker.
 
     - **Type**: ``str`` (duration format)
     - **Default**: ``"30s"``
-    - **Environment**: ``HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT``
+    - **Environment**: ``HYPERACTOR_MESH_SUPERVISION_TIMEOUT``
 
     Workers send keepalives every 5s. Independent of
     ``mesh_orphan_timeout``, which should be at least as long.

@@ -81,7 +81,7 @@ if TYPE_CHECKING:
             force_file_log: NotRequired[bool]
             prefix_with_rank: NotRequired[bool]
             actor_spawn_max_idle: NotRequired[str]
-            data_supervision_timeout: NotRequired[str]
+            mesh_supervision_timeout: NotRequired[str]
             proc_stop_max_idle: NotRequired[str]
             get_proc_state_max_idle: NotRequired[str]
             mesh_admin_addr: NotRequired[str]
@@ -149,7 +149,7 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
       spawned. A timeout fails the observer without stopping the remote actor;
       that observer retains the failure. For actor meshes, keep this plus the
       initial polling delay (2s) and worker keepalive interval (5s) below
-      data_supervision_timeout, with room for message delivery and scheduling.
+      mesh_supervision_timeout, with room for message delivery and scheduling.
     - ``actor_monitor_poll_interval``: Interval between an actor monitor's status
       polls (humantime, default 1s), read when the monitor is spawned.
       Larger values poll less frequently.
@@ -204,7 +204,7 @@ def configure(**kwargs: "ConfigureKwargsType") -> None:
     **Proc mesh timeouts**
 
     - ``actor_spawn_max_idle``: Maximum idle time while spawning actors (humantime).
-    - ``data_supervision_timeout``: Maximum gap between worker keepalives before notifying
+    - ``mesh_supervision_timeout``: Maximum gap between worker keepalives before notifying
       the owner of a permanent supervision failure (humantime, default 30s);
       workers send keepalives every 5s. See actor_monitor_request_timeout for the
       recommended ordering; scheduling delays can change the observed order. Independent of

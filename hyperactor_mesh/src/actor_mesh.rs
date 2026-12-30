@@ -1887,7 +1887,7 @@ mod tests {
 
         let config = hyperactor_config::global::lock();
         let _detection = config.override_key(
-            crate::proc_mesh::DATA_SUPERVISION_TIMEOUT,
+            crate::proc_mesh::MESH_SUPERVISION_TIMEOUT,
             Duration::from_secs(2),
         );
         let _proc_spawn = config.override_key(PROC_SPAWN_MAX_IDLE, Duration::from_secs(120));

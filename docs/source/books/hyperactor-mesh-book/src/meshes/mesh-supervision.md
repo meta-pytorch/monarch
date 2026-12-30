@@ -162,15 +162,15 @@ its environment variable.
 
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
-| `data_supervision_timeout` | `HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT` | 30s | Owner sees no worker keepalive (sent every 5s) for this long and permanently fails the worker. |
-| `mesh_orphan_timeout` | `HYPERACTOR_MESH_ORPHAN_TIMEOUT` | 60s | Worker sees no owner keepalive for this long and stops its orphaned actors. Set to at least `data_supervision_timeout` so a worker tolerates a frozen owner as long as the owner tolerates a frozen worker. |
+| `mesh_supervision_timeout` | `HYPERACTOR_MESH_SUPERVISION_TIMEOUT` | 30s | Owner sees no worker keepalive (sent every 5s) for this long and permanently fails the worker. |
+| `mesh_orphan_timeout` | `HYPERACTOR_MESH_ORPHAN_TIMEOUT` | 60s | Worker sees no owner keepalive for this long and stops its orphaned actors. Set to at least `mesh_supervision_timeout` so a worker tolerates a frozen owner as long as the owner tolerates a frozen worker. |
 
 ### Actor monitoring (direct, including `ActorMesh`)
 
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
 | `actor_monitor_poll_interval` | `HYPERACTOR_ACTOR_MONITOR_POLL_INTERVAL` | 1s | Interval between an `ActorMonitor`'s status polls. Larger values poll less frequently and delay failure detection. |
-| `actor_monitor_request_timeout` | `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT` | 20s | A status or delivery-progress request gets no reply in time (`StatusRequestTimedOut`). Keep this plus the 2s initial delay and 5s keepalive interval below `data_supervision_timeout`. |
+| `actor_monitor_request_timeout` | `HYPERACTOR_ACTOR_MONITOR_REQUEST_TIMEOUT` | 20s | A status or delivery-progress request gets no reply in time (`StatusRequestTimedOut`). Keep this plus the 2s initial delay and 5s keepalive interval below `mesh_supervision_timeout`. |
 | `actor_monitor_delivery_timeout` | `HYPERACTOR_ACTOR_MONITOR_DELIVERY_TIMEOUT` | 30s | Replies arrive but the actor makes no mailbox dequeue progress while behind (`DeliveryProgressStalled`). Only applies to delivery monitors from `ActorRef::monitor()` / endpoint `monitor()`; needs messages in flight to trigger. |
 
 For example, a proc that freezes its whole host for over 60 seconds trips
@@ -185,7 +185,7 @@ configure(
     actor_monitor_poll_interval="10s",
     actor_monitor_request_timeout="90s",
     actor_monitor_delivery_timeout="120s",
-    data_supervision_timeout="150s",
+    mesh_supervision_timeout="150s",
     mesh_orphan_timeout="150s",
 )
 ```

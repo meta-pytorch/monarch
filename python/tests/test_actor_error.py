@@ -1986,7 +1986,7 @@ async def test_pending_call_survives_transient_process_stall() -> None:
 @isolate_in_subprocess
 async def test_stop_proc_mesh_after_its_process_is_killed() -> None:
     """Stopping a proc mesh whose process was killed finishes promptly, well
-    within the data supervision timeout after which the owner learns of the
+    within the mesh supervision timeout after which the owner learns of the
     lost actor."""
     monarch.actor.unhandled_fault_hook = lambda failure: None
     proc = spawn_procs_on_this_host({"gpus": 1})
@@ -2913,7 +2913,7 @@ async def test_actor_mesh_supervision_owner_dead() -> None:
     """Tests what happens when the owner of an actor crashes ungracefully, and
     another proc has a ref to that actor. That actor should stop and the ref
     should get a supervision error"""
-    with configured(data_supervision_timeout="2s"):
+    with configured(mesh_supervision_timeout="2s"):
         monarch.actor.unhandled_fault_hook = lambda failure: None
         pm = spawn_procs_on_this_host({"gpus": 1})
         second_mesh = spawn_procs_on_this_host({"gpus": 1})
@@ -2925,7 +2925,7 @@ async def test_actor_mesh_supervision_owner_dead() -> None:
 
         # Crash the owner of the inner mesh. The client owns the wrapper mesh,
         # so it gets a supervision event, which the no-op fault hook ignores.
-        # As owner, the client notices the crash within data_supervision_timeout
+        # As owner, the client notices the crash within mesh_supervision_timeout
         # at the latest, hence the short override.
         with pytest.raises(SupervisionError):
             await wrapper_mesh.self_ungraceful_fail.call_one()
