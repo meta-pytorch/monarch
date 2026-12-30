@@ -2663,7 +2663,15 @@ class ActorMesh(MeshTrait, Generic[T]):
     # The fields `__init__` sets on every mesh. Like the class's own
     # attributes, they are names an endpoint can't use.
     _FIELDS: frozenset[str] = frozenset(
-        {"__name__", "_mesh_name", "_interface", "_inner", "_shape", "_proc_mesh"}
+        {
+            "__name__",
+            "_mesh_name",
+            "_interface",
+            "_inner",
+            "_shape",
+            "_proc_mesh",
+            "_owner_children",
+        }
     )
 
     def __init__(
@@ -2683,6 +2691,9 @@ class ActorMesh(MeshTrait, Generic[T]):
         self._inner: "ActorMeshProtocol" = inner
         self._shape = shape
         self._proc_mesh = proc_mesh
+        # The spawning instance's `_children`, which keeps this mesh alive
+        # until it is stopped.
+        self._owner_children: "Optional[List[ActorMesh[Any] | ProcMesh]]" = None
 
         for endpoint in interface.endpoints:
             setattr(
@@ -2771,7 +2782,15 @@ class ActorMesh(MeshTrait, Generic[T]):
         ``reason`` is included in the shutdown message sent to the actors.
         """
         instance = context().actor_instance._as_rust()
-        return Future._from_handle(self._inner.stop(instance, reason))
+        stopping = Future._from_handle(self._inner.stop(instance, reason))
+        # The accepted stop runs without this object, so the owner can let go.
+        owner, self._owner_children = self._owner_children, None
+        if owner is not None:
+            try:
+                owner.remove(self)
+            except ValueError:
+                pass
+        return stopping
 
     @property
     def _created(self) -> Future[None]:
@@ -2788,8 +2807,11 @@ class ActorMesh(MeshTrait, Generic[T]):
 
         For a pending slice, reading this property starts the work to create
         the native slice, even if the Future is never observed.
+
+        The Future fails if the mesh is stopping or stopped.
         """
-        return Future._from_handle(self._inner.initialized())
+        instance = context().actor_instance._as_rust()
+        return Future._from_handle(self._inner.initialized(instance))
 
     @property
     def _name(self) -> Future[str]:

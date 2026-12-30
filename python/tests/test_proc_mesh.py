@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import os
 import pathlib
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import warnings
+import weakref
 from contextlib import ExitStack
 from functools import partial
 from types import SimpleNamespace
@@ -825,6 +827,29 @@ def test_proc_mesh_spawn_single_actor() -> None:
         assert actor.get_value.call_one().get() == 42
         actor.set_value.call_one(43).get()
         assert actor.get_value.call_one().get() == 43
+
+
+@pytest.mark.timeout(60)
+@isolate_in_subprocess
+def test_stopped_actor_mesh_is_released() -> None:
+    with scoped_state(ProcessJob({"hosts": 1}), cached_path=None) as state:
+        proc_mesh = state.hosts.spawn_procs(name="test_proc")
+        kept = proc_mesh.spawn("kept", TestActor, 1)
+        stopped = proc_mesh.spawn("stopped", TestActor, 2)
+        assert stopped.get_value.call_one().get() == 2
+        children = context().actor_instance._children
+        assert children is not None
+        assert any(child is stopped for child in children)
+
+        stopped.stop().get(timeout=30)
+        released = weakref.ref(stopped)
+        del stopped
+        # The next spawn drops creation-finished meshes from the pending list.
+        proc_mesh.spawn("later", TestActor, 3)
+        gc.collect()
+        assert released() is None
+        assert any(child is kept for child in children)
+        assert kept.get_value.call_one().get() == 1
 
 
 @pytest.mark.timeout(60)

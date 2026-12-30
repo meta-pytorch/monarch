@@ -24,24 +24,16 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::OnceLock as OnceCell;
-use std::time::Duration;
 
-use futures::StreamExt as _;
-use futures::TryStreamExt as _;
-use futures::stream;
 use hyperactor::ActorAddr;
 use hyperactor::ActorLocal;
 use hyperactor::ActorRef;
 use hyperactor::AnyActorHandle;
-use hyperactor::Endpoint as _;
 use hyperactor::ProcAddr;
 use hyperactor::RemoteEndpoint as _;
 use hyperactor::RemoteHandles;
 use hyperactor::RemoteMessage;
 use hyperactor::RemoteSpawn;
-use hyperactor::StatusMessage;
-use hyperactor::actor::ActorStatus;
 use hyperactor::actor::Referable;
 use hyperactor::context;
 use hyperactor::mailbox::headers::TELEMETRY_CORRELATION_ID;
@@ -65,7 +57,6 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 use serde::Serializer;
-use tokio::sync::watch;
 
 use crate::Error;
 use crate::ValueMesh;
@@ -78,7 +69,6 @@ use crate::monitor::SharedMeshMonitor;
 use crate::monitor::monitored_actors;
 use crate::proc_mesh::actor_mesh_supervision;
 use crate::proc_mesh::telemetry_actor_mesh_id;
-use crate::resource;
 use crate::supervision::MeshFailure;
 
 /// An ActorMesh is a collection of ranked A-typed actors: the lifecycle owner
@@ -87,14 +77,13 @@ use crate::supervision::MeshFailure;
 ///
 /// The mesh is spawned through actor spawners (see [`ActorMeshRef::spawn`]).
 /// It is usable as soon as it is constructed: each proc queues messages for its actor until the actor
-/// starts. Clones share the stop fence, so [`ActorMesh::stop`] is one-shot
-/// across owner clones.
+/// starts. The mesh is the sole owner of its handles: [`ActorMesh::stop`]
+/// takes them, so a stopped mesh no longer keeps its supervisor proxies alive.
 pub struct ActorMesh<A: Referable> {
     current_ref: ActorMeshRef<A>,
+    /// Each rank's lifecycle handle, owned by this mesh alone; empty once
+    /// stopped.
     stop_handles: Vec<ActorMeshStopHandle>,
-    stop_requested: Arc<OnceCell<()>>,
-    /// Set once every rank has started; see [`ActorMesh::wait_started`].
-    started: Arc<OnceCell<()>>,
 }
 
 /// The local lifecycle handle for one spawner-backed rank.
@@ -154,8 +143,6 @@ impl<A: Referable> ActorMesh<A> {
         Ok(Self {
             current_ref,
             stop_handles,
-            stop_requested: Arc::new(OnceCell::new()),
-            started: Arc::new(OnceCell::new()),
         })
     }
 
@@ -164,14 +151,10 @@ impl<A: Referable> ActorMesh<A> {
     /// [`ActorMesh::wait_for_terminal`] to wait.
     ///
     /// A rank whose proxy has already exited, for example because its actor
-    /// failed, is skipped. The mesh is no longer usable once this returns. The
-    /// shared stop fence makes this one-shot across owner clones.
+    /// failed, is skipped. The mesh is no longer usable once this returns,
+    /// and a repeated stop does nothing.
     pub fn stop(&mut self, reason: String) {
-        if self.stop_requested.set(()).is_err() {
-            return;
-        }
         let stop_handles = std::mem::take(&mut self.stop_handles);
-        assert!(!stop_handles.is_empty(), "live actor mesh must own actors");
         stop_actor_handles(&stop_handles, &reason);
     }
 
@@ -191,56 +174,6 @@ impl<A: Referable> ActorMesh<A> {
                 tracing::warn!(actor_mesh = %self.current_ref.id(), %outcome, "could not confirm that an actor stopped");
             }
         }
-    }
-
-    /// Wait until every rank's actor has started, meaning its status is past
-    /// [`ActorStatus::Initializing`]. This does not mean the actor has handled
-    /// its first message, such as a Python actor's `__init__`.
-    ///
-    /// Each rank's proc is asked for the actor's status until it starts. The
-    /// wait fails if the actor, or the local supervisor proxy for its rank,
-    /// reaches a terminal status first, or if stop was requested before startup
-    /// was confirmed. Once startup is confirmed, later calls return immediately.
-    pub async fn wait_started(&self, cx: &impl context::Actor) -> crate::Result<()> {
-        if self.started.get().is_some() {
-            return Ok(());
-        }
-        if self.stop_requested.get().is_some() {
-            return Err(Error::ActorSpawnError {
-                statuses: (
-                    0..self.current_ref.region().num_ranks(),
-                    resource::Status::Stopping,
-                )
-                    .into(),
-            });
-        }
-        let waits: Vec<_> = self
-            .stop_handles
-            .iter()
-            .enumerate()
-            .map(|(rank, proxy)| {
-                let actor = self
-                    .current_ref
-                    .get(rank)
-                    .expect("actor mesh has one member per lifecycle handle")
-                    .actor_addr()
-                    .clone();
-                async move {
-                    wait_rank_started(cx, &actor, proxy)
-                        .await
-                        .map_err(|status| Error::ActorSpawnError {
-                            statuses: (rank, status).into(),
-                        })
-                }
-            })
-            .collect();
-        let num_waits = waits.len().max(1);
-        stream::iter(waits)
-            .buffer_unordered(num_waits)
-            .try_collect::<Vec<()>>()
-            .await?;
-        let _ = self.started.set(());
-        Ok(())
     }
 
     /// Return a ref to this mesh as an [`ActorMeshRef`].
@@ -263,65 +196,6 @@ impl<A: Referable> fmt::Debug for ActorMesh<A> {
     }
 }
 
-/// Wait until `actor` has started, or return the status that ended the wait.
-async fn wait_rank_started(
-    cx: &impl context::Actor,
-    actor: &ActorAddr,
-    proxy: &ActorMeshStopHandle,
-) -> Result<(), resource::Status> {
-    fn proxy_failure(
-        status: Result<watch::Ref<'_, ActorStatus>, watch::error::RecvError>,
-    ) -> resource::Status {
-        match status {
-            Ok(status) => resource::Status::Failed(format!("supervisor proxy: {}", *status)),
-            Err(_) => resource::Status::Failed("supervisor proxy gone".to_string()),
-        }
-    }
-
-    let mut proxy_status = proxy.status();
-    let mut delay = Duration::from_millis(10);
-    loop {
-        let (reply, receiver) = cx.mailbox().open_once_port::<Option<ActorStatus>>();
-        let mut reply_ref = reply.bind();
-        reply_ref.return_undeliverable(false);
-        let mut status_port = actor.status_port();
-        status_port.return_undeliverable(false);
-        status_port.post(
-            cx,
-            StatusMessage::GetStatus {
-                reply: reply_ref,
-                delivery: None,
-            },
-        );
-        let status = tokio::select! {
-            status = receiver.recv() => status.ok().flatten(),
-            status = proxy_status.wait_for(ActorStatus::is_terminal) => {
-                return Err(proxy_failure(status));
-            }
-        };
-        match status {
-            // The actor has not been created yet, or is still in `Actor::init`.
-            None
-            | Some(ActorStatus::Unknown | ActorStatus::Created | ActorStatus::Initializing) => {}
-            Some(
-                status @ (ActorStatus::Stopping(_)
-                | ActorStatus::Stopped(_)
-                | ActorStatus::Failed(_)),
-            ) => {
-                return Err(resource::Status::Failed(status.to_string()));
-            }
-            Some(_) => return Ok(()),
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(delay) => {}
-            status = proxy_status.wait_for(ActorStatus::is_terminal) => {
-                return Err(proxy_failure(status));
-            }
-        }
-        delay = (delay * 2).min(Duration::from_secs(1));
-    }
-}
-
 declare_attrs! {
     /// The id of the actor mesh an actor was spawned into. Actor meshes label
     /// their members' supervision events with it, so the owner can name the
@@ -340,17 +214,6 @@ impl<A: Referable> Deref for ActorMesh<A> {
 
     fn deref(&self) -> &Self::Target {
         &self.current_ref
-    }
-}
-
-impl<A: Referable> Clone for ActorMesh<A> {
-    fn clone(&self) -> Self {
-        Self {
-            current_ref: self.current_ref.clone(),
-            stop_handles: self.stop_handles.clone(),
-            stop_requested: Arc::clone(&self.stop_requested),
-            started: Arc::clone(&self.started),
-        }
     }
 }
 
@@ -715,6 +578,22 @@ impl<A: Referable> ActorMeshRef<A> {
             .expect("display names must share the monitored region")
     }
 
+    /// Wait until every actor in this mesh has started, meaning its status is
+    /// past [`ActorStatus::Initializing`]. This does not mean the actor has
+    /// handled its first message, such as a Python actor's `__init__`.
+    ///
+    /// Each rank's proc is asked for the actor's status until it starts. The
+    /// wait uses the actor mesh supervision timeout, as each rank's supervisor
+    /// does: an actor must exist within it, and its proc must answer each
+    /// request within it. The wait fails if an actor is stopping, stopped, or
+    /// failed, if it does not exist in time, or if its proc does not answer.
+    pub async fn wait_started(&self, cx: &impl context::Actor) -> crate::Result<()> {
+        let (liveness, _) = actor_mesh_supervision();
+        self.shared_monitor(cx)
+            .wait_all_started(cx, liveness.supervisor_timeout())
+            .await
+    }
+
     /// Wait for the next failure observed on this mesh by this context's
     /// shared monitor.
     pub async fn next_supervision_event(&self, cx: &impl context::Actor) -> MeshFailure {
@@ -1006,16 +885,11 @@ mod tests {
     use std::ops::Deref;
     use std::sync::Arc;
 
-    use async_trait::async_trait;
     use hyperactor::ActorAddr;
     use hyperactor::ActorRef;
     use hyperactor::Endpoint as _;
-    use hyperactor::Gateway;
     use hyperactor::Proc;
     use hyperactor::ProcAddr;
-    use hyperactor::ProcId;
-    use hyperactor::StatusMessage;
-    use hyperactor::Uid;
     use hyperactor::actor::ActorErrorKind;
     use hyperactor::actor::ActorStatus;
     use hyperactor::channel::ChannelAddr;
@@ -1023,11 +897,6 @@ mod tests {
     use hyperactor::context::Mailbox as _;
     use hyperactor::id::Label;
     use hyperactor::mailbox;
-    use hyperactor::mailbox::BoxedMailboxSender;
-    use hyperactor::mailbox::MailboxSender;
-    use hyperactor::mailbox::MessageEnvelope;
-    use hyperactor::mailbox::PortHandle;
-    use hyperactor::mailbox::Undeliverable;
     use hyperactor::supervision::ActorSupervisionEvent;
     use hyperactor::supervision::SupervisionObservation;
     use hyperactor_cast::TilingPolicy;
@@ -1044,7 +913,6 @@ mod tests {
     use ndslice::view::RankedSliceable;
     use timed_test::assert_no_process_leak;
     use timed_test::async_timed_test;
-    use tokio::sync::mpsc;
     use tokio::time::Duration;
 
     use super::ActorMesh;
@@ -1062,70 +930,6 @@ mod tests {
     use crate::supervision::typed_proc_failure;
     use crate::testactor;
     use crate::testing;
-
-    struct SilentPeer(mpsc::UnboundedSender<MessageEnvelope>);
-
-    #[async_trait]
-    impl MailboxSender for SilentPeer {
-        fn post_unchecked(
-            &self,
-            envelope: MessageEnvelope,
-            _return_handle: PortHandle<Undeliverable<MessageEnvelope>>,
-        ) {
-            self.0.send(envelope).unwrap();
-        }
-    }
-
-    #[async_timed_test(timeout_secs = 30)]
-    async fn test_wait_rank_started_ends_on_supervisor_failure() {
-        let gateway = Gateway::isolated();
-        let proc = Proc::builder()
-            .shared_gateway(gateway.clone())
-            .build()
-            .unwrap();
-        let client = proc.client("client");
-        let peer_uid = Uid::anonymous();
-        let (requests, mut received) = mpsc::unbounded_channel();
-        let _peer = gateway.attach_peer(
-            peer_uid.clone(),
-            BoxedMailboxSender::new(SilentPeer(requests)),
-        );
-        let actor = ProcAddr::new(
-            ProcId::anonymous(),
-            gateway.default_location().append_via(peer_uid),
-        )
-        .actor_addr("uncreated");
-        let proxy = client
-            .spawn_with_label("proxy", testactor::TestActor)
-            .into_any();
-        let mut wait = std::pin::pin!(super::wait_rank_started(&client, &actor, &proxy));
-        let request = tokio::select! {
-            result = &mut wait => panic!("a live silent proc ended the startup wait: {result:?}"),
-            request = received.recv() => request.unwrap(),
-        };
-        assert!(matches!(
-            request.deserialized::<StatusMessage>().unwrap(),
-            StatusMessage::GetStatus { .. }
-        ));
-        assert!(
-            tokio::time::timeout(Duration::from_millis(1200), &mut wait)
-                .await
-                .is_err(),
-            "silence must not end the startup wait"
-        );
-        assert!(
-            received.try_recv().is_err(),
-            "the pending query is not retried"
-        );
-
-        proxy.stop("lost remote actor").unwrap();
-        let status = tokio::time::timeout(Duration::from_secs(5), wait)
-            .await
-            .expect("the local supervisor should end the startup wait")
-            .expect_err("a stopped supervisor cannot start its actor");
-        assert!(status.to_string().contains("supervisor proxy"));
-        assert!(status.to_string().contains("lost remote actor"));
-    }
 
     #[test]
     fn cast_node_mesh_preserves_shape_and_removes_terminal_nodes() {
@@ -1262,14 +1066,22 @@ mod tests {
             .await
             .expect("spawned mesh should start");
 
-        let clone = actors.clone();
         actors.stop("test complete".to_string());
         actors.wait_for_terminal(&client).await;
-        for mesh in [&actors, &clone, &actors.clone()] {
-            mesh.wait_started(&client)
-                .await
-                .expect("confirmed startup should remain successful after stop");
-        }
+        let error = actors
+            .wait_started(&client)
+            .await
+            .expect_err("a stopped mesh cannot start, even after startup was confirmed");
+        let crate::Error::ActorSpawnError { statuses } = error else {
+            panic!("expected startup failure, got {error}");
+        };
+        assert_eq!(
+            statuses,
+            (0..1, resource::Status::Stopped).into(),
+            "startup failure should identify the stopped rank"
+        );
+        // A repeated stop does nothing.
+        actors.stop("test complete".to_string());
         actor_spawner
             .drain_and_stop("test complete")
             .expect("actor spawner should accept stop");
@@ -1297,25 +1109,22 @@ mod tests {
             .expect("spawner mesh should spawn an actor mesh");
         let release = entering.recv().await.expect("actor should enter init");
 
-        let clone = actors.clone();
         actors.stop("test complete".to_string());
-        for mesh in [&actors, &clone, &actors.clone()] {
-            let error = mesh
-                .wait_started(&client)
-                .await
-                .expect_err("stopping before init completes must fail startup for every clone");
-            let crate::Error::ActorSpawnError { statuses } = error else {
-                panic!("expected startup failure, got {error}");
-            };
-            assert_eq!(
-                statuses,
-                (0..1, resource::Status::Stopping).into(),
-                "startup failure should identify the stopped rank"
-            );
-        }
-
+        assert!(actors.stop_handles.is_empty(), "stop releases the handles");
         release.post(&client, ());
         actors.wait_for_terminal(&client).await;
+        let error = actors
+            .wait_started(&client)
+            .await
+            .expect_err("stopping before init completes must fail startup");
+        let crate::Error::ActorSpawnError { statuses } = error else {
+            panic!("expected startup failure, got {error}");
+        };
+        assert_eq!(
+            statuses,
+            (0..1, resource::Status::Stopped).into(),
+            "startup failure should identify the stopped rank"
+        );
         actor_spawner
             .drain_and_stop("test complete")
             .expect("actor spawner should accept stop");
@@ -1674,6 +1483,53 @@ mod tests {
                 testactor::assert_casting_correctness(&host1_gpu1.clone(), instance, None).await;
             }
         }
+
+        let _ = hm.shutdown(instance).await;
+    }
+
+    #[async_timed_test(timeout_secs = 120)]
+    #[cfg(fbcode_build)]
+    async fn test_actor_mesh_releases_handles_on_stop_and_monitor_on_drop() {
+        let instance = testing::instance();
+        // This owner runs no message loop, so any event about the stopped
+        // actors stays queued instead of failing the test root.
+        let owner = instance
+            .proc()
+            .actor_instance::<testing::TestRootClient>("release_owner")
+            .expect("create owner instance");
+        let owner = &owner.instance;
+        let mut hm = testing::host_mesh(1).await;
+        let pm: ProcMesh = hm
+            .spawn(instance, "release_on_stop", extent!(gpus = 2), None, None)
+            .await
+            .unwrap();
+        let mut mesh: ActorMesh<testactor::TestActor> = pm.spawn(owner, "released", &()).unwrap();
+        let mesh_ref = mesh.actor_mesh_ref();
+
+        mesh.stop("test stop".to_string());
+        assert!(mesh.stop_handles.is_empty(), "stop releases the handles");
+        mesh.wait_for_terminal(owner).await;
+        let error = mesh
+            .wait_started(owner)
+            .await
+            .expect_err("a stopped mesh cannot start");
+        assert!(
+            matches!(error, crate::Error::ActorSpawnError { .. }),
+            "unexpected error: {error}"
+        );
+
+        let monitor = Arc::downgrade(&mesh_ref.shared_monitor(owner));
+        assert!(
+            monitor.upgrade().is_some(),
+            "the owner's ref keeps its monitor after the stop"
+        );
+        drop(mesh);
+        mesh_ref.next_supervision_event(owner).await;
+        drop(mesh_ref);
+        assert!(
+            monitor.upgrade().is_none(),
+            "dropping the owner and its last ref releases their shared monitor"
+        );
 
         let _ = hm.shutdown(instance).await;
     }

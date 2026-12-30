@@ -2972,7 +2972,9 @@ async def test_run_forever_on_init():
 def test_raw_actor_mesh_pickle_blocks_on_proc_mesh_init() -> None:
     proc_mesh = this_host().spawn_procs(name="test_proc")
     actor_mesh = proc_mesh.spawn("test", Hello)
-    cast(ActorMesh, actor_mesh)._inner.initialized().get(timeout=30)
+    cast(ActorMesh, actor_mesh)._inner.initialized(
+        context().actor_instance._as_rust()
+    ).get(timeout=30)
     hy_proc_mesh = proc_mesh._proc_mesh.get(timeout=30)
     # Only the parent proc mesh is pending. Actor initialization has finished,
     # so its waiter cannot be mistaken for the pickle's native get() below.

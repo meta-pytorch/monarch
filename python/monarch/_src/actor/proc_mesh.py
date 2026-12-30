@@ -542,7 +542,14 @@ class ProcMesh(MeshTrait):
         )
 
         mesh = ActorMesh(interface, name, actor_mesh, self._region.as_shape(), self)
-        self._pending_actor_spawns.append(mesh)
+        pending = self._pending_actor_spawns
+        # Remove one at a time so a spawn appended concurrently is kept.
+        for created in [m for m in pending if m._inner._is_created()]:
+            try:
+                pending.remove(created)
+            except ValueError:
+                pass
+        pending.append(mesh)
 
         # We don't start the supervision polling loop until the first call to
         # supervision_event, which needs an Instance. Initialize here so events
@@ -552,6 +559,7 @@ class ProcMesh(MeshTrait):
         )
 
         instance._add_child(mesh)
+        mesh._owner_children = instance._children
         return cast(TActor, mesh)
 
     @property
