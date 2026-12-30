@@ -25,7 +25,7 @@ serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 smallvec = { version = "1.16.7", features = ["const_generics", "impl_bincode", "serde", "specialization", "union", "write"] }
 smallvec_v2 = { package = "smallvec", version = "2.0.0", features = ["serde", "std"] }
-tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
+tokio = { version = "1.55.1", features = ["full", "test-util", "tracing"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 tracing-appender = "0.2.6"
 tracing-core = { version = "0.1.37", features = ["valuable"] }
