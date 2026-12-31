@@ -5044,9 +5044,9 @@ dependencies = [
 
 [[package]]
 name = "libsql-hrana"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ceb7fa4a6b75b9eeffe2a375bde04ee8f48910d135a83ffd4191ddfd346c25c"
+checksum = "45ae8f473636e34c6926ef3f18160820cfeb66f365a30648265e26993169ee64"
 dependencies = [
  "base64 0.21.7",
  "bytes",
