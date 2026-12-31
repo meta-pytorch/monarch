@@ -101,7 +101,11 @@ from monarch._src.actor.python_extension_methods import rust_struct
 from monarch._src.actor.returns_future import returns_future
 from monarch._src.actor.shape import MeshTrait, NDSlice
 from monarch._src.actor.sync_state import fake_sync_state
-from monarch._src.actor.telemetry import METER, span_with_correlation_id
+from monarch._src.actor.telemetry import (
+    METER,
+    span_with_correlation_id,
+    TracingForwarder,
+)
 from monarch._src.actor.tensor_engine_shim import actor_rref, create_actor_message_kind
 from opentelemetry.metrics import Counter
 from typing_extensions import Self
@@ -491,13 +495,14 @@ def _init_context_log_handler() -> None:
     af: _ActorFilter = _ActorFilter()
     logger = logging.getLogger()
     for handler in logger.handlers:
-        handler.addFilter(af)
+        if not isinstance(handler, TracingForwarder):
+            handler.addFilter(af)
 
     _original_addHandler: Any = logging.Logger.addHandler
 
     def _patched_addHandler(self: logging.Logger, hdlr: logging.Handler) -> None:
         _original_addHandler(self, hdlr)
-        if af not in hdlr.filters:
+        if not isinstance(hdlr, TracingForwarder) and af not in hdlr.filters:
             hdlr.addFilter(af)
 
     logging.Logger.addHandler = _patched_addHandler
