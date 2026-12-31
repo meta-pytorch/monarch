@@ -71,8 +71,9 @@ native search results, and the `SelfPlayEngine` Python class, a thin wrapper of
 `mcts_engine::SelfPlayEngine`. A game supplies only a `SelfPlayGame`, so every
 game gets self-play recovery.
 
-Python callers use `MCTSConfig`, the opaque `Predictor` type, `SearchResult`,
-`SelfPlayEngine`, `SelfPlaySnapshot`, `SearchTree`, and completed-game types.
+Python callers use `MCTSConfig`, the opaque `Predictor` type, `SelfPlayEngine`,
+`SelfPlaySnapshot`, and completed-game types. Search trees come straight from
+each game's extension.
 
 ### `networks/`: policy-value models
 

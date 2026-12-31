@@ -6,19 +6,21 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! PyO3 support shared by the game extension modules: search re-exports,
-//! buffer and policy parsing, and the self-play engine's Python class.
+//! The Python side of search and self-play, shared by the game extension modules.
+//!
+//! It holds only what needs PyO3: the self-play engine's Python class, its settings, results
+//! and errors, and access to predictor output. Take everything else from `mcts` and
+//! `mcts_engine` directly.
 //!
 //! - `engine`: the `SelfPlayEngine` Python class every game returns, which wraps
 //!   `mcts_engine::SelfPlayEngine`.
 //! - `error`: the engine's errors and their Python exceptions.
+//! - `search`: `GameTree`, the part that every game's Python search class has in common.
 
-use std::num::NonZeroUsize;
 use std::time::Duration;
 use std::time::Instant;
 
-pub use mcts::*;
-pub use mcts_engine::*;
+use mcts::SearchLimit;
 use pyo3::buffer::Element;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
@@ -26,10 +28,13 @@ use pyo3::prelude::*;
 
 mod engine;
 mod error;
+mod search;
 
 pub use engine::MctsConfig;
 pub use engine::SelfPlayEngine;
 pub use error::Error;
+pub use search::GameTree;
+pub use search::Predict;
 
 /// Borrow a predictor output buffer as a slice without copying.
 ///
@@ -69,12 +74,6 @@ pub unsafe fn buffer_as_slice<'a, T: Element>(
     Ok(unsafe { std::slice::from_raw_parts(buffer.buf_ptr() as *const T, expected_values) })
 }
 
-/// Return `value` as a `NonZeroUsize`, or an error naming `name`, raised as `ValueError`, when it is zero.
-pub fn positive(name: &str, value: usize) -> Result<NonZeroUsize, Error> {
-    NonZeroUsize::new(value)
-        .ok_or_else(|| Error::InvalidArgument(format!("{name} must be positive")))
-}
-
 /// Return a deadline `move_time_ms` from now; reject zero or overflowing budgets.
 pub fn move_time_limit(move_time_ms: u64) -> PyResult<SearchLimit> {
     if move_time_ms == 0 {
@@ -87,32 +86,26 @@ pub fn move_time_limit(move_time_ms: u64) -> PyResult<SearchLimit> {
         .ok_or_else(|| PyValueError::new_err("move_time_ms is too large"))
 }
 
-/// One root search with its measured wall time and predictor work.
+/// What one search chose, and how much it searched.
 #[pyclass(frozen, get_all)]
 pub struct SearchOutcome {
+    /// The chosen move, which is not played yet.
     action: usize,
-    policy_target: Vec<f32>,
-    visit_counts: Vec<u32>,
+    /// How good the position looks to the player to move, from -1 to 1.
     root_value: f32,
+    /// Visits in this search. Visits kept from earlier searches do not count.
     visits_completed: usize,
+    /// How long the search took, in seconds.
     elapsed_s: f64,
-    inference_batches: usize,
-    inference_items: usize,
-    max_inference_batch_size: usize,
 }
 
 impl From<mcts::SearchOutcome> for SearchOutcome {
     fn from(search: mcts::SearchOutcome) -> Self {
         Self {
             action: search.summary.action,
-            policy_target: search.summary.policy_target,
-            visit_counts: search.summary.visit_counts,
             root_value: search.summary.root_value,
             visits_completed: search.visits_completed,
             elapsed_s: search.elapsed.as_secs_f64(),
-            inference_batches: search.inference_batches,
-            inference_items: search.inference_items,
-            max_inference_batch_size: search.max_inference_batch_size,
         }
     }
 }

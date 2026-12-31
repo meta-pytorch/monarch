@@ -12,11 +12,9 @@ from .engine import (
     MCTSBatchStats,
     MCTSConfig,
     Predictor,
-    SearchResult,
     SelfPlayEngine,
     SelfPlaySnapshot,
 )
-from .search_tree import SearchOutcome, SearchTree
 
 __all__ = [
     "CompletedSelfPlayBatch",
@@ -24,9 +22,6 @@ __all__ = [
     "MCTSBatchStats",
     "MCTSConfig",
     "Predictor",
-    "SearchOutcome",
-    "SearchResult",
-    "SearchTree",
     "SelfPlayEngine",
     "SelfPlaySnapshot",
 ]
