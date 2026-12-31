@@ -449,7 +449,7 @@ impl LocalMemoryInner {
 ///
 /// All three access methods are `unsafe`: the [`Keepalive`] only
 /// guarantees the allocation stays mapped, not that this handle has
-/// unique ownership. The internal [`AccessLock`] coordinates concurrent
+/// unique ownership. The internal `AccessLock` coordinates concurrent
 /// callers that share the same clone of this handle (readers run in
 /// parallel, exclusive writers run alone, disjoint writers run in
 /// parallel with one another but exclude readers and exclusive
@@ -619,7 +619,7 @@ impl KeepaliveLocalMemory {
     /// into `dst`.
     ///
     /// Mutually exclusive with both `write_at` and `write_at_disjoint`
-    /// *across clones of this handle*: the [`AccessLock`] guarantees a
+    /// *across clones of this handle*: the `AccessLock` guarantees a
     /// reader and any writer (exclusive or disjoint) that share the
     /// same lock never observe each other's partial state. Multiple
     /// concurrent `read_at` calls on shared clones are permitted and
@@ -630,7 +630,7 @@ impl KeepaliveLocalMemory {
     /// The [`Keepalive`] guarantees the allocation stays mapped, but it
     /// does *not* imply unique ownership: another component may hold its
     /// own view of the same allocation and read or write it concurrently
-    /// outside this handle's [`AccessLock`]. The caller must ensure that
+    /// outside this handle's `AccessLock`. The caller must ensure that
     /// no such external access produces a torn read of
     /// `offset..offset + dst.len()` for the duration of this call.
     pub unsafe fn read_at(&self, offset: usize, dst: &mut [u8]) -> Result<(), anyhow::Error> {
@@ -655,7 +655,7 @@ impl KeepaliveLocalMemory {
     /// at `offset`.
     ///
     /// Mutually exclusive with every other read and write against this
-    /// region *across clones of this handle*: the [`AccessLock`] blocks
+    /// region *across clones of this handle*: the `AccessLock` blocks
     /// concurrent readers and writers that share the same lock. Use
     /// [`KeepaliveLocalMemory::write_at_disjoint`] when multiple writers
     /// can be proven to target disjoint byte ranges.
@@ -686,7 +686,7 @@ impl KeepaliveLocalMemory {
     /// Like [`KeepaliveLocalMemory::write_at`], but allows other
     /// concurrent `write_at_disjoint` calls (across clones of this
     /// handle) to proceed in parallel. Still mutually exclusive with
-    /// `read_at` and `write_at` through the [`AccessLock`].
+    /// `read_at` and `write_at` through the `AccessLock`.
     ///
     /// # Safety
     ///
@@ -716,7 +716,7 @@ impl KeepaliveLocalMemory {
     }
 
     /// Pair off a [`WeakLocalMemory`] that shares this handle's
-    /// [`LocalMemoryInner`] (and therefore the same registrations and
+    /// `LocalMemoryInner` (and therefore the same registrations and
     /// access lock). Returns `None` when the underlying [`Keepalive`]
     /// does not provide a weak form.
     pub fn downgrade(&self) -> Option<WeakLocalMemory> {
@@ -730,7 +730,7 @@ impl KeepaliveLocalMemory {
 
 /// Non-pinning counterpart of [`KeepaliveLocalMemory`].
 ///
-/// Holds the shared [`LocalMemoryInner`] (so a re-promoted strong
+/// Holds the shared `LocalMemoryInner` (so a re-promoted strong
 /// handle sees the same registrations and access lock) plus a
 /// [`WeakKeepalive`] that can be upgraded to a fresh
 /// [`Arc<dyn Keepalive>`] as long as the referent is still alive.
@@ -752,7 +752,7 @@ impl WeakLocalMemory {
     }
 
     /// Materialize a strong [`KeepaliveLocalMemory`] sharing this
-    /// handle's [`LocalMemoryInner`]. Returns `None` if the
+    /// handle's `LocalMemoryInner`. Returns `None` if the
     /// referent has gone away **or** if its currently-computed
     /// `(addr, size)` no longer matches the values stored on this
     /// handle — the latter guarding against the live referent

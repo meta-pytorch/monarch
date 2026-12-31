@@ -1,4 +1,4 @@
-##  §1 Proc and Instance (start from a Proc you control)
+#  §1 Proc and Instance (start from a Proc you control)
 
 We begin in a process that can already run hyperactor code and create an instance:
 
@@ -10,7 +10,7 @@ let (instance, _handle) = proc.client("client").unwrap();
 
 This gives us a proc + mailbox we can use to tell the mesh to do things. That's two separate things happening, so let's spell them out.
 
-### 1.1 What `Proc::direct(...)` actually does
+## 1.1 What `Proc::direct(...)` actually does
 
 `Proc::direct(...)` is the "stand up a proc right here and make it reachable on this channel address" helper.
 

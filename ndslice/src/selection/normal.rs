@@ -108,7 +108,8 @@ impl NormalizedSelection {
 ///
 /// Implementors define a transformation step applied after children
 /// have been rewritten. These rules are composed into normalization
-/// passes (see [`normalize`]) to simplify or canonicalize selection
+/// passes (see [`normalize`](crate::selection::normalize)) to
+/// simplify or canonicalize selection
 /// expressions.
 ///
 /// This trait forms the basis for extensible normalization. Future

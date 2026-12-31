@@ -18,11 +18,11 @@ use anyhow::Result;
 use tracing_core::LevelFilter;
 use tracing_subscriber::filter::Targets;
 
+use super::SpanFields;
 use crate::config::MONARCH_FILE_LOG_LEVEL;
 use crate::trace_dispatcher::FieldValue;
 use crate::trace_dispatcher::TraceEvent;
 use crate::trace_dispatcher::TraceEventSink;
-use crate::trace_dispatcher::TraceFields;
 use crate::trace_dispatcher::get_field;
 
 const MAX_LINE_SIZE: usize = 65536;
@@ -99,7 +99,7 @@ pub struct GlogSink {
     writer: Box<dyn Write + Send>,
     prefix: Option<String>,
     /// Track active spans by ID with (name, fields, parent_id) to show span context in event logs
-    active_spans: HashMap<u64, (String, TraceFields, Option<u64>)>,
+    active_spans: HashMap<u64, (String, SpanFields, Option<u64>)>,
     targets: Targets,
     /// Reusable buffer for formatting log lines to ensure atomic writes.
     /// We build the entire line in this buffer, then write it atomically to avoid
@@ -285,8 +285,14 @@ impl TraceEventSink for GlogSink {
                 parent_id,
                 ..
             } => {
-                self.active_spans
-                    .insert(*id, (name.to_string(), fields.clone(), *parent_id));
+                self.active_spans.insert(
+                    *id,
+                    (
+                        name.to_string(),
+                        fields.iter().cloned().collect(),
+                        *parent_id,
+                    ),
+                );
             }
             TraceEvent::SpanClose { id, .. } => {
                 self.active_spans.remove(id);
@@ -315,7 +321,35 @@ impl TraceEventSink for GlogSink {
 
 #[cfg(test)]
 mod test {
+    use std::time::UNIX_EPOCH;
+
     use super::*;
+
+    #[test]
+    fn span_subject_is_preserved_when_fields_spill() {
+        let mut sink = GlogSink::new(Box::new(std::io::sink()), None, "info");
+        let mut fields = (0..5)
+            .map(|value| ("extra", FieldValue::U64(value)))
+            .collect::<crate::trace_dispatcher::TraceFields>();
+        fields.push((crate::SUBJECT_KEY, FieldValue::Str("<actor test>".into())));
+        sink.consume(&TraceEvent::NewSpan {
+            id: 1,
+            name: "outer",
+            target: module_path!(),
+            level: tracing::Level::INFO,
+            fields,
+            timestamp: UNIX_EPOCH,
+            parent_id: None,
+            thread_name: "test",
+            file: None,
+            line: None,
+            scope: Default::default(),
+        })
+        .unwrap();
+
+        sink.write_span_context(1).unwrap();
+        assert_eq!(sink.line_buffer.as_bytes(), b"<actor test> ");
+    }
 
     #[test]
     fn forwarded_python_logs_stay_out_of_the_monarch_log() {

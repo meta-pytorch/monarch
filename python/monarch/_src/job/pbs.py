@@ -37,11 +37,13 @@ class PBSJob(JobTrait):
     A job scheduler that uses PBS command line tools to schedule jobs.
 
     This implementation:
+
     1. Uses qsub to submit a PBS job that starts monarch workers with mpiexec
     2. Queries job status with qstat to get allocated hostnames
     3. Uses the hostnames to connect to the started workers
 
     Two launch modes are supported:
+
     - External controller (default): ``apply()`` submits the workers; a separate
       controller process gets their host meshes with ``state()``.
     - Batch (``apply(client_script=...)``): one allocation runs both the workers

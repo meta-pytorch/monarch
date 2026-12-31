@@ -119,7 +119,7 @@ declare_attrs! {
     /// Maximum wait for an actor monitor's status or delivery-progress reply.
     /// Read when the monitor is spawned. A timeout fails the observer; it does
     /// not stop the monitored actor unless the monitor is used as a supervisor.
-    /// For data meshes, keep this below `DATA_SUPERVISION_TIMEOUT`, allowing
+    /// For actor meshes, keep this below `DATA_SUPERVISION_TIMEOUT`, allowing
     /// for the monitor's initial delay (2s), worker keepalive interval (5s),
     /// and message delivery before the owner permanently fails the worker.
     @meta(CONFIG = ConfigAttr::new(

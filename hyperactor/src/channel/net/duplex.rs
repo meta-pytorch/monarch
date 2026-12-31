@@ -85,7 +85,7 @@ impl<In: RemoteMessage, Out: RemoteMessage> DuplexServer<In, Out> {
     /// Signal the duplex server to stop accepting new connections and
     /// tear down its listener. Returns immediately; await
     /// [`join`](Self::join) to confirm shutdown has completed. Forwards
-    /// to the underlying [`ServerHandle::stop`]; `join` also stops the
+    /// to the underlying `ServerHandle::stop`; `join` also stops the
     /// handle, so an explicit `stop` is only needed to signal teardown
     /// without (yet) awaiting it.
     pub fn stop(&self, reason: &str) {
@@ -94,7 +94,7 @@ impl<In: RemoteMessage, Out: RemoteMessage> DuplexServer<In, Out> {
 
     /// Gracefully shut down the duplex server. Cancels the listener
     /// and awaits its task; structured concurrency in
-    /// [`dispatch_duplex_stream`] guarantees every in-flight session
+    /// `dispatch_duplex_stream` guarantees every in-flight session
     /// has finished its terminal cleanup (final ack flush + `Closed`
     /// emit) before this returns.
     pub async fn join(mut self) {
@@ -192,7 +192,7 @@ impl<Out: RemoteMessage, In: RemoteMessage> DuplexClient<Out, In> {
     /// observes in its `select!`s) and awaits the spawned task. On
     /// return, the task has finished its terminal cleanup (final
     /// ack flush on `ACCEPTOR_TO_INITIATOR`) and dropped its
-    /// [`inbound_tx`](super::session) / outbound receiver halves —
+    /// `inbound_tx` / outbound receiver halves —
     /// so any in-progress [`DuplexRx::recv`](super::Rx::recv) on
     /// the receiver half resolves with [`ChannelError::Closed`].
     pub async fn join(self) {
@@ -872,8 +872,8 @@ pub(crate) fn spawn<Out: RemoteMessage, In: RemoteMessage>(
 /// Connect to a duplex server. Returns a [`DuplexClient`] wrapping
 /// the send/recv halves and the spawned recv/send task; callers use
 /// [`DuplexClient::tx`] / [`DuplexClient::take_rx`] to extract the
-/// halves and [`DuplexClient::stop`] followed by [`DuplexClient::join`]
-/// to deterministically shut the session down.
+/// halves and [`DuplexClient::join`] to deterministically shut the
+/// session down.
 pub fn dial<Out: RemoteMessage, In: RemoteMessage>(
     addr: ChannelAddr,
 ) -> Result<DuplexClient<Out, In>, ClientError> {

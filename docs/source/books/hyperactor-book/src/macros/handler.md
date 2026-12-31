@@ -2,7 +2,7 @@
 
 The `#[derive(Handler)]` macro generates the infrastructure for sending and receiving typed messages in hyperactor. This can be applied to an enum or a struct. Structs can be generic and non-generic.
 
-### For an Enum:
+## For an Enum:
 When applied to an enum like this
 ```rust
 #[derive(Handler)]
@@ -18,7 +18,7 @@ enum ShoppingList {
 ```
 ... it generates **two key things**:
 
-#### 1. `ShoppingListHandler` trait
+### 1. `ShoppingListHandler` trait
 This trait defines a method for each variant, and a `handle` method to route incoming messages:
 ```rust
 use async_trait::async_trait;
@@ -57,7 +57,7 @@ Note:
   - `Add` and `Remove` are **oneway**: no reply port
   - `Exists` and `List` are **call-style**: they take a `#[reply] OncePortRef<T>` and expect a response to be sent back.
 
-#### 2. `ShoppingListClient` trait
+### 2. `ShoppingListClient` trait
 
 Alongside the handler, the `#[derive(Handler)]` macro also generates a client-side trait named `ShoppingListClient`. This trait provides a convenient and type-safe interface for sending messages to an actor.
 
@@ -76,7 +76,7 @@ pub trait ShoppingListClient: Send + Sync {
 }
 ```
 
-### For a struct
+## For a struct
 Supports both generic and non-generic structs. Generic structs must implement the trait bounds `Serialize`, `Deserialize`, `Send`, `Sync`, `Debug`, and `Named`. This is automatically enforced by the macro.
 When applied to a struct like this
 ```rust
@@ -90,7 +90,7 @@ struct GetItemCount<C> {
 
 ... it generates:
 
-#### 1. `GetItemCountHandler` trait
+### 1. `GetItemCountHandler` trait
 ```rust
 use async_trait::async_trait;
 use hyperactor::anyhow::Error;
@@ -126,7 +126,7 @@ pub trait GetItemCountHandler<
 }
 ```
 
-#### 2. `GetItemCountClient` trait
+### 2. `GetItemCountClient` trait
 ```rust
 #[async_trait]
 pub trait GetItemCountClient: Send + Sync {
@@ -139,10 +139,10 @@ pub trait GetItemCountClient: Send + Sync {
 ```
 
 
-#### Capability Parameter
+### Capability Parameter
 The `cx` parameter provides the actor context required to send messages and open ports. In typical usage, `cx` is a `Mailbox` or other type implementing the `Actor` trait.
 
-#### Example Usage
+### Example Usage
 ```rust
 let actor = hyperactor::spawn_with_label("shopping", ShoppingListActor::default())?;
 let client = hyperactor::client("client");
@@ -156,7 +156,7 @@ println!("got milk? {found}");
 ```
 Here, actor is an `ActorHandle<ShoppingListActor>` that implements `ShoppingListClient`, and `client` provides the necessary caller capabilities.
 
-#### `#[reply]`
+### `#[reply]`
 `#[reply]` can take any of the four types:
 - `OncePortRef<T>`
 - `OncePortHandle<T>`

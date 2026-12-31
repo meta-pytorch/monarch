@@ -25,7 +25,8 @@ use crate::shape;
 /// `all(range(0..4, true_()))`, which mirror the Rust-based DSL used
 /// to construct `Selection` values programmatically.
 ///
-/// Internally used by [`Selection::fmt`] to support human-readable
+/// Internally used by [`Selection::fmt`](std::fmt::Display::fmt)
+/// to support human-readable
 /// display of selection expressions in their canonical constructor
 /// form.
 ///
@@ -109,7 +110,7 @@ pub fn pretty(selection: &Selection) -> SelectionPretty {
 /// This type implements [`SelectionSYM`] and emits selection
 /// expressions using the same textual format accepted by both:
 ///
-/// - The [`sel!`] macro (defined in the `hypermesh_macros` crate)
+/// - The `sel!` macro (defined in the `hypermesh_macros` crate)
 /// - The string-based [`parse`](crate::selection::parse::parse)
 ///   function
 ///
@@ -122,7 +123,8 @@ pub fn pretty(selection: &Selection) -> SelectionPretty {
 ///   — intersection of two 3D expressions; simplifies to just `0, (0
 ///     | 2), *` since the second operand is a superset
 ///
-/// Used internally by the [`compact`] helper and [`Selection::fmt`]
+/// Used internally by the [`compact`] helper and
+/// [`Selection::fmt`](std::fmt::Display::fmt)
 /// to produce concise, user-facing representations of selection
 /// expressions.
 ///

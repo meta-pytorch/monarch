@@ -72,7 +72,7 @@ from monarch._src.job.process import ProcessJob
 from monarch._src.job.service_identity import new_service_proc_id, service_proc_addr
 from monarch._src.job.telemetry_actor import TelemetryActor
 from monarch.actor import MeshFailure
-from monarch.config import configured, parametrize_config
+from monarch.config import configured
 from monarch.distributed_telemetry.engine import QueryEngine
 from rdma_test_utils import requires_native_rdma
 from scoped_state import scoped_state
@@ -210,13 +210,13 @@ class HostFailureOwner(Actor):
 @pytest.mark.skipif(sys.platform != "linux", reason="uses Linux process sessions")
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("mode", ["proc", "host", "shutdown"])
-@parametrize_config(use_direct_spawn={False})
 @isolate_in_subprocess(env={"HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY": "100ms"})
 def test_host_loss_reaches_owner(mode: str) -> None:
     """Process and host crashes notify an idle mesh's owner; shutdown does not."""
     with configured(
         get_proc_state_max_idle="1s",
-        get_actor_state_max_idle="1s",
+        data_supervision_timeout="2s",
+        actor_monitor_request_timeout="1s",
     ):
         job = ProcessJob({"hosts": 1})
         try:
@@ -249,10 +249,10 @@ def test_host_loss_reaches_owner(mode: str) -> None:
                     ActorError,
                     match=(
                         "unreachable|supervision liveness failed"
-                        "|timeout waiting for message from proc mesh agent"
+                        "|timeout waiting for message from proc mesh agent|timed out"
                     ),
                 ):
-                    owner.worker_pid.call_one().get(timeout=2)
+                    owner.worker_pid.call_one().get(timeout=7)
         finally:
             job.kill()
 

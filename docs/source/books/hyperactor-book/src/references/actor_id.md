@@ -14,7 +14,7 @@ pub struct ActorId {
 }
 ```
 
-### Construction
+## Construction
 
 Fields are private; use named constructors:
 
@@ -27,7 +27,7 @@ let worker = ActorId::instance(Label::new("worker").unwrap(), proc.clone());
 let root = ActorId::singleton(Label::new("root").unwrap(), proc);
 ```
 
-### Methods
+## Methods
 
 ```rust
 impl ActorId {
@@ -41,7 +41,7 @@ impl ActorId {
 - `.proc_id()` returns the `ProcId` that owns this actor.
 - `.label()` returns display metadata for instance ids, or the singleton name for singleton ids.
 
-### Traits
+## Traits
 
 `ActorId` implements:
 

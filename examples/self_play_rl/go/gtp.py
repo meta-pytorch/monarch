@@ -18,7 +18,7 @@ _GTP_COLUMNS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
 
 @dataclass(frozen=True)
 class GtpCodec:
-    """Convert flat top-left-origin actions and player IDs to Go Text Protocol.
+    """Convert flat top-left-origin actions to Go Text Protocol vertices.
 
     GTP vertices use bottom-origin row numbers and column letters that skip I.
     Pass is represented by pass_action; resignation is not a board action.
@@ -26,19 +26,12 @@ class GtpCodec:
 
     board_size: int
     pass_action: int
-    players: tuple[tuple[int, str], ...] = ()
 
     @classmethod
     def for_game(cls, game: GoGame) -> GtpCodec:
-        """Capture geometry, pass action, and the game's ordered player labels."""
+        """Capture the game's board size and pass action."""
 
-        return cls(
-            board_size=game.board_size,
-            pass_action=game.pass_action,
-            players=tuple(
-                (player, game.player_label(player)) for player in game.players()
-            ),
-        )
+        return cls(board_size=game.board_size, pass_action=game.pass_action)
 
     def action_to_vertex(self, action: int) -> str:
         """Encode a point or pass; an out-of-range action raises ValueError."""
@@ -79,23 +72,6 @@ class GtpCodec:
             raise ValueError(f"GTP vertex {vertex!r} is out of range")
 
         return row * self.board_size + col
-
-    def player_label(self, player: int) -> str:
-        """Return the captured label for an ID; unknown players raise ValueError."""
-
-        for candidate, label in self.players:
-            if candidate == player:
-                return label
-
-        raise ValueError(f"unknown Go player {player}")
-
-    def player_label_for_move(self, move_index: int) -> str:
-        """Alternate player labels by zero-based ply; require exactly two players."""
-
-        if len(self.players) != 2:
-            raise RuntimeError("GTP codec has no player labels")
-
-        return self.players[move_index % 2][1]
 
     @staticmethod
     def _column_label(col: int) -> str:

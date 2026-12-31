@@ -15,7 +15,7 @@
 //! and routes spawned child proc gateways through peer routes.
 //!
 //! Use [`Host::new`] or [`Host::new_with_gateway`] to construct a host, start its
-//! backend and frontend accept loops, then [`Host::spawn`] to create child procs.
+//! backend and frontend accept loops, then `Host::spawn` to create child procs.
 //! Spawned children are returned as [`ProcAddr`] values whose location is
 //! advertised through this host's gateway.
 //!
@@ -317,7 +317,8 @@ impl<M: ProcManager> Host<M> {
         Self::new_with_default(manager, addr, None).await
     }
 
-    /// Like [`new`], but optionally uses an already-bound listener.
+    /// Like [`new`](Self::new), but optionally uses an
+    /// already-bound listener.
     ///
     /// When `listener` is `Some`, it is used as the frontend listening socket
     /// instead of binding a new one.
@@ -340,7 +341,8 @@ impl<M: ProcManager> Host<M> {
         .await
     }
 
-    /// Like [`new_with_default`], but uses a caller-provided [`Gateway`] and
+    /// Like [`new_with_default`](Self::new_with_default), but uses
+    /// a caller-provided [`Gateway`] and
     /// service [`ProcAddr`].
     ///
     /// `addr` is a startup specification: its proc id becomes the service proc
@@ -714,7 +716,7 @@ pub enum ReadyError<TerminalStatus> {
     ChannelClosed,
 }
 
-/// Error returned by [`ready_proc`].
+/// Error returned by [`ReadyProc::ensure`].
 #[derive(Debug, Clone)]
 pub enum ReadyProcError<TerminalStatus> {
     /// Timed out waiting for ready.
@@ -957,7 +959,7 @@ impl<M: ProcManager + SingleTerminate> SingleTerminate for Host<M> {
 /// are available; this type carries that proof, providing infallible
 /// accessors.
 ///
-/// Obtain a `ReadyProc` by calling `ready_proc(&handle).await`.
+/// Obtain a `ReadyProc` by calling `ReadyProc::ensure(&handle).await`.
 pub struct ReadyProc<'a, H: ProcHandle> {
     handle: &'a H,
     addr: ChannelAddr,
@@ -1059,7 +1061,7 @@ pub trait ProcHandle: Clone + Send + Sync + 'static {
     /// router). May return `None` before `ready()` completes.
     /// Guaranteed to return `Some` after `ready()` succeeds.
     ///
-    /// **Prefer [`ready_proc()`]** for type-safe access that
+    /// **Prefer [`ReadyProc::ensure`]** for type-safe access that
     /// guarantees availability at compile time.
     fn addr(&self) -> Option<ChannelAddr>;
 
@@ -1067,7 +1069,7 @@ pub trait ProcHandle: Clone + Send + Sync + 'static {
     /// `None` before `ready()` completes. Guaranteed to return `Some`
     /// after `ready()` succeeds.
     ///
-    /// **Prefer [`ready_proc()`]** for type-safe access that
+    /// **Prefer [`ReadyProc::ensure`]** for type-safe access that
     /// guarantees availability at compile time.
     fn agent_ref(&self) -> Option<ActorRef<Self::Agent>>;
 
@@ -1161,7 +1163,7 @@ pub trait ProcManager {
 /// `<M::Handle as ProcHandle>::Agent`.
 ///
 /// # Example
-/// ```ignore
+/// ```text
 /// fn takes_agent_ref<M: ProcManager>(r: ActorRef<ManagerAgent<M>>) { … }
 /// ```
 pub type ManagerAgent<M> = <<M as ProcManager>::Handle as ProcHandle>::Agent; // rust issue #112792
@@ -1220,7 +1222,8 @@ impl<S> LocalProcManager<S> {
     /// that tears it down.
     ///
     /// Status transitions through `Stopping` -> `Stopped` and is
-    /// observable via [`local_proc_status`] and [`watch`]. Idempotent:
+    /// observable via [`local_proc_status`](Self::local_proc_status)
+    /// and [`watch`](Self::watch). Idempotent:
     /// no-ops if the proc is already stopping or stopped.
     pub async fn request_stop(&self, proc: &ProcAddr, timeout: Duration, reason: &str) {
         {
@@ -1255,7 +1258,7 @@ impl<S> LocalProcManager<S> {
     }
 
     /// Query the lifecycle status of a proc that was stopped via
-    /// [`request_stop`].
+    /// [`request_stop`](Self::request_stop).
     ///
     /// Returns `None` if the proc was never stopped through this path.
     pub async fn local_proc_status(&self, proc: &ProcAddr) -> Option<LocalProcStatus> {
@@ -1263,7 +1266,7 @@ impl<S> LocalProcManager<S> {
     }
 
     /// Subscribe to lifecycle status changes for a proc that was
-    /// stopped via [`request_stop`].
+    /// stopped via [`request_stop`](Self::request_stop).
     ///
     /// Returns `None` if the proc was never stopped through this path.
     pub async fn watch(
@@ -1551,7 +1554,8 @@ where
 /// The launched proc should also spawn an actor to manage it - the details of this are
 /// implementation dependent, and outside the scope of the process manager.
 ///
-/// The function [`boot_proc`] provides a convenient implementation of the
+/// The function [`boot_proc`](ProcessProcManager::boot_proc)
+/// provides a convenient implementation of the
 /// protocol.
 pub struct ProcessProcManager<A> {
     program: std::path::PathBuf,
@@ -1791,7 +1795,7 @@ where
     // ActorRef; `Binds<A>`: wires ports.
     A: Actor + Referable + Binds<A>,
 {
-    /// Boot a process in a ProcessProcManager<A>. Should be called from processes spawned
+    /// Boot a process in a `ProcessProcManager<A>`. Should be called from processes spawned
     /// by the process manager. `boot_proc` will spawn the provided actor type (with parameters)
     /// onto the newly created Proc, and bind its handler. This allows the user to install an agent to
     /// manage the proc itself.

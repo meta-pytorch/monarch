@@ -6,6 +6,14 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+// `#[pyclass(from_py_object)]` has no Copy path: PyO3 generates
+// `Clone::clone(&*guard)` even for `ActorKind`. That impl is a sibling
+// item, so an `expect` on the type itself can't reach it.
+#![expect(
+    clippy::clone_on_copy,
+    reason = "PyO3's generated FromPyObject impl for ActorKind clones a Copy type"
+)]
+
 mod async_actor;
 mod sync_actor;
 
@@ -107,7 +115,8 @@ use crate::supervision::PyMeshFailure;
     eq,
     eq_int,
     frozen,
-    module = "monarch._rust_bindings.monarch_hyperactor.actor"
+    module = "monarch._rust_bindings.monarch_hyperactor.actor",
+    from_py_object
 )]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ActorKind {
@@ -119,14 +128,20 @@ pub enum ActorKind {
     Async,
 }
 
-#[pyclass(module = "monarch._rust_bindings.monarch_hyperactor.actor")]
+#[pyclass(
+    module = "monarch._rust_bindings.monarch_hyperactor.actor",
+    from_py_object
+)]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum UnflattenArg {
     Mailbox,
     PyObject,
 }
 
-#[pyclass(module = "monarch._rust_bindings.monarch_hyperactor.actor")]
+#[pyclass(
+    module = "monarch._rust_bindings.monarch_hyperactor.actor",
+    from_py_object
+)]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum MethodSpecifier {
     /// Call method 'name', send its return value to the response port.
@@ -206,11 +221,18 @@ impl PythonResponseMessage {
 /// because `PythonMessageKind` is a `#[pyclass]` enum, requiring all variant
 /// fields to implement PyO3 traits. `ValueOverlay` is defined in another crate
 /// and does not implement `PyClass`.
-#[pyclass(frozen, module = "monarch._rust_bindings.monarch_hyperactor.actor")]
+#[pyclass(
+    frozen,
+    module = "monarch._rust_bindings.monarch_hyperactor.actor",
+    from_py_object
+)]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AccumulatedResponses(ValueOverlay<PythonResponseMessage>);
 
-#[pyclass(module = "monarch._rust_bindings.monarch_hyperactor.actor")]
+#[pyclass(
+    module = "monarch._rust_bindings.monarch_hyperactor.actor",
+    from_py_object
+)]
 #[derive(Clone, Debug, Serialize, Deserialize, Named, PartialEq)]
 pub enum PythonMessageKind {
     #[pyo3(constructor = (name, response_port, correlation_id=None))]
@@ -366,7 +388,11 @@ pub(crate) fn mesh_ref_from_pyobject(value: &Bound<'_, PyAny>) -> PyResult<MeshR
     ))
 }
 
-#[pyclass(frozen, module = "monarch._rust_bindings.monarch_hyperactor.actor")]
+#[pyclass(
+    frozen,
+    module = "monarch._rust_bindings.monarch_hyperactor.actor",
+    from_py_object
+)]
 #[derive(Clone, Serialize, Deserialize, Named, Default, PartialEq)]
 pub struct PythonMessage {
     pub kind: PythonMessageKind,

@@ -10,19 +10,14 @@
 //!
 //! Board size is a const generic in the native code, so each class wraps an
 //! enum with one variant per supported board size and dispatches to it.
-//! Rule functions take a Python `GoState` and read its fields by name.
+//! Python never handles a Go position: self-play and `GoSearchTree` keep their
+//! games here and take and return actions.
 
 use std::collections::BTreeMap;
 
-use mcts_py::GameState;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
 
-use crate::encoding::GO_POSITION_HISTORY_LENGTH;
-use crate::encoding::append_go_position_history;
-use crate::rules::GoState;
-use crate::rules::PythonGoState;
 use crate::search::SizedGoSearchTree;
 use crate::self_play::restore_engine;
 use crate::self_play::start_engine;
@@ -174,12 +169,24 @@ impl GoSearchTreeInner {
         dispatch_go_board_inner!(self, play, action, reuse_subtree)
     }
 
+    fn is_terminal(&self) -> bool {
+        dispatch_go_board_inner!(self, is_terminal)
+    }
+
+    fn black_to_move(&self) -> bool {
+        dispatch_go_board_inner!(self, black_to_move)
+    }
+
+    fn black_score_margin(&self) -> f32 {
+        dispatch_go_board_inner!(self, black_score_margin)
+    }
+
     fn root_visit_count(&self) -> u32 {
         dispatch_go_board_inner!(self, root_visit_count)
     }
 }
 
-/// A persistent Go search tree for one game and board size, for move-by-move engines.
+/// One Go game and its persistent search tree, for move-by-move engines.
 #[pyclass]
 struct GoSearchTree {
     inner: GoSearchTreeInner,
@@ -188,11 +195,12 @@ struct GoSearchTree {
 
 #[pymethods]
 impl GoSearchTree {
+    /// Start from an empty board and play `moves`.
     #[new]
     fn new(
         board_size: usize,
         komi: f32,
-        state: PythonGoState,
+        moves: Vec<usize>,
         predictor: Bound<'_, PyAny>,
         c_puct: f32,
         rng_seed: u64,
@@ -203,7 +211,7 @@ impl GoSearchTree {
             inner: construct_go_board_inner!(
                 GoSearchTreeInner,
                 board_size,
-                SizedGoSearchTree::new(komi, state, c_puct, rng_seed)
+                SizedGoSearchTree::new(komi, &moves, c_puct, rng_seed)
             ),
             predictor: predictor.unbind(),
         })
@@ -247,106 +255,24 @@ impl GoSearchTree {
     }
 
     #[getter]
+    fn is_terminal(&self) -> bool {
+        self.inner.is_terminal()
+    }
+
+    #[getter]
+    fn black_to_move(&self) -> bool {
+        self.inner.black_to_move()
+    }
+
+    #[getter]
+    fn black_score_margin(&self) -> f32 {
+        self.inner.black_score_margin()
+    }
+
+    #[getter]
     fn root_visit_count(&self) -> u32 {
         self.inner.root_visit_count()
     }
-}
-
-fn legal_actions<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>(
-    state: PythonGoState,
-) -> PyResult<Vec<usize>> {
-    Ok(state
-        .into_state::<BOARD_SIZE, BOARD_CELLS, ACTIONS>(0.0)?
-        .legal_actions())
-}
-
-fn step<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>(
-    state: PythonGoState,
-    action: i64,
-) -> PyResult<(Vec<i8>, i8, usize)> {
-    let mut state = state.into_state::<BOARD_SIZE, BOARD_CELLS, ACTIONS>(0.0)?;
-
-    let action = usize::try_from(action)
-        .ok()
-        .filter(|&action| action <= state.pass_action())
-        .ok_or_else(|| PyValueError::new_err(format!("action {action} is out of range")))?;
-
-    state.step_in_place(action)?;
-
-    Ok((
-        state.board.to_vec(),
-        state.to_play,
-        state.consecutive_passes,
-    ))
-}
-
-fn terminal_value<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>(
-    state: PythonGoState,
-    komi: f32,
-) -> PyResult<Option<f32>> {
-    let state = state.into_state::<BOARD_SIZE, BOARD_CELLS, ACTIONS>(komi)?;
-
-    Ok(state.is_terminal().then(|| state.terminal_value()))
-}
-
-fn area_score<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>(
-    state: PythonGoState,
-) -> PyResult<i32> {
-    Ok(state
-        .into_state::<BOARD_SIZE, BOARD_CELLS, ACTIONS>(0.0)?
-        .score_board())
-}
-
-fn encode_histories<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>(
-    states: Vec<PythonGoState>,
-) -> PyResult<Vec<u8>> {
-    let mut cells = Vec::with_capacity(states.len() * GO_POSITION_HISTORY_LENGTH * BOARD_CELLS);
-
-    for state in states {
-        let state: GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS> = state.into_state(0.0)?;
-        append_go_position_history(&state.board, &state.history, &mut cells, |cell| cell as u8);
-    }
-
-    Ok(cells)
-}
-
-/// Return legal actions in ascending order (points, then pass); none once the game is over.
-#[pyfunction]
-fn go_legal_actions(board_size: usize, state: PythonGoState) -> PyResult<Vec<usize>> {
-    dispatch_go_board_function!(board_size, legal_actions, state)
-}
-
-/// Play `action` and return the next `(board, to_play, consecutive_passes)`.
-///
-/// Raises `ValueError` from a terminal state, for an out-of-range action, or
-/// for an occupied, suicidal, or superko-repeating point.
-#[pyfunction]
-fn go_step(board_size: usize, state: PythonGoState, action: i64) -> PyResult<(Vec<i8>, i8, usize)> {
-    dispatch_go_board_function!(board_size, step, state, action)
-}
-
-/// Return -1, 0, or 1 for the player to move after two passes, else `None`.
-#[pyfunction]
-fn go_terminal_value(board_size: usize, state: PythonGoState, komi: f32) -> PyResult<Option<f32>> {
-    dispatch_go_board_function!(board_size, terminal_value, state, komi)
-}
-
-/// Return black's area minus white's for the board as it stands, before komi.
-#[pyfunction]
-fn go_area_score(board_size: usize, state: PythonGoState) -> PyResult<i32> {
-    dispatch_go_board_function!(board_size, area_score, state)
-}
-
-/// Return the int8 model history cells of each state, `8 * board_size**2` per state.
-#[pyfunction]
-fn encode_go_states(
-    py: Python<'_>,
-    board_size: usize,
-    states: Vec<PythonGoState>,
-) -> PyResult<Py<PyBytes>> {
-    let cells = dispatch_go_board_function!(board_size, encode_histories, states)?;
-
-    Ok(PyBytes::new(py, &cells).unbind())
 }
 
 /// Register the classes and functions of `self_play_rl.go._native`.
@@ -356,11 +282,6 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<mcts_py::SelfPlayEngine>()?;
     module.add_function(wrap_pyfunction!(start_self_play, module)?)?;
     module.add_function(wrap_pyfunction!(restore_self_play, module)?)?;
-    module.add_function(wrap_pyfunction!(go_legal_actions, module)?)?;
-    module.add_function(wrap_pyfunction!(go_step, module)?)?;
-    module.add_function(wrap_pyfunction!(go_terminal_value, module)?)?;
-    module.add_function(wrap_pyfunction!(go_area_score, module)?)?;
-    module.add_function(wrap_pyfunction!(encode_go_states, module)?)?;
 
     Ok(())
 }

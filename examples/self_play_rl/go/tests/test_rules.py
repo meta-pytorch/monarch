@@ -12,7 +12,7 @@ import unittest
 
 import torch
 from later.unittest import TestCase as AsyncTestCase
-from self_play_rl.go.game import BLACK, GoGame, GoState, WHITE
+from self_play_rl.go.game import BLACK, GoGame, WHITE
 from self_play_rl.mcts_py import MCTSConfig, SelfPlayEngine
 from self_play_rl.networks import fp8_inference_supported
 from self_play_rl.networks.inference import EagerInference, FusedBf16Inference
@@ -58,71 +58,39 @@ class _UniformPredictor:
         return policy.numpy(), torch.zeros(batch_size).numpy()
 
 
-class GoRulesTest(unittest.TestCase):
-    def test_rules_agree_with_native_search_on_random_games(self) -> None:
+class GoSearchTreeTest(unittest.TestCase):
+    def test_replaying_a_searched_game_rebuilds_it(self) -> None:
         for board_size, games in ((5, 8), (9, 2)):
             game = GoGame(board_size, komi=0.5)
             predictor = _UniformPredictor(game.num_actions)
             rng = random.Random(board_size)
 
             for _ in range(games):
-                states = self._play_searched_game(game, predictor, rng)
-                self._check_fresh_root_search(game, predictor, rng, states)
+                self._check_searched_game(game, predictor, rng)
 
-    def _play_searched_game(
+    def _check_searched_game(
         self, game: GoGame, predictor: _UniformPredictor, rng: random.Random
-    ) -> list[GoState]:
-        """Play persistent-tree search moves, checking each against the Python rules.
+    ) -> None:
+        """Play searched moves, which must be legal, then rebuild the game from them."""
 
-        Return every non-terminal state of the game.
-        """
+        tree = game.create_search_tree(predictor=predictor, c_puct=1.5, rng=rng)
+        moves: list[int] = []
 
-        state = game.initial_state()
-        states = []
-        tree = game.create_search_tree(
-            predictor=predictor, state=state, c_puct=1.5, rng=rng
+        while not tree.is_terminal and len(moves) < game.board_cells * 2:
+            self.assertEqual(len(moves) % 2 == 0, tree.black_to_move)
+            result = tree.search_visits(
+                mcts_visits_per_move=32, leaf_parallelism=4, action_temperature=1.0
+            ).result
+            tree.play(result.action)
+            moves.append(result.action)
+
+        replayed = game.create_search_tree(
+            predictor=predictor, c_puct=1.5, rng=rng, moves=moves
         )
 
-        while not game.is_terminal(state) and len(states) < game.board_cells * 2:
-            states.append(state)
-            legal = set(game.legal_actions(state))
-            result = tree.search_visits(
-                mcts_visits_per_move=32, action_temperature=1.0
-            ).result
-            visited = {
-                action for action, visits in enumerate(result.visit_counts) if visits
-            }
-
-            self.assertLessEqual(visited, legal)
-            self.assertIn(result.action, legal)
-            state = game.step(state, result.action)
-            tree.play(result.action, reuse_subtree=True)
-
-        return states
-
-    def _check_fresh_root_search(
-        self,
-        game: GoGame,
-        predictor: _UniformPredictor,
-        rng: random.Random,
-        states: list[GoState],
-    ) -> None:
-        """Search every state from a fresh root; every visit must be a legal move."""
-
-        for state in states:
-            tree = game.create_search_tree(
-                predictor=predictor, state=state, c_puct=1.5, rng=rng
-            )
-            result = tree.search_visits(
-                mcts_visits_per_move=16, leaf_parallelism=4, action_temperature=1.0
-            ).result
-            legal = set(game.legal_actions(state))
-            visited = {
-                action for action, visits in enumerate(result.visit_counts) if visits
-            }
-
-            self.assertLessEqual(visited, legal)
-            self.assertIn(result.action, legal)
+        self.assertEqual(tree.is_terminal, replayed.is_terminal)
+        self.assertEqual(tree.black_to_move, replayed.black_to_move)
+        self.assertEqual(tree.black_score_margin, replayed.black_score_margin)
 
 
 def _random_histories(

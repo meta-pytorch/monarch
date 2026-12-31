@@ -10,7 +10,7 @@ license = "BSD-3-Clause"
 [dependencies]
 anyhow = "1.0.105"
 derive_more = { version = "2.1.1", features = ["full"] }
-enum-as-inner = "0.7.0"
+enum-as-inner = "1.0.0"
 hyperactor = { version = "0.0.0", path = "../hyperactor" }
 monarch_gil = { version = "0.0.0", path = "../monarch_gil" }
 monarch_types = { version = "0.0.0", path = "../monarch_types" }
@@ -18,7 +18,7 @@ ndslice = { version = "0.0.0", path = "../ndslice" }
 pyo3 = { version = "0.28.3", features = ["anyhow", "multiple-pymethods", "py-clone"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_bytes = "0.11"
-thiserror = "2.0.21"
+thiserror = "2.0.27"
 torch-sys-cuda = { version = "0.0.0", path = "../torch-sys-cuda", optional = true, default-features = false }
 torch-sys2 = { version = "0.0.0", path = "../torch-sys2" }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }

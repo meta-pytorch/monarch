@@ -19,8 +19,8 @@ use syn::Type;
 use syn::parse_macro_input;
 use syn::parse_quote;
 
-/// Generates a [`struct_diff_patch::Diff`] implementation for a struct.
-/// The patch type will match the one expected by the struct's [`struct_diff_patch::Patch`] implementation,
+/// Generates a `struct_diff_patch::Diff` implementation for a struct.
+/// The patch type will match the one expected by the struct's `struct_diff_patch::Patch` implementation,
 /// as derived by the [`Patch`] derive macro.
 ///
 /// For example,
@@ -33,7 +33,7 @@ use syn::parse_quote;
 /// }
 /// ```
 ///
-/// will generate the following [`struct_diff_patch::Diff`] implementation:
+/// will generate the following `struct_diff_patch::Diff` implementation:
 ///
 /// ```ignore
 /// impl struct_diff_patch::Diff for MyStruct
@@ -58,8 +58,8 @@ pub fn derive_diff(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Derives a [`struct_diff_patch::Patch`] implementation for a struct.
-/// The patch type will match the one expected by the struct's [`struct_diff_patch::Diff`] implementation,
+/// Derives a `struct_diff_patch::Patch` implementation for a struct.
+/// The patch type will match the one expected by the struct's `struct_diff_patch::Diff` implementation,
 /// as derived by the [`Diff`] derive macro.
 ///
 /// For example,

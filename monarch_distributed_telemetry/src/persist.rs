@@ -346,7 +346,8 @@ fn is_io(error: &anyhow::Error) -> bool {
 #[pyclass(
     name = "PersistedInstance",
     module = "monarch._rust_bindings.monarch_distributed_telemetry.database_scanner",
-    get_all
+    get_all,
+    from_py_object
 )]
 #[derive(Debug, Clone)]
 pub struct PersistedInstance {

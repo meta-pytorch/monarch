@@ -9,7 +9,7 @@ license = "BSD-3-Clause"
 
 [dependencies]
 anyhow = "1.0.105"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 bytes = { version = "1.12.2", features = ["serde"] }
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 erased-serde = "0.4.12"
@@ -17,14 +17,14 @@ futures = { version = "0.3.34", features = ["async-await", "compat"] }
 hyperactor = { version = "0.0.0", path = "../hyperactor" }
 hyperactor_config = { version = "0.0.0", path = "../hyperactor_config" }
 hyperactor_mesh = { version = "0.0.0", path = "../hyperactor_mesh" }
-inventory = "0.3.27"
+inventory = "0.3.29"
 libc = "0.2.192"
 paste = "1.0.14"
 rand = "0.10.3"
 rdmaxcel-sys = { version = "0.0.1", path = "../rdmaxcel-sys" }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
-tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
+tokio = { version = "1.55.1", features = ["full", "test-util", "tracing"] }
 tokio-util = { version = "0.7.20", features = ["full"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }

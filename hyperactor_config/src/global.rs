@@ -881,7 +881,7 @@ pub fn runtime_attrs() -> Attrs {
 /// `ClientOverride`, and `TestOverride`). Subsequent lookups will
 /// resolve keys entirely from their declared defaults.
 ///
-/// Note: Should be called while holding [`global::lock`] in tests, to
+/// Note: Should be called while holding [`global::lock`](lock) in tests, to
 /// ensure no concurrent modifications happen.
 pub fn reset_to_defaults() {
     let mut g = GLOBAL.layers.write().unwrap();

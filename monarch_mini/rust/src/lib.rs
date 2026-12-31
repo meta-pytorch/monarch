@@ -10,7 +10,7 @@
 //!
 //! This crate is the Rust analogue of the Python bindings (`minimonarch.pyi`):
 //! a thin, idiomatic wrapper over the stable C ABI declared in
-//! [`minimonarch.h`]. Every call goes through the C ABI (see [`ffi`]) — the
+//! `minimonarch.h`. Every call goes through the C ABI (see `ffi`) — the
 //! bindings never reach into the internal Rust implementation — so the ABI
 //! contract, and long-term compatibility, is the same one C and Python callers
 //! depend on.

@@ -213,9 +213,7 @@ async fn test_snapshot_sql_queries() -> Result<()> {
     let proc_mesh = host_mesh
         .spawn(&instance, "worker", extent!(replica = 2), None, None)
         .await?;
-    let actor_mesh = proc_mesh
-        .spawn::<SnapshotTestActor, _>(&instance, "test_actor", &())
-        .await?;
+    let actor_mesh = proc_mesh.spawn::<SnapshotTestActor, _>(&instance, "test_actor", &())?;
 
     // Step 3: Spawn admin on the caller-local proc.
     let admin_ref = spawn_admin([&host_mesh], &instance, Some("[::]:0".parse()?), None).await?;

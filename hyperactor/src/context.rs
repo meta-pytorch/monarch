@@ -94,7 +94,7 @@ pub trait Mailbox: crate::private::Sealed + Send + Sync {
 /// A typed actor context, providing both a [`Mailbox`] and an [`Instance`].
 ///
 /// Note: Send and Sync markers are here only temporarily in order to bridge
-/// the transition to the context types, away from the [`crate::cap`] module.
+/// the transition to the context types, away from the `crate::cap` module.
 #[async_trait]
 pub trait Actor: Mailbox {
     /// The type of actor associated with this context.

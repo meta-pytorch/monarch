@@ -461,7 +461,7 @@ impl From<ProfileExecOutcome> for PySpyProfileResult {
 /// Request a py-spy stack dump from this process.
 ///
 /// Both ProcAgent and HostAgent handle this message. The handler
-/// delegates to [`PySpyWorker::spawn_and_forward`] which runs py-spy
+/// delegates to `PySpyWorker::spawn_and_forward` which runs py-spy
 /// against `std::process::id()`.
 ///
 /// See PS-1 in `introspect` module doc.

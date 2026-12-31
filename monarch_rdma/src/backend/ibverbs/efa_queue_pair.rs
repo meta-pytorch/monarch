@@ -327,7 +327,7 @@ struct EfaPeer {
 /// endpoint discovery, state queries, and completion polling are common, and
 /// those delegate to the shared helpers in [`super::queue_pair`].
 ///
-/// Single-owner: it owns the [`IbvQp`] — which in turn owns its two completion
+/// Single-owner: it owns the `IbvQp` — which in turn owns its two completion
 /// queues and the protection domain — and destroys them on drop, so the type is
 /// intentionally `!Clone`.
 #[derive(Debug)]

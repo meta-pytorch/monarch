@@ -200,7 +200,7 @@ impl Actor for TestRootClient {
         event: &ActorSupervisionEvent,
     ) -> Result<bool, anyhow::Error> {
         if event.is_error() && event.labels.get(ACTOR_MESH_ID).is_some() {
-            tracing::warn!(%event, "test root client absorbed data mesh failure");
+            tracing::warn!(%event, "test root client absorbed actor mesh failure");
             return Ok(true);
         }
         Ok(!event.is_error())

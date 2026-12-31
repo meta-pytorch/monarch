@@ -19,7 +19,6 @@ from monarch._rust_bindings.monarch_hyperactor.supervision import SupervisionErr
 from monarch.actor import Actor, endpoint, HostMesh, MeshFailure, ProcMesh, this_proc
 from monarch.benches.benchmark_utils import (
     BenchmarkRecord,
-    data_actor_mesh_config,
     stop_proc_mesh,
     summarize_samples,
 )
@@ -54,15 +53,11 @@ class SupervisionOwner(Actor):
         self,
         proc_mesh: ProcMesh,
         actor_name: str,
-        data_actor_mesh: bool,
     ) -> None:
         self._faulted = asyncio.Event()
         self._failure_started_ns: int | None = None
         self._supervision_latency_ms: float | None = None
-        with data_actor_mesh_config(data_actor_mesh):
-            self._actor: SupervisionActor = proc_mesh.spawn(
-                actor_name, SupervisionActor
-            )
+        self._actor: SupervisionActor = proc_mesh.spawn(actor_name, SupervisionActor)
 
     @endpoint
     async def ready(self) -> None:
@@ -98,7 +93,6 @@ class SupervisionOwner(Actor):
 class SupervisionBenchmarkConfig:
     iterations: int = 10
     warmup_iterations: int = 2
-    data_actor_mesh: bool = False
     failure_kinds: tuple[FailureKind, ...] = DEFAULT_FAILURE_KINDS
 
     def validate(self) -> None:
@@ -131,18 +125,16 @@ def _run_error_trial(
     host_mesh: HostMesh,
     kind: FailureKind,
     trial: int,
-    data_actor_mesh: bool,
 ) -> float:
     proc_mesh = host_mesh.spawn_procs(
         per_host={"procs": 1}, name=f"supervision_{kind}_{trial}"
     )
     try:
         proc_mesh.initialized.get()
-        with data_actor_mesh_config(data_actor_mesh):
-            actor: SupervisionActor = proc_mesh.spawn(
-                f"supervision_actor_{kind}_{trial}", SupervisionActor
-            )
-            actor.initialized.get()
+        actor: SupervisionActor = proc_mesh.spawn(
+            f"supervision_actor_{kind}_{trial}", SupervisionActor
+        )
+        actor.initialized.get()
         target = _first_rank(actor)
         target.ready.call_one().get()
 
@@ -163,7 +155,6 @@ def _run_owner_trial(
     host_mesh: HostMesh,
     kind: FailureKind,
     trial: int,
-    data_actor_mesh: bool,
 ) -> float:
     actor_proc_mesh = host_mesh.spawn_procs(
         per_host={"procs": 1}, name=f"supervise_actor_{kind}_{trial}"
@@ -176,7 +167,6 @@ def _run_owner_trial(
             SupervisionOwner,
             actor_proc_mesh,
             f"owned_supervision_actor_{kind}_{trial}",
-            data_actor_mesh,
         )
         owner.initialized.get()
         owner.ready.call_one().get()
@@ -200,21 +190,11 @@ def benchmark_supervision(
         records = []
         for kind in config.failure_kinds:
             error_samples = [
-                _run_error_trial(
-                    host_mesh,
-                    kind,
-                    trial,
-                    config.data_actor_mesh,
-                )
+                _run_error_trial(host_mesh, kind, trial)
                 for trial in range(config.warmup_iterations + config.iterations)
             ]
             owner_samples = [
-                _run_owner_trial(
-                    host_mesh,
-                    kind,
-                    trial,
-                    config.data_actor_mesh,
-                )
+                _run_owner_trial(host_mesh, kind, trial)
                 for trial in range(config.warmup_iterations + config.iterations)
             ]
             records.extend(

@@ -14,8 +14,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::encoding::call_go_model_predictor;
+use crate::rules::BLACK;
 use crate::rules::GoState;
-use crate::rules::PythonGoState;
 
 /// One board size's persistent search tree with its PUCT rule and random source.
 pub(crate) struct SizedGoSearchTree<
@@ -31,13 +31,14 @@ pub(crate) struct SizedGoSearchTree<
 impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
     SizedGoSearchTree<BOARD_SIZE, BOARD_CELLS, ACTIONS>
 {
-    pub(crate) fn new(
-        komi: f32,
-        state: PythonGoState,
-        c_puct: f32,
-        rng_seed: u64,
-    ) -> PyResult<Self> {
-        let state = state.into_state(komi)?;
+    /// Start from an empty board and play `moves`.
+    pub(crate) fn new(komi: f32, moves: &[usize], c_puct: f32, rng_seed: u64) -> PyResult<Self> {
+        let mut state = GoState::initial(komi);
+
+        for &action in moves {
+            state.step_in_place(action)?;
+        }
+
         let root_legal_actions = state.legal_actions();
 
         Ok(Self {
@@ -70,6 +71,18 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
 
     pub(crate) fn play(&mut self, action: usize, reuse_subtree: bool) -> PyResult<bool> {
         self.tree.play(action, reuse_subtree)
+    }
+
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.tree.state().is_terminal()
+    }
+
+    pub(crate) fn black_to_move(&self) -> bool {
+        self.tree.state().to_play == BLACK
+    }
+
+    pub(crate) fn black_score_margin(&self) -> f32 {
+        self.tree.state().black_score_margin()
     }
 
     pub(crate) fn root_visit_count(&self) -> u32 {

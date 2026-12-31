@@ -15,61 +15,6 @@ use super::GoHistory;
 use super::GoState;
 use super::board_fingerprint;
 
-fn assert_states_equivalent<
-    const BOARD_SIZE: usize,
-    const BOARD_CELLS: usize,
-    const ACTIONS: usize,
->(
-    actual: &GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS>,
-    expected: &GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS>,
-    context: &str,
-) {
-    assert_eq!(actual.board, expected.board, "board differs for {context}");
-
-    assert_eq!(
-        actual.to_play, expected.to_play,
-        "player differs for {context}",
-    );
-
-    assert_eq!(
-        actual.consecutive_passes, expected.consecutive_passes,
-        "pass count differs for {context}",
-    );
-
-    assert_eq!(actual.komi, expected.komi, "komi differs for {context}");
-
-    assert_eq!(
-        actual.board_fingerprint, expected.board_fingerprint,
-        "board fingerprint differs for {context}",
-    );
-
-    assert_eq!(
-        actual.history.positions().copied().collect::<Vec<_>>(),
-        expected.history.positions().copied().collect::<Vec<_>>(),
-        "position history differs for {context}",
-    );
-
-    assert_eq!(
-        actual.legal_actions(),
-        expected.legal_actions(),
-        "legal actions differ for {context}",
-    );
-
-    assert_eq!(
-        actual.is_terminal(),
-        expected.is_terminal(),
-        "terminal status differs for {context}",
-    );
-
-    if actual.is_terminal() {
-        assert_eq!(
-            actual.terminal_value(),
-            expected.terminal_value(),
-            "terminal value differs for {context}",
-        );
-    }
-}
-
 fn assert_legal_point_actions_match_reference<
     const BOARD_SIZE: usize,
     const BOARD_CELLS: usize,
@@ -151,7 +96,14 @@ fn trusted_steps_match_validated_steps_and_share_committed_history() {
             .step_known_legal_in_place(action)
             .expect("trusted action should apply");
 
-        assert_states_equivalent(&trusted, &validated, &format!("ply {ply}"));
+        assert_eq!(trusted, validated, "states differ at ply {ply}");
+
+        // Superko checks search speculative and committed history separately.
+        assert_eq!(
+            trusted.legal_actions(),
+            validated.legal_actions(),
+            "legal actions differ at ply {ply}",
+        );
 
         assert_eq!(
             trusted.board_fingerprint,
@@ -201,7 +153,10 @@ fn trusted_steps_match_validated_steps_and_share_committed_history() {
         .step_in_place(5)
         .expect("committed capture should apply");
 
-    assert_states_equivalent(&mixed, &committed, "canonicalized trusted prefix");
+    assert_eq!(
+        mixed, committed,
+        "a validated step should fold the trusted prefix into the same state",
+    );
 
     assert!(
         mixed.history.speculative.is_empty(),

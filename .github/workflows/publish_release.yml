@@ -96,7 +96,7 @@ jobs:
       # auto-suffixing it from gpu-arch-type/version.
       runner: mt-l-x86iavx512-8-64
       docker-image: 'pytorch/manylinux2_28-builder:cuda13.2'
-      torch-spec: ${{ needs.prepare-release.outputs.release_type != 'nightly' && 'torch==2.15.0 --extra-index-url https://download.pytorch.org/whl/cu132' || '--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/cu132' }}
+      torch-spec: ${{ needs.prepare-release.outputs.release_type != 'nightly' && 'torch==2.16.0 --extra-index-url https://download.pytorch.org/whl/cu132' || '--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/cu132' }}
       gpu-arch-type: cpu
       gpu-arch-version: ''
       arch-label: cuda13.2
@@ -111,7 +111,7 @@ jobs:
       python-versions: '["3.11", "3.12", "3.13", "3.14", "3.14t"]'
       runner: mt-l-arm64g3-16-62
       docker-image: 'pytorch/manylinuxaarch64-builder:cuda13.2'
-      torch-spec: ${{ needs.prepare-release.outputs.release_type != 'nightly' && 'torch==2.15.0 --extra-index-url https://download.pytorch.org/whl/cu132' || '--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/cu132' }}
+      torch-spec: ${{ needs.prepare-release.outputs.release_type != 'nightly' && 'torch==2.16.0 --extra-index-url https://download.pytorch.org/whl/cu132' || '--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/cu132' }}
       gpu-arch-type: cpu
       gpu-arch-version: ''
       arch-label: cuda13.2
@@ -124,7 +124,7 @@ jobs:
     with:
       python-versions: '["3.11", "3.12", "3.13", "3.14", "3.14t"]'
       runner: macos-latest
-      torch-spec: ${{ needs.prepare-release.outputs.release_type != 'nightly' && 'torch==2.15.0 --extra-index-url https://download.pytorch.org/whl/cpu' || '--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/cpu' }}
+      torch-spec: ${{ needs.prepare-release.outputs.release_type != 'nightly' && 'torch==2.16.0 --extra-index-url https://download.pytorch.org/whl/cpu' || '--pre torch --extra-index-url https://download.pytorch.org/whl/nightly/cpu' }}
       version: ${{ needs.prepare-release.outputs.version }}
 
   publish-to-pypi:
@@ -209,7 +209,7 @@ jobs:
             ghcr.io/${{ github.repository }}-nightly:latest
           # TODO: find docker tag that gets updated automatically.
           build-args: |
-            PYTORCH_TAG=2.16.0.dev20261102-cuda13.2-cudnn9-runtime
+            PYTORCH_TAG=2.17.0.dev20261222-cuda13.2-cudnn9-runtime
           build-contexts: |
             monarch-wheels=${{ runner.temp }}/monarch_wheels
 
@@ -261,7 +261,7 @@ jobs:
           push: true
           tags: ${{ steps.determine-tags.outputs.tags }}
           build-args: |
-            PYTORCH_TAG=2.15.0-cuda13.2-cudnn9-runtime
+            PYTORCH_TAG=2.16.0-cuda13.2-cudnn9-runtime
             MONARCH_VERSION=${{ needs.prepare-release.outputs.version }}
 
   create-docs-branch:

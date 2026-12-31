@@ -140,12 +140,11 @@ the context you pass in to ProcMesh::spawn. Else, there will be a type error.
 
 Two mechanisms watch for dead or stuck resources, and each has its own
 timeouts. *Supervision* is the controller-driven mechanism for managed
-meshes: `ActorMeshController` and `ProcMeshController` poll `ProcAgent`
-and `HostAgent` state and stream `MeshFailure` events to owners and
-subscribers. *Monitoring* is the direct mechanism: an `ActorMonitor` (or a
-`MeshMonitor` over a `DataActorMesh`) polls one actor's status itself, with
-no controller in between. Monitoring is not supervision, but its failures
-surface as the same `MeshFailure` values, so the timeouts are documented
+meshes: `ProcMeshController` polls `HostAgent` state and streams
+`MeshFailure` events to owners and subscribers. *Monitoring* is the direct
+mechanism: an `ActorMonitor` (or a `MeshMonitor` over an `ActorMesh`) polls
+one actor's status itself, with no controller in between. Monitoring is not
+supervision, but its failures surface as the same `MeshFailure` values, so the timeouts are documented
 together here. All values below are read when the watcher is spawned;
 change them with `monarch.config.configure(...)` or the listed environment
 variable before spawning the mesh or monitor. The one exception is
@@ -156,19 +155,17 @@ its environment variable.
 
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
-| `supervision_poll_frequency` | `HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY` | 10s | Interval between controller polls of actor/proc state; also the heartbeat cadence to subscribers when nothing changed. |
-| `get_actor_state_max_idle` | `HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE` | 30s | No `GetState` reply progress from a `ProcAgent` for this long; the rank is reported failed. |
+| `supervision_poll_frequency` | `HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY` | 10s | Interval between controller polls of proc state; also the heartbeat cadence to subscribers when nothing changed. |
 | `get_proc_state_max_idle` | `HYPERACTOR_MESH_GET_PROC_STATE_MAX_IDLE` | 1m | No `GetState` reply progress from a `HostAgent` for this long; the proc is reported as `host unreachable`. |
-| `supervision_watchdog_timeout` | `HYPERACTOR_MESH_SUPERVISION_WATCHDOG_TIMEOUT` | 2m | No supervision message (healthy or unhealthy) observed for this long; the controller is assumed unreachable and the mesh is treated as unhealthy. Must exceed poll frequency + `get_actor_state_max_idle` + `get_proc_state_max_idle`. |
 
-### Data mesh keepalives
+### Actor mesh keepalives
 
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
 | `data_supervision_timeout` | `HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT` | 30s | Owner sees no worker keepalive (sent every 5s) for this long and permanently fails the worker. |
 | `mesh_orphan_timeout` | `HYPERACTOR_MESH_ORPHAN_TIMEOUT` | 60s | Worker sees no owner keepalive for this long and stops its orphaned actors. Set to at least `data_supervision_timeout` so a worker tolerates a frozen owner as long as the owner tolerates a frozen worker. |
 
-### Actor monitoring (direct, including `DataActorMesh`)
+### Actor monitoring (direct, including `ActorMesh`)
 
 | Key | Env var | Default | Triggers when |
 | --- | --- | --- | --- |
@@ -272,15 +269,17 @@ and its callers. It can be handled by an actor that implements `handle_supervisi
 Events are first bubbled up to parent actors in the same proc, before being sent
 to the `ProcAgent` which collects all the events on a proc.
 
-MeshSupervisionEvents are created by the set of MeshControllers, such as ActorMeshController
-and ProcMeshController in hyperactor_mesh/src/v1/mesh_controller.rs.
-They aggregate events from ProcAgents they query, and deliver the events to
-their owners.
+For proc meshes, `ProcMeshController` in hyperactor_mesh/src/mesh_controller.rs
+creates the `MeshFailure`s. It polls the `HostAgent`s that run the mesh's
+procs and delivers failures to the mesh's owner.
 
-The MeshController also ensures the lifecycle principles, when an actor stops,
-part of its cleanup is running the cleanup of all child MeshControllers, which
-are spawned for any new mesh.
+A `ProcMeshController` is spawned for every new proc mesh. It also ensures the
+lifecycle principles: when an actor stops, part of its cleanup is running the
+cleanup of all child `ProcMeshController`s. Finally, it sends failures to
+subscribers, which are not owners of the mesh but use it as a reference and
+want to know when an error occurs.
 
-Finally, the MeshController is also responsible for sending out these events
-to subscribers, which are not owners of a mesh but are using it as a reference
-and want to know when there is an error that occurs.
+Actor meshes have no controller. Their owners hear about failures from each
+rank's local supervisor proxy, and fail a rank whose keepalives stop (see
+"Actor mesh keepalives" above). Holders of an `ActorMeshRef` that do not own
+the mesh monitor its actors directly.

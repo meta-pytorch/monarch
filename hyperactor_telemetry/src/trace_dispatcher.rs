@@ -32,12 +32,14 @@ use crate::EntityEvent;
 
 const QUEUE_CAPACITY: usize = 100_000;
 
+pub(crate) type TraceField = (&'static str, FieldValue);
+
 /// Type alias for trace event fields
 /// We expect that most trace events have fewer than 4 fields.
-pub(crate) type TraceFields = SmallVec<[(&'static str, FieldValue); 4]>;
+pub(crate) type TraceFields = SmallVec<[TraceField; 4]>;
 
 #[inline]
-pub(crate) fn get_field<'a>(fields: &'a TraceFields, key: &str) -> Option<&'a FieldValue> {
+pub(crate) fn get_field<'a>(fields: &'a [TraceField], key: &str) -> Option<&'a FieldValue> {
     fields.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
 }
 

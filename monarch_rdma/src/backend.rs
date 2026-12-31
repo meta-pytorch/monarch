@@ -44,8 +44,8 @@ pub struct RdmaConfig {
 /// A transport backend for RDMA operations.
 ///
 /// Implementors (e.g. [`IbvBackend<I>`], [`TcpBackend`]) are assembled
-/// into the [`RdmaBackendHandle`] and [`RdmaRemoteBackends`] registries
-/// by [`register_rdma_backends!`].
+/// into the [`RdmaBackendHandle`] and `RdmaRemoteBackends` registries
+/// by `register_rdma_backends!`.
 #[async_trait]
 pub trait RdmaBackend: Clone + Debug + Send + Sync + 'static {
     /// Serializable per-buffer context carried on the wire.

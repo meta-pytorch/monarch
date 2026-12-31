@@ -41,7 +41,7 @@ use hyperactor_mesh::mesh_id::ProcMeshId;
 use hyperactor_mesh::proc_agent::GetProcClient;
 use hyperactor_mesh::proc_launcher::ProcReachability;
 use hyperactor_mesh::proc_mesh::ProcRef;
-use hyperactor_mesh::proc_mesh::telemetry_actor_mesh_id;
+use hyperactor_mesh::proc_mesh::telemetry_client_mesh_id;
 use hyperactor_mesh::shared_cell::SharedCell;
 use hyperactor_mesh::transport::default_bind_spec;
 use hyperactor_telemetry::hash_to_u64;
@@ -98,7 +98,8 @@ use crate::shape::PyRegion;
 /// assign `cmd.env = {...}` to replace the whole mapping.
 #[pyclass(
     name = "BootstrapCommand",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyBootstrapCommand {
@@ -555,14 +556,16 @@ impl PyHostMesh {
 #[derive(Clone)]
 #[pyclass(
     name = "HostMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 pub(crate) struct PyHostMeshImpl(SharedCell<HostMesh>);
 
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "HostMeshRefImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 pub(crate) struct PyHostMeshRefImpl(HostMeshRef);
 
@@ -769,7 +772,7 @@ fn bootstrap_host(
 
             let client_mesh_actor_id = ActorMeshId::singleton(Label::new("client").unwrap());
             let client_mesh_name = format!("{}/client", proc_mesh.id());
-            let client_mesh_id = telemetry_actor_mesh_id(proc_mesh.id(), &client_mesh_actor_id);
+            let client_mesh_id = telemetry_client_mesh_id(proc_mesh.id(), &client_mesh_actor_id);
             hyperactor_telemetry::notify_mesh_created(hyperactor_telemetry::MeshEvent {
                 id: client_mesh_id,
                 timestamp: now,
@@ -887,7 +890,8 @@ fn shutdown_local_host_mesh(timeout_secs: Option<f64>) -> PyResult<PyHandle> {
 /// `_spawn_admin` to `_start_periodic_snapshots_http`.
 #[pyclass(
     name = "PyMeshAdminRef",
-    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.host_mesh",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyMeshAdminRef(hyperactor::ActorRef<hyperactor_mesh::mesh_admin::MeshAdminAgent>);

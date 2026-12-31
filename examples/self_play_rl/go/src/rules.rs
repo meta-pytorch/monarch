@@ -16,7 +16,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 pub(crate) const EMPTY: i8 = 0;
-const BLACK: i8 = 1;
+pub(crate) const BLACK: i8 = 1;
 const WHITE: i8 = -1;
 const GO_MAX_TURNS_PER_BOARD_POINT: usize = 2;
 const NO_GROUP: usize = usize::MAX;
@@ -52,7 +52,7 @@ struct GoGroupAnalysis<const BOARD_CELLS: usize> {
     liberty_counts: [usize; BOARD_CELLS],
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct GoHistoryEntry<const BOARD_CELLS: usize> {
     position: [i8; BOARD_CELLS],
     fingerprint: u64,
@@ -63,11 +63,19 @@ struct GoHistoryEntry<const BOARD_CELLS: usize> {
 /// Validated steps extend the `Arc`-shared committed prefix. Trusted search
 /// steps append to a per-clone speculative suffix, so tree traversal does not
 /// copy the committed history.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct GoHistory<const BOARD_CELLS: usize> {
     committed_positions: Arc<Vec<[i8; BOARD_CELLS]>>,
     committed_fingerprints: Arc<Vec<u64>>,
     speculative: Vec<GoHistoryEntry<BOARD_CELLS>>,
+}
+
+/// Histories are equal when they hold the same positions, however those are split into
+/// committed and speculative entries.
+impl<const BOARD_CELLS: usize> PartialEq for GoHistory<BOARD_CELLS> {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries().eq(other.entries())
+    }
 }
 
 impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
@@ -86,6 +94,18 @@ impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
         self.committed_positions
             .iter()
             .chain(self.speculative.iter().map(|entry| &entry.position))
+    }
+
+    /// Iterate positions with their fingerprints, oldest first.
+    fn entries(&self) -> impl Iterator<Item = (&[i8; BOARD_CELLS], u64)> {
+        self.committed_positions
+            .iter()
+            .zip(self.committed_fingerprints.iter().copied())
+            .chain(
+                self.speculative
+                    .iter()
+                    .map(|entry| (&entry.position, entry.fingerprint)),
+            )
     }
 
     fn any_position(
@@ -149,11 +169,11 @@ impl PointMoveError {
 /// Cells are black=1, white=-1, empty=0 in row-major order; action
 /// `BOARD_CELLS` is pass. Two consecutive passes end the game. `komi` is
 /// awarded to white when the final board is scored.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GoState<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> {
     pub(crate) board: [i8; BOARD_CELLS],
     pub(crate) to_play: i8,
-    pub(crate) consecutive_passes: usize,
+    consecutive_passes: usize,
     komi: f32,
     board_fingerprint: u64,
     pub(crate) history: GoHistory<BOARD_CELLS>,
@@ -163,7 +183,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
     GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS>
 {
     /// Build a state from its parts. An empty `history` stands for the current board alone.
-    pub(crate) fn new(
+    fn new(
         board: [i8; BOARD_CELLS],
         to_play: i8,
         consecutive_passes: usize,
@@ -191,7 +211,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         Self::new([EMPTY; BOARD_CELLS], BLACK, 0, komi, Vec::new())
     }
 
-    pub(crate) fn pass_action(&self) -> usize {
+    fn pass_action(&self) -> usize {
         BOARD_CELLS
     }
 
@@ -560,11 +580,16 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         legal_actions
     }
 
+    /// Return black's area minus white's and komi, for the board as it stands.
+    pub(crate) fn black_score_margin(&self) -> f32 {
+        self.score_board() as f32 - self.komi
+    }
+
     /// Return black's area minus white's, before komi.
     ///
     /// Area is stones plus empty regions that border only one color. Every
     /// stone counts as alive; no dead-stone removal is done.
-    pub(crate) fn score_board(&self) -> i32 {
+    fn score_board(&self) -> i32 {
         let mut score = self
             .board
             .iter()
@@ -642,7 +667,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
     }
 
     fn terminal_value(&self) -> f32 {
-        let black_score_margin = self.score_board() as f32 - self.komi;
+        let black_score_margin = self.black_score_margin();
 
         if black_score_margin == 0.0 {
             0.0
@@ -724,53 +749,6 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
     fn action_count(&self) -> usize {
         ACTIONS
     }
-}
-
-/// The fields of a Python `self_play_rl.go.game.GoState`, read by attribute name.
-#[derive(FromPyObject)]
-pub(crate) struct PythonGoState {
-    board: Vec<i8>,
-    to_play: i8,
-    consecutive_passes: usize,
-    position_history: Vec<Vec<i8>>,
-}
-
-impl PythonGoState {
-    /// Convert to a native state, raising `ValueError` when a board has the wrong cell count.
-    pub(crate) fn into_state<
-        const BOARD_SIZE: usize,
-        const BOARD_CELLS: usize,
-        const ACTIONS: usize,
-    >(
-        self,
-        komi: f32,
-    ) -> PyResult<GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS>> {
-        let board = board_cells(self.board)?;
-
-        let history = self
-            .position_history
-            .into_iter()
-            .map(board_cells)
-            .collect::<PyResult<_>>()?;
-
-        Ok(GoState::new(
-            board,
-            self.to_play,
-            self.consecutive_passes,
-            komi,
-            history,
-        ))
-    }
-}
-
-fn board_cells<const BOARD_CELLS: usize>(board: Vec<i8>) -> PyResult<[i8; BOARD_CELLS]> {
-    let len = board.len();
-
-    board.try_into().map_err(|_| {
-        PyValueError::new_err(format!(
-            "expected board with {BOARD_CELLS} cells, got {len}"
-        ))
-    })
 }
 
 #[cfg(test)]

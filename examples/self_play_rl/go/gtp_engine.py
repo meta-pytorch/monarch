@@ -33,7 +33,6 @@ from typing import TextIO
 import torch
 
 from ..checkpoints import load_model
-from ..mcts_py import SearchTree
 from ..networks import default_device
 from .game import GoGame, GoPredictor, SUPPORTED_GO_BOARD_SIZES
 from .gtp import GtpCodec
@@ -76,7 +75,7 @@ class GtpEngine:
         self._default_visits = default_visits
         self._rng = random.Random(rng_seed)
         self._out = out
-        self._time_left_ms: dict[int, tuple[int, int]] = {}
+        self._time_left_ms: dict[str, tuple[int, int]] = {}
         self._commands: dict[str, Callable[[Sequence[str]], str]] = {
             "protocol_version": lambda _: "2",
             "name": lambda _: "self_play_rl",
@@ -124,20 +123,12 @@ class GtpEngine:
 
         self._game = GoGame(board_size=self._board_size, komi=komi)
         self._codec = GtpCodec.for_game(self._game)
-        state = self._game.initial_state()
-        for action in moves:
-            state = self._game.step(state, action)
-        self._state = state
         self._moves = list(moves)
-        self._tree: SearchTree | None = (
-            None
-            if self._game.is_terminal(state)
-            else self._game.create_search_tree(
-                predictor=self._predictor,
-                state=state,
-                c_puct=self._c_puct,
-                rng=self._rng,
-            )
+        self._tree = self._game.create_search_tree(
+            predictor=self._predictor,
+            c_puct=self._c_puct,
+            rng=self._rng,
+            moves=self._moves,
         )
         return ""
 
@@ -146,33 +137,25 @@ class GtpEngine:
             raise GtpError("unacceptable size")
         return self._reset(self._game.komi, [])
 
-    def _player(self, color: str) -> int:
-        """Map a GTP color to a player and require that player to be on move."""
+    def _player(self, color: str) -> str:
+        """Map a GTP color to B or W and require that player to be on move."""
 
         labels = {"b": "B", "black": "B", "w": "W", "white": "W"}
-        label = labels.get(color.lower())
-        if label is None:
+        player = labels.get(color.lower())
+        if player is None:
             raise GtpError(f"invalid color {color}")
-        player = next(
-            player
-            for player in self._game.players()
-            if self._game.player_label(player) == label
-        )
-        if player != self._game.current_player(self._state):
+        if (player == "B") != self._tree.black_to_move:
             raise GtpError("moves must alternate")
         return player
 
     def _apply(self, action: int) -> None:
         """Play a legal action and advance the tree to keep its subtree."""
 
-        if action not in self._game.legal_actions(self._state):
-            raise GtpError("illegal move")
-        if self._tree is not None:
+        try:
             self._tree.play(action)
-        self._state = self._game.step(self._state, action)
+        except ValueError as error:
+            raise GtpError("illegal move") from error
         self._moves.append(action)
-        if self._game.is_terminal(self._state):
-            self._tree = None
 
     def _play(self, arguments: Sequence[str]) -> str:
         self._player(arguments[0])
@@ -182,7 +165,7 @@ class GtpEngine:
     def _genmove(self, arguments: Sequence[str]) -> str:
         player = self._player(arguments[0])
         tree = self._tree
-        if tree is None:
+        if tree.is_terminal:
             return "pass"
 
         move_time_ms = self._move_time_ms(player)
@@ -213,7 +196,7 @@ class GtpEngine:
         return self._reset(self._game.komi, self._moves[:-1])
 
     def _final_score(self, _: Sequence[str]) -> str:
-        margin = self._game.black_score_margin(self._state)
+        margin = self._tree.black_score_margin
         if margin == 0:
             return "0"
         return f"B+{margin:g}" if margin > 0 else f"W+{-margin:g}"
@@ -221,15 +204,8 @@ class GtpEngine:
     def _time_left(self, arguments: Sequence[str]) -> str:
         """Record a player's remaining seconds and byo-yomi stones from the runner."""
 
-        player = next(
-            (
-                player
-                for player in self._game.players()
-                if self._game.player_label(player) == arguments[0][:1].upper()
-            ),
-            None,
-        )
-        if player is None:
+        player = arguments[0][:1].upper()
+        if player not in ("B", "W"):
             raise GtpError("invalid color")
         self._time_left_ms[player] = (
             int(float(arguments[1]) * 1000),
@@ -237,7 +213,7 @@ class GtpEngine:
         )
         return ""
 
-    def _move_time_ms(self, player: int) -> int | None:
+    def _move_time_ms(self, player: str) -> int | None:
         """Return a per-move budget from ``time_left``, or None to use the visit budget.
 
         In byo-yomi the budget is the period time over its stones; otherwise it

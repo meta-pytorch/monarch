@@ -4,21 +4,9 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
-from typing import Awaitable, Mapping, Protocol, Sequence
+from typing import Awaitable, Mapping, Sequence
 
 from ..mcts_py.engine import MCTSConfig, NativeBatch, NativeStats, Predictor
-
-class GoStateFields(Protocol):
-    """Any object with the fields of ``self_play_rl.go.game.GoState``."""
-
-    @property
-    def board(self) -> Sequence[int]: ...
-    @property
-    def to_play(self) -> int: ...
-    @property
-    def consecutive_passes(self) -> int: ...
-    @property
-    def position_history(self) -> Sequence[Sequence[int]]: ...
 
 class SearchOutcome:
     action: int
@@ -36,7 +24,7 @@ class GoSearchTree:
         self,
         board_size: int,
         komi: float,
-        state: GoStateFields,
+        moves: Sequence[int],
         predictor: object,
         c_puct: float,
         rng_seed: int,
@@ -54,6 +42,12 @@ class GoSearchTree:
         action_temperature: float,
     ) -> SearchOutcome: ...
     def play(self, action: int, reuse_subtree: bool) -> bool: ...
+    @property
+    def is_terminal(self) -> bool: ...
+    @property
+    def black_to_move(self) -> bool: ...
+    @property
+    def black_score_margin(self) -> float: ...
     @property
     def root_visit_count(self) -> int: ...
 
@@ -89,12 +83,3 @@ def restore_self_play(
     snapshot: bytes,
     predictors: Mapping[int, Predictor],
 ) -> SelfPlayEngine | None: ...
-def go_legal_actions(board_size: int, state: GoStateFields) -> list[int]: ...
-def go_step(
-    board_size: int, state: GoStateFields, action: int
-) -> tuple[list[int], int, int]: ...
-def go_terminal_value(
-    board_size: int, state: GoStateFields, komi: float
-) -> float | None: ...
-def go_area_score(board_size: int, state: GoStateFields) -> int: ...
-def encode_go_states(board_size: int, states: Sequence[GoStateFields]) -> bytes: ...

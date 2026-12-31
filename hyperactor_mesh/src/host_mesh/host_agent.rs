@@ -58,7 +58,6 @@ use hyperactor::PortRef;
 use hyperactor::Proc;
 use hyperactor::ProcAddr;
 use hyperactor::RefClient;
-use hyperactor::RemoteEndpoint as _;
 use hyperactor::Uid;
 use hyperactor::actor::ActorStatus;
 use hyperactor::actor::ActorStoppingReason;
@@ -67,7 +66,6 @@ use hyperactor::context;
 use hyperactor::id::Label;
 use hyperactor::mailbox::MailboxSender as _;
 use hyperactor::value_mesh::ValueOverlay;
-use hyperactor_config::Flattrs;
 use hyperactor_config::attrs::Attrs;
 use hyperactor_remote::rendezvous::RendezvousRequest;
 use ndslice::view::Region;
@@ -583,6 +581,10 @@ impl Actor for DrainWorker {
     }
 }
 
+/// Periodic check that reaps procs whose owner keepalive has expired.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Named)]
+struct SelfCheck {}
+
 impl fmt::Debug for DrainWorker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DrainWorker")
@@ -613,11 +615,12 @@ impl fmt::Debug for DrainWorker {
         PySpyProfile,
         ConfigDump,
         GspawnSystemActor,
-        crate::proc_agent::SelfCheck,
+        SelfCheck,
         RendezvousRequest,
     ]
 )]
-/// A mesh agent is responsible for managing a host in a [`HostMesh`],
+/// A mesh agent is responsible for managing a host in a
+/// [`HostMesh`](crate::host_mesh::HostMesh),
 /// through the resource behaviors defined in [`crate::resource`].
 ///
 /// The agent also runs the rendezvous for [`HostAttachProtocol`], open
@@ -1035,7 +1038,7 @@ impl Actor for HostAgent {
         // extending the keepalive and tears them down.
         if let Some(delay) = hyperactor_config::global::get(crate::proc_agent::MESH_ORPHAN_TIMEOUT)
         {
-            this.post_after(this, crate::proc_agent::SelfCheck::default(), delay);
+            this.post_after(this, SelfCheck::default(), delay);
         }
 
         Ok(())
@@ -2391,12 +2394,8 @@ impl Handler<GetHostProcStates> for HostAgent {
 }
 
 #[async_trait]
-impl Handler<crate::proc_agent::SelfCheck> for HostAgent {
-    async fn handle(
-        &mut self,
-        cx: &Context<Self>,
-        _: crate::proc_agent::SelfCheck,
-    ) -> anyhow::Result<()> {
+impl Handler<SelfCheck> for HostAgent {
+    async fn handle(&mut self, cx: &Context<Self>, _: SelfCheck) -> anyhow::Result<()> {
         // Walk procs and tear down any whose owner-supplied keepalive has
         // lapsed. Mirrors the proc-agent reaper but at host scope: we
         // address the same problem (a controller/client died abruptly)
@@ -2450,7 +2449,7 @@ impl Handler<crate::proc_agent::SelfCheck> for HostAgent {
             self.publish_introspect_properties(cx);
         }
 
-        cx.post_after(cx, crate::proc_agent::SelfCheck::default(), duration);
+        cx.post_after(cx, SelfCheck::default(), duration);
         Ok(())
     }
 }
@@ -2491,9 +2490,6 @@ impl Handler<resource::StreamState<ProcState>> for HostAgent {
         // One cast delivers a single StreamState per host agent. Stream a state
         // for each proc this host owns that belongs to the subscribing mesh.
         // TODO: register `subscriber` for ongoing updates.
-        let mut headers = Flattrs::new();
-        headers.set(crate::proc_agent::STREAM_STATE_SUBSCRIBER, true);
-
         for (id, proc) in self.created.iter() {
             // Skip procs that don't belong to the subscribing proc mesh.
             if proc
@@ -2505,9 +2501,8 @@ impl Handler<resource::StreamState<ProcState>> for HostAgent {
 
             let state = self.proc_state_from(id, proc).await;
 
-            stream_state.subscriber.post_with_headers(
+            stream_state.subscriber.post(
                 cx,
-                headers.clone(),
                 resource::RankedState {
                     rank: resource::Rank::new(proc.rank()),
                     state,
@@ -4511,9 +4506,7 @@ mod tests {
             "proc should be visible before its keepalive is reaped",
         );
 
-        host_agent
-            .try_post(&client, crate::proc_agent::SelfCheck::default())
-            .unwrap();
+        host_agent.try_post(&client, SelfCheck::default()).unwrap();
 
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {

@@ -30,7 +30,7 @@ use hyperactor::Actor;
 use hyperactor::Endpoint as _;
 use hyperactor::Handler;
 use hyperactor::context;
-use hyperactor_mesh::ActorMesh;
+use hyperactor_mesh::ActorMeshRef;
 use hyperactor_mesh::connect::Connect;
 use hyperactor_mesh::connect::accept;
 use nix::sys::signal;
@@ -384,7 +384,7 @@ impl Handler<RsyncMessage> for RsyncActor {
 
 pub async fn rsync_mesh<C: context::Actor + Copy + Unpin>(
     cx: C,
-    actor_mesh: &ActorMesh<RsyncActor>,
+    actor_mesh: &ActorMeshRef<RsyncActor>,
     local_workspace: PathBuf,
     remote_workspace: WorkspaceLocation,
 ) -> Result<Vec<RsyncResult>> {
@@ -505,13 +505,12 @@ mod tests {
             .await
             .unwrap();
         // Spawn actor mesh with RsyncActors
-        let actor_mesh: ActorMesh<RsyncActor> =
-            proc_mesh.spawn(instance, "rsync_test", &()).await?;
+        let actor_mesh: ActorMesh<RsyncActor> = proc_mesh.spawn(instance, "rsync_test", &())?;
 
         // Test rsync_mesh function - this coordinates rsync operations across the mesh
         let results = rsync_mesh(
             instance,
-            &actor_mesh,
+            &actor_mesh.actor_mesh_ref(),
             source_workspace.path().to_path_buf(),
             WorkspaceLocation::Constant(target_workspace.path().to_path_buf()),
         )

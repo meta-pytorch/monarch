@@ -9,7 +9,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence, TYPE_CHECKING
+from typing import Any, Mapping, Sequence, TYPE_CHECKING
 
 import torch
 import torch.nn as nn
@@ -246,23 +246,43 @@ class GoPredictor(PackedModelPredictor):
         return torch.softmax(logits, dim=-1), values.float()
 
 
-@dataclass(frozen=True)
-class GoState:
-    """Immutable board, turn, consecutive passes, and oldest-first superko history.
+class GoSearchTree(SearchTree):
+    """One Go game and its persistent native search tree; see ``SearchTree``.
 
-    Cells use black=1, white=-1, empty=0 in row-major order. The history
-    includes the current board; an empty history stands for the current board
-    alone. Construction does not validate geometry or rules.
+    The native tree owns the game, so callers play and read actions and never
+    handle a Go position.
     """
 
-    board_size: int
-    board: tuple[int, ...]
-    to_play: int = BLACK
-    consecutive_passes: int = 0
-    position_history: tuple[tuple[int, ...], ...] = ()
+    def __init__(self, native: _native.GoSearchTree) -> None:
+        """Wrap a native Go tree; ``GoGame.create_search_tree`` constructs it."""
+
+        super().__init__(native)
+        self._go = native
+
+    @property
+    def is_terminal(self) -> bool:
+        """Return whether two consecutive passes have ended the game."""
+
+        return self._go.is_terminal
+
+    @property
+    def black_to_move(self) -> bool:
+        """Return whether black plays the next move."""
+
+        return self._go.black_to_move
+
+    @property
+    def black_score_margin(self) -> float:
+        """Return Black's area score minus White's, with komi, for the board as it stands.
+
+        Area is stones plus empty regions that touch only one color. Every
+        stone on the board counts as alive; no dead-stone removal is done.
+        """
+
+        return self._go.black_score_margin
 
 
-class GoGame(Game[GoState]):
+class GoGame(Game[Any]):
     """Configurable-size Go with pass, captures, suicide prevention, and positional superko."""
 
     def __init__(
@@ -274,7 +294,7 @@ class GoGame(Game[GoState]):
         """Create supported square-board rules with komi awarded to white.
 
         ``min_pass_moves`` forbids passing in self-play before that many moves
-        of a game; rule methods (``legal_actions``, ``step``) ignore it.
+        of a game; ``create_search_tree`` ignores it.
         """
 
         if min_pass_moves < 0:
@@ -321,121 +341,6 @@ class GoGame(Game[GoState]):
         """Return eight board histories of ``board_cells`` and ``num_actions``."""
 
         return GO_HISTORY_LENGTH * self.board_cells, self.num_actions
-
-    def players(self) -> tuple[int, int]:
-        """Return black=1 and white=-1 in that order."""
-
-        return (BLACK, WHITE)
-
-    def initial_state(self) -> GoState:
-        """Return an empty board with black to play and its initial superko history."""
-
-        empty_board = (EMPTY,) * self.board_cells
-
-        return GoState(
-            board_size=self.board_size,
-            board=empty_board,
-            position_history=(empty_board,),
-        )
-
-    def black_score_margin(self, state: GoState) -> float:
-        """Return Black's area score minus White's, with komi, for the board as it stands.
-
-        Area is stones plus empty regions that touch only one color. Every
-        stone on the board counts as alive; no dead-stone removal is done.
-        """
-
-        return _native.go_area_score(self.board_size, state) - self.komi
-
-    def current_player(self, state: GoState) -> int:
-        """Return the stored player to move without modifying the state."""
-
-        return state.to_play
-
-    def player_label(self, player: int) -> str:
-        """Return B/W for valid player IDs; raise ValueError for other values."""
-
-        if player == BLACK:
-            return "B"
-
-        if player == WHITE:
-            return "W"
-
-        raise ValueError(f"unknown player {player}")
-
-    def legal_actions(self, state: GoState) -> tuple[int, ...]:
-        """Return legal point moves in ascending order plus pass; none once the game is over.
-
-        Native rules check captures, suicide, and positional superko, exactly
-        as native search does. ``min_pass_moves`` does not apply here.
-        """
-
-        return tuple(_native.go_legal_actions(self.board_size, state))
-
-    def is_terminal(self, state: GoState) -> bool:
-        """Return whether two consecutive passes have ended the game."""
-
-        return _native.go_terminal_value(self.board_size, state, self.komi) is not None
-
-    def terminal_value(self, state: GoState) -> float:
-        """Score a terminal board by area and komi from the current player's perspective.
-
-        Return -1/0/1 for loss/draw/win, not the score margin. Non-terminal
-        states raise ValueError.
-        """
-
-        value = _native.go_terminal_value(self.board_size, state, self.komi)
-
-        if value is None:
-            raise ValueError("terminal_value requires a terminal state")
-
-        return value
-
-    def step(self, state: GoState, action: int) -> GoState:
-        """Return the successor after pass or a legal point move, extending superko history.
-
-        Point moves reset consecutive passes and capture surrounded groups.
-        Terminal play, out-of-range actions, occupied points, suicide, and
-        positional repetition raise ValueError. The input state is unchanged.
-        """
-
-        board, to_play, consecutive_passes = _native.go_step(
-            self.board_size, state, action
-        )
-        next_board = tuple(board)
-
-        return GoState(
-            board_size=self.board_size,
-            board=next_board,
-            to_play=to_play,
-            consecutive_passes=consecutive_passes,
-            position_history=(state.position_history or (state.board,)) + (next_board,),
-        )
-
-    def encode_states(self, states: Sequence[GoState]) -> torch.Tensor:
-        """Return float32 CPU [N, 17, size, size] features for ordered states.
-
-        Encodes the current board and up to seven earlier history boards (newest
-        first, padded with empty boards) as current/opponent pairs, plus the
-        player-color plane. This is the history layout native search sends to
-        the model. Empty input returns a correctly shaped zero-row batch.
-        """
-
-        if not states:
-            return torch.empty(
-                (0, GO_HISTORY_LENGTH * 2 + 1, self.board_size, self.board_size)
-            )
-
-        boards = torch.frombuffer(
-            bytearray(_native.encode_go_states(self.board_size, states)),
-            dtype=torch.int8,
-        ).view(len(states), GO_HISTORY_LENGTH * self.board_cells)
-        to_plays = torch.tensor(
-            tuple(state.to_play for state in states),
-            dtype=torch.int8,
-        )
-
-        return self.encode_training_boards(boards, to_plays)
 
     def encode_training_boards(
         self,
@@ -584,20 +489,20 @@ class GoGame(Game[GoState]):
         self,
         *,
         predictor: Callable[[bytearray, bytearray, int], Prediction],
-        state: GoState,
         c_puct: float,
         rng: random.Random,
-    ) -> SearchTree:
-        """Create a persistent tree for ``state`` that calls a predictor from ``create_predictor``.
+        moves: Sequence[int] = (),
+    ) -> GoSearchTree:
+        """Create a game after ``moves``, searched with a predictor from ``create_predictor``.
 
-        Consumes one RNG seed. See ``SearchTree`` for search and play rules.
+        Raise ValueError for an illegal move. Consumes one RNG seed.
         """
 
-        return SearchTree(
+        return GoSearchTree(
             _native.GoSearchTree(
                 board_size=self.board_size,
                 komi=self.komi,
-                state=state,
+                moves=moves,
                 predictor=predictor,
                 c_puct=c_puct,
                 rng_seed=rng.getrandbits(64),

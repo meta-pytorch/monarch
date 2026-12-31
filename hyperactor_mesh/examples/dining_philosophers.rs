@@ -9,7 +9,6 @@
 /// A naive implementation of the Dining Philosophers problem using Hyperactor.
 /// https://en.wikipedia.org/wiki/Dining_philosophers_problem
 use std::collections::HashMap;
-use std::ops::Deref;
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -289,7 +288,7 @@ async fn main() -> Result<ExitCode> {
 
     let params = PhilosopherActorParams { size: group_size };
     let actor_mesh: ActorMesh<PhilosopherActor> =
-        proc_mesh.spawn(&instance, "philosopher", &params).await?;
+        proc_mesh.spawn(&instance, "philosopher", &params)?;
     let (dining_message_handle, mut dining_message_rx) = instance.open_port();
     actor_mesh
         .cast(
@@ -297,7 +296,7 @@ async fn main() -> Result<ExitCode> {
             PhilosopherMessage::Start(dining_message_handle.bind()),
         )
         .unwrap();
-    let mut waiter = Waiter::new(actor_mesh.deref().clone());
+    let mut waiter = Waiter::new(actor_mesh.actor_mesh_ref());
     while let Ok(message) = dining_message_rx.recv().await {
         tracing::debug!("waiter received message: {:?}", &message);
         match message {

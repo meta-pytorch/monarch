@@ -1065,7 +1065,7 @@ impl<T: PartialEq> ValueMesh<T> {
     /// Compresses the mesh in place using run-length encoding (RLE).
     ///
     /// This method scans the mesh's dense values, coalescing adjacent
-    /// runs of identical elements into a compact [`Rep::Compressed`]
+    /// runs of identical elements into a compact `Rep::Compressed`
     /// representation. It replaces the internal storage (`rep`) with
     /// the compressed form.
     ///
@@ -1177,7 +1177,7 @@ impl<T> ValueMesh<T> {
     /// Compresses the mesh in place using a custom equivalence
     /// predicate.
     ///
-    /// This is a generalized form of [`compress_adjacent_in_place`]
+    /// This is a generalized form of [`compress_adjacent_in_place`](Self::compress_adjacent_in_place)
     /// that merges adjacent values according to an arbitrary
     /// predicate `same(a, b)`, rather than relying on `PartialEq`.
     ///

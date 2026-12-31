@@ -11,7 +11,7 @@
 //! It owns actor lifecycle (spawn, run, terminate), delivers messages
 //! to its local actors, and hosts supervision state. A proc is not a
 //! network endpoint by itself: it reaches—and is reached by—other procs
-//! through a [`Gateway`](crate::gateway::Gateway), its connectivity
+//! through a [`Gateway`], its connectivity
 //! boundary (see [`Proc::gateway`]). Outbound messages for remote
 //! destinations flow through that gateway, which delivers locally,
 //! forwards to a known peer, or routes onward. A host attaches all of
@@ -1144,6 +1144,35 @@ impl Proc {
         }
     }
 
+    /// Record that constructing the actor with `uid` failed with `error`, so
+    /// that status requests for it, including those held while it was
+    /// pending, report the failure instead of waiting for it to be created.
+    /// Does nothing if an actor with `uid` is running or already terminated.
+    pub(crate) fn tombstone_failed_spawn(&self, uid: Uid, error: &anyhow::Error) {
+        let actor_id = ActorId::new(uid, self.proc_id().clone(), None);
+        let tombstone = ActorEntry::Tombstoned(ActorTombstone::Failed(Box::new(
+            ActorErrorKind::Generic(format!("actor construction failed: {error:#}")),
+        )));
+        let pending = match self.inner.actors.entry(actor_id.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(tombstone);
+                Vec::new()
+            }
+            Entry::Occupied(mut entry) => {
+                let Some(pending) = entry.get_mut().as_pending_mut() else {
+                    return;
+                };
+                let pending = std::mem::take(pending);
+                entry.insert(tombstone);
+                pending
+            }
+        };
+        self.retain_tombstone(actor_id.clone());
+        for (_, message) in pending {
+            self.handle_status(&actor_id, message);
+        }
+    }
+
     /// Record a new tombstone for `actor_id`, then forget the oldest
     /// tombstones beyond [`config::ACTOR_TOMBSTONE_RETENTION`], both in
     /// [`ProcState::actors`] and in the mailbox muxer.
@@ -1504,8 +1533,8 @@ impl Proc {
     ///
     /// The environment-carrying counterpart to
     /// [`spawn_with_uid`](Self::spawn_with_uid), used by the type-erased remote
-    /// root-spawn path to store the environment transported in `ActorSpec`
-    /// (AENV-3).
+    /// root-spawn path to store the environment transported with the spawn
+    /// request (AENV-3).
     pub(crate) fn spawn_with_uid_in_environment<A: Actor>(
         &self,
         uid: Uid,
@@ -1561,7 +1590,7 @@ impl Proc {
 
     /// Create a lightweight client instance (no actor loop, no
     /// introspect task).  This is safe to call outside a Tokio
-    /// runtime — unlike [`actor_instance`], it never calls
+    /// runtime — unlike [`actor_instance`](Self::actor_instance), it never calls
     /// `tokio::spawn`.
     pub fn client(&self, label: &str) -> Client {
         let actor_id = self.allocate_client_id(label);
@@ -2776,7 +2805,7 @@ impl<A: Actor> Drop for InstanceState<A> {
     }
 }
 
-/// Receivers created by [`Instance::new`] that must be threaded to
+/// Receivers created by `Instance::new` that must be threaded to
 /// their respective consumers (actor loop, introspect task, etc.).
 ///
 /// # Invariant
@@ -4416,7 +4445,7 @@ where
 }
 
 impl Instance<()> {
-    /// See [Mailbox::bind_handler_port] for details.
+    /// See `Mailbox::bind_handler_port` for details.
     pub fn bind_handler_port<M: RemoteMessage>(&self) -> (PortHandle<M>, PortReceiver<M>) {
         assert!(
             self.actor_task_handle().is_none(),

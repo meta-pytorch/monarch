@@ -187,32 +187,6 @@ Timeouts
     - **Default**: ``"30s"``
     - **Environment**: ``HYPERACTOR_MESH_ACTOR_SPAWN_MAX_IDLE``
 
-``get_actor_state_max_idle``
-    Maximum idle time for actor state queries.
-
-    - **Type**: ``str`` (duration format)
-    - **Default**: ``"30s"``
-    - **Environment**: ``HYPERACTOR_MESH_GET_ACTOR_STATE_MAX_IDLE``
-
-``supervision_watchdog_timeout``
-    Liveness timeout for the actor-mesh supervision stream.
-
-    - **Type**: ``str`` (duration format)
-    - **Default**: ``"2m"``
-    - **Environment**: ``HYPERACTOR_MESH_SUPERVISION_WATCHDOG_TIMEOUT``
-
-    During actor-mesh supervision, the controller is expected to
-    periodically publish on the subscription stream (including benign
-    updates). If no supervision message is observed within this
-    timeout, the controller is assumed to be unreachable and the mesh
-    transitions to an unhealthy state.
-
-    This timeout is a watchdog against indefinite silence rather than
-    a message-delivery guarantee, and may conservatively treat a quiet
-    but healthy controller as failed. Increase this value in
-    environments with long startup times or extended periods of
-    inactivity (e.g., opt mode with PAR extraction).
-
 ``actor_monitor_request_timeout``
     Maximum wait for an actor monitor's status or delivery-progress reply.
 
@@ -222,7 +196,7 @@ Timeouts
 
     Read when the monitor is spawned. A timeout fails the observer with
     ``StatusRequestTimedOut``; it does not stop the monitored actor unless
-    the monitor is used as a supervisor. For data meshes, keep this plus
+    the monitor is used as a supervisor. For actor meshes, keep this plus
     the initial polling delay (2s) and worker keepalive interval (5s)
     below ``data_supervision_timeout``.
 
@@ -250,7 +224,7 @@ Timeouts
     requires messages in flight to trigger.
 
 ``data_supervision_timeout``
-    Maximum gap between data worker keepalives before the owner permanently
+    Maximum gap between worker keepalives before the owner permanently
     fails the worker.
 
     - **Type**: ``str`` (duration format)

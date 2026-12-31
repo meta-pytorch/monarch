@@ -342,7 +342,7 @@ pub struct CaptureSnapshot;
 wirevalue::register_type!(CaptureSnapshot);
 
 /// Periodic snapshot capture actor. Owns scheduling and lifecycle;
-/// delegates per-tick execution to [`run_periodic_tick`].
+/// delegates per-tick execution to `run_periodic_tick`.
 ///
 /// The spawn site sends the first `CaptureSnapshot` (PT-3). The
 /// handler reschedules after each tick via `post_after`.

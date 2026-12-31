@@ -2,21 +2,6 @@
 
 This is the development documentation for the hyperactor system, built using [`mdBook`](https://rust-lang.github.io/mdBook/).
 
-```{toctree}
-:maxdepth: 2
-:caption: Contents
-
-./src/introduction
-./src/references/index
-./src/mailboxes/index
-./src/channels/index
-./src/procs/index
-./src/actors/index
-./src/remote_supervision
-./src/macros/index
-./src/appendix/index
-```
-
 ## Running the Book
 
 ### On the **Server**

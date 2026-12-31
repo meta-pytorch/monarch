@@ -80,9 +80,8 @@ async fn test_indirect_mkey_read_at_large_offset() -> Result<(), anyhow::Error> 
 
     let sender_rdma_ref = sender_rdma.values().next().unwrap().clone();
 
-    let sender_mesh: ActorMesh<SenderActor> = sender_proc.spawn(instance, "sender", &0_i32).await?;
-    let receiver_mesh: ActorMesh<ReceiverActor> =
-        receiver_proc.spawn(instance, "receiver", &()).await?;
+    let sender_mesh: ActorMesh<SenderActor> = sender_proc.spawn(instance, "sender", &0_i32)?;
+    let receiver_mesh: ActorMesh<ReceiverActor> = receiver_proc.spawn(instance, "receiver", &())?;
 
     let sender = sender_mesh.values().next().unwrap().clone();
     let receiver = receiver_mesh.values().next().unwrap().clone();
@@ -203,9 +202,8 @@ async fn test_devx_mkey_grows_from_64_to_128_klms() -> Result<(), anyhow::Error>
         .await?;
     let sender_rdma_ref = sender_rdma.values().next().unwrap().clone();
 
-    let sender_mesh: ActorMesh<SenderActor> = sender_proc.spawn(instance, "sender", &0_i32).await?;
-    let receiver_mesh: ActorMesh<ReceiverActor> =
-        receiver_proc.spawn(instance, "receiver", &()).await?;
+    let sender_mesh: ActorMesh<SenderActor> = sender_proc.spawn(instance, "sender", &0_i32)?;
+    let receiver_mesh: ActorMesh<ReceiverActor> = receiver_proc.spawn(instance, "receiver", &())?;
     let sender = sender_mesh.values().next().unwrap().clone();
     let receiver = receiver_mesh.values().next().unwrap().clone();
 
@@ -366,9 +364,8 @@ async fn test_indirect_mkey_rebind_falls_back_to_dmabuf_at_capacity() -> Result<
         .await?;
     let sender_rdma_ref = sender_rdma.values().next().unwrap().clone();
 
-    let sender_mesh: ActorMesh<SenderActor> = sender_proc.spawn(instance, "sender", &0_i32).await?;
-    let receiver_mesh: ActorMesh<ReceiverActor> =
-        receiver_proc.spawn(instance, "receiver", &()).await?;
+    let sender_mesh: ActorMesh<SenderActor> = sender_proc.spawn(instance, "sender", &0_i32)?;
+    let receiver_mesh: ActorMesh<ReceiverActor> = receiver_proc.spawn(instance, "receiver", &())?;
     let sender = sender_mesh.values().next().unwrap().clone();
     let receiver = receiver_mesh.values().next().unwrap().clone();
 

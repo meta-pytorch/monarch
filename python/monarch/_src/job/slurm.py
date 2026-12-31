@@ -39,11 +39,13 @@ class SlurmJob(JobTrait):
     A job scheduler that uses SLURM command line tools to schedule jobs.
 
     This implementation:
+
     1. Uses sbatch to submit SLURM jobs that start monarch workers
     2. Queries job status with squeue to get allocated hostnames
     3. Uses the hostnames to connect to the started workers
 
     Two launch modes are supported:
+
     - External controller (default): ``apply()`` submits the workers; a separate
       controller process attaches via ``state()``.
     - Batch (``apply(client_script=...)``): one allocation runs both the workers

@@ -72,11 +72,12 @@ use tracing_perfetto_sdk_schema::track_event::NameField as EventNameField;
 use tracing_perfetto_sdk_schema::track_event::Type as TrackEventType;
 use tracing_subscriber::filter::Targets;
 
+use super::SpanFields;
 use crate::config::MONARCH_FILE_LOG_LEVEL;
 use crate::trace_dispatcher::FieldValue;
 use crate::trace_dispatcher::TraceEvent;
 use crate::trace_dispatcher::TraceEventSink;
-use crate::trace_dispatcher::TraceFields;
+use crate::trace_dispatcher::TraceField;
 use crate::trace_dispatcher::get_field;
 
 /// The target prefix for user-facing telemetry spans.
@@ -181,7 +182,7 @@ pub fn default_trace_dir() -> PathBuf {
 struct SpanInfo {
     /// Fully qualified name: {target}::{name}
     fq_name: String,
-    fields: TraceFields,
+    fields: SpanFields,
     file: Option<&'static str>,
     line: Option<u32>,
     prefer_actor_track: bool,
@@ -382,7 +383,7 @@ impl PerfettoFileSink {
         track_id
     }
 
-    fn actor_track_name(fields: &TraceFields) -> Option<&str> {
+    fn actor_track_name(fields: &[TraceField]) -> Option<&str> {
         match get_field(fields, ACTOR_ID_FIELD) {
             Some(FieldValue::Str(actor_id) | FieldValue::Debug(actor_id))
                 if !actor_id.is_empty() =>
@@ -402,7 +403,7 @@ impl PerfettoFileSink {
 
     fn preferred_track_name<'a>(
         prefer_actor_track: bool,
-        fields: &'a TraceFields,
+        fields: &'a [TraceField],
         thread_name: &'a str,
     ) -> &'a str {
         if prefer_actor_track {
@@ -493,7 +494,7 @@ impl PerfettoFileSink {
         track: u64,
         timestamp: SystemTime,
         name: &str,
-        fields: &TraceFields,
+        fields: &[TraceField],
         file: Option<&str>,
         line: Option<u32>,
     ) {
@@ -556,7 +557,7 @@ impl PerfettoFileSink {
         track: u64,
         timestamp: SystemTime,
         name: &str,
-        fields: &TraceFields,
+        fields: &[TraceField],
     ) {
         self.flush_interned_data();
 
@@ -640,7 +641,7 @@ impl TraceEventSink for PerfettoFileSink {
                     *id,
                     SpanInfo {
                         fq_name: display_name,
-                        fields: fields.clone(),
+                        fields: fields.iter().cloned().collect(),
                         file: *file,
                         line: *line,
                         prefer_actor_track: target.starts_with(USER_TELEMETRY_PREFIX),
