@@ -677,14 +677,26 @@ impl ProcMeshRef {
     where
         A::Params: RemoteMessage,
     {
-        tracing::info!(name = "ActorMeshStatus", status = "Spawn::Attempt");
+        let actor_name = actor_mesh_id.to_string();
+        tracing::info!(
+            name = "ActorMeshStatus",
+            status = "Spawn::Attempt",
+            actor_name = actor_name.as_str(),
+        );
         let result =
             self.spawn_with_name_inner(cx, actor_mesh_id, params, supervision_display_name);
         match &result {
-            Ok(_) => tracing::info!(name = "ActorMeshStatus", status = "Spawn::Success"),
-            Err(error) => {
-                tracing::error!(name = "ActorMeshStatus", status = "Spawn::Failed", %error)
-            }
+            Ok(_) => tracing::info!(
+                name = "ActorMeshStatus",
+                status = "Spawn::Success",
+                actor_name = actor_name.as_str(),
+            ),
+            Err(error) => tracing::error!(
+                name = "ActorMeshStatus",
+                status = "Spawn::Failed",
+                actor_name = actor_name.as_str(),
+                %error,
+            ),
         }
         result
     }
