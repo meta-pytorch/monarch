@@ -9,11 +9,12 @@
 //! OTLP export over HTTP+protobuf.
 //!
 //! Endpoints follow the standard OTLP env vars: a per-signal var such as
-//! `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is used as is, otherwise
+//! `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` wins when set (empty or whitespace
+//! disables that signal without falling through), otherwise
 //! `OTEL_EXPORTER_OTLP_ENDPOINT` plus the signal path (e.g., `/v1/logs`). An
-//! empty `OTEL_EXPORTER_OTLP_ENDPOINT` disables export; when no var is set,
-//! export falls back to a build-specific default (none in OSS builds). All
-//! signals share the resource built by `resource()`.
+//! empty or whitespace `OTEL_EXPORTER_OTLP_ENDPOINT` disables export; when no
+//! var is set, export falls back to a build-specific default (none in OSS
+//! builds). All signals share the resource built by `resource()`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -81,19 +82,21 @@ enum Destination {
     Default(String),
 }
 
-/// A non-empty per-signal var wins, then `OTEL_EXPORTER_OTLP_ENDPOINT` (empty
-/// disables export), then `default`. Returns `None` when export is disabled.
+/// A per-signal var wins when set (empty or whitespace disables that signal
+/// without falling through), then `OTEL_EXPORTER_OTLP_ENDPOINT` (empty or
+/// whitespace disables export), then `default`. Returns `None` when export is
+/// disabled.
 fn resolve_destination(
     signal_env: Option<String>,
     base_env: Option<String>,
     default: Option<&str>,
     path: &str,
 ) -> Option<Destination> {
-    if signal_env.is_some_and(|endpoint| !endpoint.is_empty()) {
-        return Some(Destination::FromEnv);
+    if let Some(endpoint) = signal_env {
+        return (!endpoint.trim().is_empty()).then_some(Destination::FromEnv);
     }
     match base_env {
-        Some(endpoint) => (!endpoint.is_empty()).then_some(Destination::FromEnv),
+        Some(endpoint) => (!endpoint.trim().is_empty()).then_some(Destination::FromEnv),
         None => default.map(|endpoint| {
             Destination::Default(format!("{}/{path}", endpoint.trim_end_matches('/')))
         }),
@@ -877,14 +880,36 @@ mod tests {
             "a per-signal endpoint wins even when the base var disables export"
         );
         assert_eq!(
-            resolve_destination(set(""), set("http://base"), default, "v1/logs"),
-            Some(Destination::FromEnv),
-            "an empty per-signal var falls through to the base var"
+            resolve_destination(set(""), set("http://base"), default, "v1/traces"),
+            None,
+            "an empty per-signal var disables that signal without falling through"
+        );
+        assert_eq!(
+            resolve_destination(set("   "), set("http://base"), default, "v1/traces"),
+            None,
+            "a whitespace per-signal var disables that signal without falling through"
+        );
+        assert_eq!(
+            resolve_destination(set(""), None, default, "v1/traces"),
+            None,
+            "an empty per-signal var disables that signal without falling back to default"
+        );
+        assert_eq!(
+            resolve_destination(None, None, default, "v1/metrics"),
+            Some(Destination::Default(
+                "http://default/v1/metrics".to_string()
+            )),
+            "unset per-signal vars still resolve the default endpoint"
         );
         assert_eq!(
             resolve_destination(None, set(""), default, "v1/logs"),
             None,
             "an empty base var disables export"
+        );
+        assert_eq!(
+            resolve_destination(None, set("   "), default, "v1/logs"),
+            None,
+            "a whitespace base var disables export"
         );
         assert_eq!(
             resolve_destination(None, None, default, "v1/logs"),
