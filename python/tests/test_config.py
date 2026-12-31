@@ -320,7 +320,7 @@ def test_duration_config_multiple() -> None:
         # Mesh bootstrap config
         ("mesh_terminate_timeout", "20s", "20s", "10s"),
         # Proc mesh timeouts
-        ("data_supervision_timeout", "45s", "45s", "30s"),
+        ("mesh_supervision_timeout", "45s", "45s", "30s"),
         ("actor_spawn_max_idle", "45s", "45s", "30s"),
         # Host mesh timeouts
         ("proc_stop_max_idle", "45s", "45s", "30s"),

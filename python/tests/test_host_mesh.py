@@ -215,7 +215,7 @@ def test_host_loss_reaches_owner(mode: str) -> None:
     """Process and host crashes notify an idle mesh's owner; shutdown does not."""
     with configured(
         get_proc_state_max_idle="1s",
-        data_supervision_timeout="2s",
+        mesh_supervision_timeout="2s",
         actor_monitor_request_timeout="1s",
     ):
         job = ProcessJob({"hosts": 1})

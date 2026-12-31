@@ -8,7 +8,7 @@
 procs, channels, and GIL.
 
 Each actor mesh worker sends keepalives to its owner, and the owner fails the
-worker when no keepalive arrives within ``DATA_SUPERVISION_TIMEOUT``. The
+worker when no keepalive arrives within ``MESH_SUPERVISION_TIMEOUT``. The
 keepalive timer and the channel that carries keepalives are pure Rust, so a
 Python thread holding the GIL cannot delay them directly. It can delay them
 through the way Tokio's multi-threaded scheduler parks idle workers, if a Tokio
@@ -58,7 +58,7 @@ HOLD_DELAY_SECS = 0.5
 
 _ENV = {
     "HYPERACTOR_MESH_SUPERVISION_POLL_FREQUENCY": "1s",
-    "HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT": "5s",
+    "HYPERACTOR_MESH_SUPERVISION_TIMEOUT": "5s",
 }
 
 

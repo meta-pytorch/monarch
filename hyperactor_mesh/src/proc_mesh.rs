@@ -80,10 +80,10 @@ declare_attrs! {
     /// least this long, so that a worker tolerates a frozen owner as long as
     /// the owner tolerates a frozen worker.
     @meta(CONFIG = ConfigAttr::new(
-        Some("HYPERACTOR_MESH_DATA_SUPERVISION_TIMEOUT".to_string()),
-        Some("data_supervision_timeout".to_string()),
+        Some("HYPERACTOR_MESH_SUPERVISION_TIMEOUT".to_string()),
+        Some("mesh_supervision_timeout".to_string()),
     ))
-    pub attr DATA_SUPERVISION_TIMEOUT: Duration = Duration::from_secs(30);
+    pub attr MESH_SUPERVISION_TIMEOUT: Duration = Duration::from_secs(30);
 
     /// The maximum idle time between updates while spawning actor
     /// meshes.
@@ -811,7 +811,7 @@ impl view::RankedSliceable for ProcMeshRef {
 const ACTOR_MESH_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The keepalive link and supervision options for actor mesh workers. The
-/// owner detects failures after [`DATA_SUPERVISION_TIMEOUT`]; workers clean up
+/// owner detects failures after [`MESH_SUPERVISION_TIMEOUT`]; workers clean up
 /// orphaned actors after [`MESH_ORPHAN_TIMEOUT`]. Without an orphan timeout,
 /// the keepalive still detects failures for the owner, but a worker that loses
 /// its owner leaves the actor running. Workers send keepalives every
@@ -820,7 +820,7 @@ const ACTOR_MESH_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 /// before it expires.
 pub(crate) fn actor_mesh_supervision() -> (KeepaliveLink, SupervisionOptions) {
     let orphan_timeout = hyperactor_config::global::get(MESH_ORPHAN_TIMEOUT);
-    let supervision_timeout = hyperactor_config::global::get(DATA_SUPERVISION_TIMEOUT);
+    let supervision_timeout = hyperactor_config::global::get(MESH_SUPERVISION_TIMEOUT);
     let options = SupervisionOptions {
         orphan_policy: match orphan_timeout {
             Some(_) => OrphanPolicy::Stop,
@@ -911,7 +911,7 @@ mod tests {
     #[cfg(fbcode_build)]
     use uuid::Uuid;
 
-    use super::DATA_SUPERVISION_TIMEOUT;
+    use super::MESH_SUPERVISION_TIMEOUT;
     use super::actor_mesh_supervision;
     #[cfg(fbcode_build)]
     use super::telemetry_actor_mesh_id;
@@ -944,7 +944,7 @@ mod tests {
     #[test]
     fn actor_mesh_supervision_follows_orphan_timeout() {
         let config = hyperactor_config::global::lock();
-        let _supervision = config.override_key(DATA_SUPERVISION_TIMEOUT, Duration::from_secs(4));
+        let _supervision = config.override_key(MESH_SUPERVISION_TIMEOUT, Duration::from_secs(4));
         {
             let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(10)));
             assert_eq!(
@@ -976,11 +976,11 @@ mod tests {
             .unwrap();
         assert!(
             monitor_timeout + Duration::from_secs(2) + super::ACTOR_MESH_KEEPALIVE_INTERVAL
-                < *DATA_SUPERVISION_TIMEOUT.default().unwrap(),
+                < *MESH_SUPERVISION_TIMEOUT.default().unwrap(),
             "the default monitor timeout must leave polling, keepalive, and delivery margin before owner failure"
         );
         assert_eq!(
-            DATA_SUPERVISION_TIMEOUT.default(),
+            MESH_SUPERVISION_TIMEOUT.default(),
             Some(&Duration::from_secs(30))
         );
         assert_eq!(
@@ -989,7 +989,7 @@ mod tests {
             "workers must tolerate a frozen owner as long as owners tolerate a frozen worker"
         );
         let config = hyperactor_config::global::lock();
-        let _supervision = config.override_key(DATA_SUPERVISION_TIMEOUT, Duration::from_secs(30));
+        let _supervision = config.override_key(MESH_SUPERVISION_TIMEOUT, Duration::from_secs(30));
         let _orphan = config.override_key(MESH_ORPHAN_TIMEOUT, Some(Duration::from_secs(60)));
         let (liveness, _) = actor_mesh_supervision();
         assert_eq!(
