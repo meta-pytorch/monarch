@@ -7,24 +7,25 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol, TypeVar
+from typing import Protocol
 
 import torch
 import torch.nn as nn
 
-StateT = TypeVar("StateT")
 
+class TrainingBoardEncoder(Protocol):
+    """The part of a game that turns packed training boards into model input."""
 
-class ModelInputEncoder(Protocol[StateT]):
-    """Minimal game interface required for a representative model warmup input."""
-
-    def initial_state(self) -> StateT:
-        """Return a valid initial game state suitable for network encoding."""
+    @property
+    def replay_layout(self) -> tuple[int, int]:
+        """Return ``(board_len, policy_len)``, the widths of one packed replay row."""
 
         ...
 
-    def encode_states(self, states: Sequence[StateT]) -> torch.Tensor:
-        """Encode ordered game states into a batch accepted by the model."""
+    def encode_training_boards(
+        self, boards: torch.Tensor, to_plays: torch.Tensor
+    ) -> torch.Tensor:
+        """Encode packed int8 boards and players into a batch accepted by the model."""
 
         ...
 
@@ -88,11 +89,11 @@ def device_for_rank(
 
 
 def warmup_cuda_model(
-    game: ModelInputEncoder[StateT],
+    game: TrainingBoardEncoder,
     model: nn.Module,
     device: torch.device,
 ) -> None:
-    """Run one synchronized CUDA ``model(...)`` on an initial state; skip CPU devices.
+    """Run one synchronized CUDA ``model(...)`` on a blank training board; skip CPU devices.
 
     This warms the eager forward that training runs; game predictors warm
     their own inference forms. Temporarily enter eval mode with gradients
@@ -107,8 +108,11 @@ def warmup_cuda_model(
     model.eval()
 
     try:
-        state = game.initial_state()
-        encoded_board = game.encode_states((state,)).to(device)
+        board_len, _ = game.replay_layout
+        encoded_board = game.encode_training_boards(
+            torch.zeros((1, board_len), dtype=torch.int8, device=device),
+            torch.ones(1, dtype=torch.int8, device=device),
+        )
 
         with torch.no_grad():
             model(encoded_board)
