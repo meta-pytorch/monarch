@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 from abc import ABC, abstractmethod
-from typing import Generic, Mapping, Sequence, TYPE_CHECKING, TypeVar
+from typing import Generic, Mapping, TYPE_CHECKING, TypeVar
 
 import torch
 import torch.nn as nn
@@ -30,12 +30,6 @@ class Game(ABC, Generic[StateT]):
     concrete game.
     """
 
-    @abstractmethod
-    def initial_state(self) -> StateT:
-        """Return a fresh initial position with the first player's turn."""
-
-        raise NotImplementedError
-
     @property
     @abstractmethod
     def replay_layout(self) -> tuple[int, int]:
@@ -44,12 +38,6 @@ class Game(ABC, Generic[StateT]):
         ``board_len`` int8 values encode a position's board; ``policy_len``
         float32 values hold its search policy, one per action.
         """
-
-        raise NotImplementedError
-
-    @abstractmethod
-    def encode_states(self, states: Sequence[StateT]) -> torch.Tensor:
-        """Encode states in input order as a CPU model-input batch with game-specific planes."""
 
         raise NotImplementedError
 
