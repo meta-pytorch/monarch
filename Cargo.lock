@@ -5032,9 +5032,9 @@ dependencies = [
 
 [[package]]
 name = "libsql-ffi"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f232292810b6298d17466b59bf8077d075fb016d89c281ca9dc968ea4a3b9d03"
+checksum = "4d35dfe22f684e8713904410f68b376048824d396c275be14c5ba865507d39aa"
 dependencies = [
  "bindgen 0.66.1",
  "cc",
@@ -5074,9 +5074,9 @@ dependencies = [
 
 [[package]]
 name = "libsql-sys"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf4a7f2d76f49442c273a892a574a272b8b35f4bf0b1b25a475f2cc95885fe0f"
+checksum = "d66b6d3176bb340c5d70eaacc1bb9db959beb4a5a0129f18a4e63160093c1b3a"
 dependencies = [
  "bytes",
  "libsql-ffi",

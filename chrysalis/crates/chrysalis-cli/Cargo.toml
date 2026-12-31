@@ -18,7 +18,7 @@ clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "
 derive_more = { version = "2.1.1", features = ["full"] }
 libc = "0.2.192"
 libsql = { version = "0.10.0", features = ["core", "remote", "tls"], default-features = false }
-libsql-sys = "0.10.0"
+libsql-sys = "0.10.1"
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
 rustyline = { version = "19.0.0", features = ["derive"] }
 tempfile = "3.27.0"
