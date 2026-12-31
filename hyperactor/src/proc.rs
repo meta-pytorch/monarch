@@ -3786,7 +3786,12 @@ impl<A: Actor> Instance<A> {
             self.change_status(ActorStatus::stopping());
         }
         if let Err(err) = &result {
-            tracing::error!("{}: actor failure: {}", self.self_addr(), err);
+            tracing::error!(
+                actor_id = self.self_addr().to_string(),
+                actor_name = self.self_addr().log_name(),
+                "actor failure: {}",
+                err,
+            );
         }
 
         let child_signal = match ChildTeardown::from_run_result(&result) {
@@ -4992,15 +4997,33 @@ impl InstanceCell {
             _ => None,
         };
 
-        tracing::info!(
-            name = "ActorStatus",
-            actor_id = %self.actor_addr(),
-            actor_name = self.actor_addr().log_name(),
-            status = new_status,
-            prev_status = old.arm().unwrap_or("unknown"),
-            caller = %PanicLocation::caller(),
-            change_reason = change_reason.as_deref().unwrap_or(""),
-        );
+        let caller = PanicLocation::caller();
+        let prev_status = old.arm().unwrap_or("unknown");
+        // `tracing::event!` requires a compile-time constant `Level` for its static callsite.
+        macro_rules! emit_status {
+            ($lvl:expr) => {
+                tracing::event!(
+                    $lvl,
+                    name = "ActorStatus",
+                    actor_id = %self.actor_addr(),
+                    actor_name = self.actor_addr().log_name(),
+                    status = new_status,
+                    prev_status,
+                    caller = %caller,
+                    change_reason = change_reason.as_deref().unwrap_or(""),
+                )
+            };
+        }
+        match &new {
+            ActorStatus::Failed(_) => emit_status!(tracing::Level::ERROR),
+            ActorStatus::Idle | ActorStatus::Processing(..) => emit_status!(tracing::Level::DEBUG),
+            ActorStatus::Unknown
+            | ActorStatus::Created
+            | ActorStatus::Initializing
+            | ActorStatus::Client
+            | ActorStatus::Stopping(_)
+            | ActorStatus::Stopped(_) => emit_status!(tracing::Level::INFO),
+        }
         notify_actor_status_changed(ActorStatusEvent {
             id: generate_actor_status_event_id(actor_id),
             timestamp: std::time::SystemTime::now(),
@@ -5659,6 +5682,7 @@ mod tests {
     use anyhow::Context as _;
     use hyperactor_macros::export;
     use hyperactor_telemetry::EntityEvent;
+    use hyperactor_telemetry::FieldValue;
     use hyperactor_telemetry::TraceEvent;
     use hyperactor_telemetry::TraceEventSink;
     use serde_json::json;
@@ -10607,5 +10631,234 @@ mod tests {
             .expect("EnvProbe is registered");
         let _gspawned = parent.instance.gspawn(type_name, params).await.unwrap();
         assert_eq!(rx.recv().await.unwrap(), AENV_SENTINEL);
+    }
+
+    #[test]
+    fn actor_status_log_levels_and_entity_notifications() {
+        hyperactor_telemetry::initialize_logging_for_test();
+        let proc = Proc::isolated();
+        let healthy_addr = proc.allocate_root_type::<TestActor>();
+        let healthy_id = hash_to_u64(healthy_addr.id());
+        let (entity_tx, entity_rx) = std_mpsc::channel();
+        hyperactor_telemetry::register_sink(Box::new(ActorStatusSink {
+            actor_id: healthy_id,
+            sender: entity_tx,
+        }));
+
+        let (healthy, _r1) = Instance::<TestActor>::new(
+            proc.clone(),
+            healthy_addr.clone(),
+            false,
+            None,
+            ActorEnvironment::default(),
+        );
+        let zombie_addr = proc.allocate_root_type::<TestActor>();
+        let (zombie, _r2) = Instance::<TestActor>::new(
+            proc.clone(),
+            zombie_addr,
+            false,
+            None,
+            ActorEnvironment::default(),
+        );
+        let failed_addr = proc.allocate_root_type::<TestActor>();
+        let (failed, _r3) = Instance::<TestActor>::new(
+            proc.clone(),
+            failed_addr,
+            false,
+            None,
+            ActorEnvironment::default(),
+        );
+        let dropped_addr = proc.allocate_root_type::<TestActor>();
+        let (dropped, _r4) = Instance::<TestActor>::new(
+            proc.clone(),
+            dropped_addr,
+            false,
+            None,
+            ActorEnvironment::default(),
+        );
+        let processing_addr = proc.allocate_root_type::<TestActor>();
+        let (processing, _r5) = Instance::<TestActor>::new(
+            proc,
+            processing_addr,
+            false,
+            None,
+            ActorEnvironment::default(),
+        );
+
+        let recording = hyperactor_telemetry::recorder().record(64);
+        let mut caller_line = 0;
+        tracing::subscriber::with_default(
+            tracing_subscriber::Registry::default().with(hyperactor_telemetry::recorder().layer()),
+            || {
+                let span = recording.span("test");
+                let _guard = span.enter();
+                caller_line = line!() + 1;
+                healthy.inner.cell.change_status(ActorStatus::Initializing);
+                healthy.inner.cell.change_status(ActorStatus::Idle);
+                // Idle -> Processing is omitted by `change_status`.
+                healthy
+                    .inner
+                    .cell
+                    .change_status(ActorStatus::Processing(SystemTime::UNIX_EPOCH, None));
+                healthy.inner.cell.change_status(ActorStatus::stopping());
+                healthy
+                    .inner
+                    .cell
+                    .change_status(ActorStatus::Stopped("clean".to_string()));
+
+                processing
+                    .inner
+                    .cell
+                    .change_status(ActorStatus::Processing(SystemTime::UNIX_EPOCH, None));
+                zombie.inner.cell.change_status(ActorStatus::Stopping(
+                    ActorStoppingReason::Zombie("stuck".to_string()),
+                ));
+                failed
+                    .inner
+                    .cell
+                    .change_status(ActorStatus::Failed(Box::new(ActorErrorKind::Generic(
+                        "boom".to_string(),
+                    ))));
+                dropped
+                    .inner
+                    .cell
+                    .publish_dropped_status(ActorStatus::Stopped("dropped".to_string()));
+            },
+        );
+
+        let events: Vec<_> = recording
+            .tail()
+            .into_iter()
+            .filter(|e| e.json_fields().get("name") == Some(&json!("ActorStatus")))
+            .collect();
+        let levels_and_statuses: Vec<(Level, String)> = events
+            .iter()
+            .map(|e| {
+                let status = e.json_fields()["status"].as_str().unwrap().to_string();
+                (*e.metadata.level(), status)
+            })
+            .collect();
+        assert_eq!(
+            levels_and_statuses,
+            vec![
+                (Level::INFO, "Initializing".to_string()),
+                (Level::DEBUG, "Idle".to_string()),
+                (Level::INFO, "Stopping".to_string()),
+                (Level::INFO, "Stopped".to_string()),
+                (Level::DEBUG, "Processing".to_string()),
+                (Level::INFO, "Stopping".to_string()),
+                (Level::ERROR, "Failed".to_string()),
+                (Level::INFO, "Stopped".to_string()),
+            ]
+        );
+        // `#[track_caller]` on `change_status` must still record this call site.
+        assert!(
+            events[0].json_fields()["caller"]
+                .as_str()
+                .is_some_and(|c| c.contains(&format!(":{caller_line}:"))),
+            "unexpected caller: {:?}",
+            events[0].json_fields().get("caller")
+        );
+        assert_eq!(
+            events[7].json_fields().get("message"),
+            Some(&json!("instance is dropped"))
+        );
+
+        // EntityEvent::ActorStatus notifications must continue firing for all
+        // emitted transitions independently of the tracing log level.
+        let entity_statuses: Vec<String> = (0..5)
+            .map(|_| {
+                entity_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("ActorStatus entity event should be emitted")
+                    .new_status
+            })
+            .collect();
+        assert_eq!(
+            entity_statuses,
+            vec!["Created", "Initializing", "Idle", "Stopping", "Stopped"]
+        );
+    }
+
+    #[derive(Debug)]
+    struct StructuredFailureActor;
+
+    #[async_trait]
+    impl Actor for StructuredFailureActor {
+        async fn init(&mut self, _this: &Instance<Self>) -> anyhow::Result<()> {
+            anyhow::bail!("structured_actor_failure_probe")
+        }
+    }
+
+    struct ActorFailureSink {
+        sender: std_mpsc::Sender<(Level, HashMap<String, String>)>,
+    }
+
+    impl TraceEventSink for ActorFailureSink {
+        fn consume(&mut self, event: &TraceEvent) -> anyhow::Result<()> {
+            if let TraceEvent::Event { level, fields, .. } = event {
+                let matches = fields.iter().any(|(k, v)| {
+                    *k == "message"
+                        && matches!(
+                            v,
+                            FieldValue::Str(m) | FieldValue::Debug(m)
+                                if m.contains("actor failure")
+                                    && m.contains("structured_actor_failure_probe")
+                        )
+                });
+                if !matches {
+                    return Ok(());
+                }
+                let mut map = HashMap::new();
+                for (k, v) in fields {
+                    let text = match v {
+                        FieldValue::Str(s) | FieldValue::Debug(s) => s.clone(),
+                        other => format!("{other:?}"),
+                    };
+                    map.insert((*k).to_string(), text);
+                }
+                let _ = self.sender.send((*level, map));
+            }
+            Ok(())
+        }
+
+        fn flush(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn actor_failure_logs_structured_actor_id_and_name() {
+        hyperactor_telemetry::initialize_logging_for_test();
+        let (tx, rx) = std_mpsc::channel();
+        hyperactor_telemetry::register_sink(Box::new(ActorFailureSink { sender: tx }));
+
+        let proc = Proc::isolated();
+        let (_reported, _coordinator) = ProcSupervisionCoordinator::set(&proc).await.unwrap();
+        let handle = proc.spawn_with_label("failing_worker", StructuredFailureActor);
+        let expected_id = handle.actor_addr().to_string();
+        let expected_name = handle.actor_addr().log_name().to_string();
+        assert!(matches!(handle.await, ActorStatus::Failed(_)));
+
+        let (level, fields) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("actor failure event should be captured");
+        assert_eq!(level, Level::ERROR);
+        assert_eq!(
+            fields.get("actor_id").map(String::as_str),
+            Some(expected_id.as_str())
+        );
+        assert_eq!(
+            fields.get("actor_name").map(String::as_str),
+            Some(expected_name.as_str())
+        );
+        assert!(
+            fields
+                .get("message")
+                .is_some_and(|m| m.starts_with("actor failure: ")),
+            "message should not repeat actor_id prefix: {:?}",
+            fields.get("message")
+        );
+        assert!(!expected_name.is_empty());
     }
 }
