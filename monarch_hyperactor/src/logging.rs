@@ -445,6 +445,7 @@ fn log_endpoint_exception(
     let endpoint = endpoint.into_bound(py).to_string();
     tracing::info!(
         actor_id = actor_id.inner.to_string(),
+        actor_name = actor_id.inner.log_name(),
         %endpoint,
         "exception occurred in endpoint: {}",
         exception_str,
@@ -1032,5 +1033,54 @@ mod tests {
         .await;
 
         shutdown_after_test(host_mesh, &instance, test_result).await
+    }
+
+    #[tokio::test]
+    async fn log_endpoint_exception_includes_actor_name() {
+        ensure_python();
+        hyperactor_telemetry::initialize_logging_for_test();
+
+        let proc = Proc::isolated();
+        let instance = proc
+            .actor_instance::<PythonActor>("ep_actor")
+            .unwrap()
+            .instance;
+        let addr = instance.self_addr().clone();
+        let expected_id = addr.to_string();
+        let expected_name = addr.log_name().to_string();
+        let recording = hyperactor_telemetry::recorder().record(64);
+        let span = recording.span("test");
+
+        monarch_with_gil_blocking(GilSite::Test, |py| {
+            let err = pyo3::exceptions::PyValueError::new_err("endpoint_boom");
+            let exc = err.into_value(py).into_any();
+            let ep = PyString::new(py, "train_step").into_any().unbind();
+            let _guard = span.enter();
+            log_endpoint_exception(py, exc, ep, PyActorAddr::from(addr));
+        });
+
+        let events = recording.tail();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].metadata.level(), &tracing::Level::INFO);
+        let fields = events[0].json_fields();
+        assert_eq!(
+            fields.get("actor_id"),
+            Some(&serde_json::json!(expected_id))
+        );
+        assert_eq!(
+            fields.get("actor_name"),
+            Some(&serde_json::json!(expected_name))
+        );
+        assert_eq!(
+            fields.get("endpoint"),
+            Some(&serde_json::json!("train_step"))
+        );
+        assert!(
+            fields
+                .get("message")
+                .and_then(|v| v.as_str())
+                .is_some_and(|m| m.contains("exception occurred in endpoint:")
+                    && m.contains("endpoint_boom"))
+        );
     }
 }
