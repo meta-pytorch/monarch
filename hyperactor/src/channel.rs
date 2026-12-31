@@ -889,7 +889,7 @@ impl ChannelTransport {
     }
 
     /// Returns true if this transport can carry the duplex byte-stream
-    /// protocol (see [`crate::channel::net::duplex`]). This is a
+    /// protocol (see [`crate::channel::duplex`]). This is a
     /// distinct predicate from [`is_net`](Self::is_net): the in-process
     /// [`Local`](ChannelTransport::Local) transport is not a kernel
     /// socket (so `is_net` is false) yet is still served over the net
@@ -1066,7 +1066,7 @@ pub enum ChannelAddr {
     Local(u64),
 
     /// A unix domain socket address. Supports both absolute path names as
-    ///  well as "abstract" names per https://manpages.debian.org/unstable/manpages/unix.7.en.html#Abstract_sockets
+    ///  well as "abstract" names per <https://manpages.debian.org/unstable/manpages/unix.7.en.html#Abstract_sockets>
     Unix(net::unix::SocketAddr),
 
     /// A pair of addresses, one for the client and one for the server:
@@ -1647,7 +1647,7 @@ impl ChannelAddr {
 }
 
 /// Universal channel transmitter. Manages the link state, reconnections,
-/// etc. on top of a [`net::Link`].
+/// etc. on top of a `net::Link`.
 pub struct ChannelTx<M: RemoteMessage> {
     sender: mpsc::UnboundedSender<(M, CompletionSink<M>, Instant)>,
     dest: ChannelAddr,
@@ -1897,7 +1897,7 @@ pub fn serve_with_listener<M: RemoteMessage>(
 /// Serve a muxed listener on `addr`. Simplex clients (dialed via
 /// [`channel::dial`](dial)) deliver into the bundled [`ChannelRx<M>`];
 /// duplex clients (dialed via [`channel::duplex::dial`](net::duplex::dial))
-/// populate the bundled [`DuplexServer<In, Out>`]. Only net transports
+/// populate the bundled [`DuplexServer<In, Out>`](duplex::DuplexServer). Only net transports
 /// are supported; the caller picks transports that implement both
 /// protocol styles.
 ///
@@ -1943,7 +1943,7 @@ pub fn serve_mux<M: RemoteMessage, In: RemoteMessage, Out: RemoteMessage>(
 ///   is a plain value and does not own any resources.
 ///
 /// The simplex half is a [`ChannelRx<M>`] you `recv()` on; the duplex
-/// half is a [`DuplexServer<In, Out>`] you `accept()` on. Neither is
+/// half is a [`DuplexServer<In, Out>`](duplex::DuplexServer) you `accept()` on. Neither is
 /// `join()`-able — there is no separate per-half task to await.
 pub struct MuxServer<M: RemoteMessage, In: RemoteMessage, Out: RemoteMessage> {
     addr: ChannelAddr,

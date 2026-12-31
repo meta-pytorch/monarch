@@ -9,11 +9,22 @@
 // sections of code adapted from https://github.com/jonhoo/rust-ibverbs
 // Copyright (c) 2016 Jon Gjengset under MIT License (MIT)
 
+// Link-only dependency: its build script builds and links rdma-core (see
+// Cargo.toml). Buck gets rdma-core from third-party instead.
+#[cfg(cargo)]
+use monarch_cpp_static_libs as _;
+
 mod inner {
     #![allow(non_upper_case_globals)]
     #![allow(non_camel_case_types)]
     #![allow(non_snake_case)]
     #![allow(unused_attributes)]
+    // Bindgen copies CUDA/HIP header comments into doc comments verbatim,
+    // including a `[0,1]` range and a bare NVIDIA URL that rustdoc rejects.
+    // Only the Cargo build includes those bindings here, so the hand-written
+    // docs below stay checked in Buck builds.
+    #![cfg_attr(cargo, allow(rustdoc::broken_intra_doc_links))]
+    #![cfg_attr(cargo, allow(rustdoc::bare_urls))]
     #[cfg(not(cargo))]
     use crate::ibv_wc_flags;
     #[cfg(not(cargo))]

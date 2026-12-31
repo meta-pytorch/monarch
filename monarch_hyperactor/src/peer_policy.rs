@@ -12,7 +12,7 @@
 //! whether to admit the connection. It waits for the decision before reading
 //! the first Monarch frame.
 //!
-//! Use [`register_peer_policy`] to install one policy for the process. The
+//! Use `register_peer_policy` to install one policy for the process. The
 //! callback receives the peer's certificate chain as `list[bytes]` and a dict
 //! with the peer's address (`source`) and the listener's address (`dest`).
 //! Return `True` to admit the peer or `False` to refuse it.

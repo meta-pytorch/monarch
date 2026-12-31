@@ -183,18 +183,19 @@ impl Flattrs {
 
     /// Set an entry by its `(key_hash, serialized_value)` pair,
     /// replacing any existing entry under the same `key_hash`.
-    /// Collision semantics match [`set`]: in-place overwrite when
-    /// the new value is the same size, otherwise compact-and-append.
-    /// A later write under the same key hash is the value returned
-    /// by [`get`].
+    /// Collision semantics match [`set`](Self::set): in-place
+    /// overwrite when the new value is the same size, otherwise
+    /// compact-and-append. A later write under the same key hash is
+    /// the value returned by [`get`](Self::get).
     ///
-    /// This is the lower-level companion to the typed [`set`] API,
+    /// This is the lower-level companion to the typed
+    /// [`set`](Self::set) API,
     /// intended for callers that already have a key hash and
     /// pre-serialized bytes in hand — for example, copying
     /// entries across `Flattrs` buffers without re-deserializing,
     /// or stamping typed `Attrs` entries through a crate boundary
     /// where the concrete `Key<T>` is out of scope. Most callers
-    /// should prefer [`set`].
+    /// should prefer [`set`](Self::set).
     pub fn set_serialized(&mut self, key_hash: u64, serialized: &[u8]) {
         // If key exists, either overwrite in place or compact + append.
         if let Some((offset, old_len)) = self.find_entry_location(key_hash) {
@@ -273,7 +274,7 @@ impl Flattrs {
     /// `Flattrs`. Intended for generic copy paths that need to
     /// transfer entries without knowing their typed schema (e.g.
     /// filter-and-copy helpers keyed by meta marker). Callers that
-    /// need typed access should use the typed [`get`] API.
+    /// need typed access should use the typed [`get`](Self::get) API.
     pub fn iter(&self) -> FlattrsIter<'_> {
         FlattrsIter {
             buffer: &self.buffer,

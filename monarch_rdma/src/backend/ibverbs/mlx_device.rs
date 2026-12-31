@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Mellanox backend for [`IbvDevice`].
+//! Mellanox backend for `IbvDevice`.
 
 use std::sync::Arc;
 

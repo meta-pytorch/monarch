@@ -17,15 +17,14 @@
 //!
 //! `ResourceId` is the stable key used by resource messages in `resource.rs`
 //! (`GetRankStatus`, `WaitRankStatus`, `CreateOrUpdate`, `Stop`, `GetState`,
-//! `StreamState`, and `List`) and by the internal state maps in `proc_agent.rs`
-//! and `host_mesh/host_agent.rs`.
+//! `StreamState`, and `List`) and by the internal state map in
+//! `host_mesh/host_agent.rs`.
 //!
 //! The same logical resource may be rendered into other name spaces:
 //!
 //! - The control-plane resource name is `ResourceId::to_string()`.
 //! - The runtime actor id is carried as `ActorMeshId::uid()` by
-//!   `ProcRef::actor_id()` in `proc_mesh.rs` and by `ProcAgent` when it calls
-//!   `remote.gspawn(...)`.
+//!   `ProcRef::actor_id()` in `proc_mesh.rs`.
 //! - The runtime proc name is `ResourceId::to_string()`, which is consumed by
 //!   `host_mesh.rs` and by `HostAgent` when it spawns a proc on a host.
 //! - Telemetry uses `display_label()` for human-facing `given_name`, while

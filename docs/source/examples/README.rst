@@ -150,17 +150,25 @@ Debugging, Observability & Research
          Dispatch tensor and tensor-level operations across a distributed mesh
          of workers and GPUs.
 
+.. The cards above are the curated entry points. This toctree reaches the
+   DDP and Kubernetes GRPO examples through their generated sub-gallery
+   indexes, and it also lists the GRPO simulation examples, which have no
+   card, so every generated page sits in the navigation once.
+
 .. toctree::
    :hidden:
 
    /generated/examples/ping_pong
    /generated/examples/crawler
-   /generated/examples/ddp/spmd_ddp
-   /generated/examples/ddp/spmd_job
-   /generated/examples/ddp/kubernetes_ddp
+   /generated/examples/ddp/index
+   /generated/examples/grpo/index
    /generated/examples/grpo_actor
    /generated/examples/grpo_yield
-   /generated/examples/grpo/kubernetes_grpo
+   /generated/examples/grpo_actor_te
+   /generated/examples/grpo_sim
+   /generated/examples/grpo_te_sim
+   /generated/examples/grpo_forge_sim
+   /generated/examples/grpo_forge_lib
    /generated/examples/gpu_sharing
    /generated/examples/sglang_actors
    /generated/examples/distributed_tensors

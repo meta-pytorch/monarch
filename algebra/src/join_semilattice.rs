@@ -301,7 +301,7 @@ impl From<bool> for All {
 /// Keys are optional; values form a join-semilattice. The induced
 /// lattice order is:
 ///
-///   m1 ≤ m2  iff  for all k, m1[k] ≤ m2[k]
+///   m1 ≤ m2  iff  for all k, m1\[k\] ≤ m2\[k\]
 ///
 /// Operationally, `join` is:
 /// - keys: union of the key sets

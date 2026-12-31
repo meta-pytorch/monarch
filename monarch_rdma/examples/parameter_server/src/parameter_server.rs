@@ -572,7 +572,6 @@ pub async fn run(num_workers: usize, num_steps: usize) -> Result<(), anyhow::Err
             "parameter_server",
             &(ps_rdma_manager.get(0).unwrap().clone(), num_workers),
         )
-        .await
         .unwrap();
 
     // The parameter server is a single actor, we can just grab it and call it directly.
@@ -581,7 +580,6 @@ pub async fn run(num_workers: usize, num_steps: usize) -> Result<(), anyhow::Err
     tracing::info!("spawning worker actors");
     let worker_actor_mesh: ActorMesh<WorkerActor> = worker_proc_mesh
         .spawn(instance, "worker_actors", &())
-        .await
         .unwrap();
 
     // We intentionally decouple spawning with initialization, which is fairly common in Ray workloads

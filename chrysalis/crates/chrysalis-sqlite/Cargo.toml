@@ -13,8 +13,8 @@ license = "BSD-3-Clause"
 chrysalis = { version = "0.0.0", path = "../chrysalis" }
 chrysalis-core = { version = "0.0.0", path = "../chrysalis-core" }
 chrysalis-transport = { version = "0.0.0", path = "../chrysalis-transport" }
-libsql = { version = "0.10.0", features = ["core", "remote", "tls"], default-features = false }
+libsql = { version = "0.10.1", features = ["core", "remote", "tls"], default-features = false }
 sha2 = "0.11.3"
-thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
+thiserror = "2.0.27"
+tokio = { version = "1.55.1", features = ["full", "test-util", "tracing"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }

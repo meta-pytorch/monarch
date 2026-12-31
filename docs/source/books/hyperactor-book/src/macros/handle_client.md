@@ -11,7 +11,7 @@ This is where `#[derive(HandleClient)]` comes in.
 ```rust
 impl<T> ShoppingListClient for ActorHandle<T>
 where
-  T: ShoppingListHandler + Send + Sync + 'static`
+  T: ShoppingListHandler + Send + Sync + 'static
 ```
 
 This means you can call methods like `.add(...)` or `.list(...)` directly on an `ActorHandle<T>` without needing to manually implement the `ShoppingListClient` trait:

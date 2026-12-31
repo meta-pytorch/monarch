@@ -141,45 +141,6 @@ impl Remote {
 
 Given a concrete `A: Actor`, `name_of` returns the string name that was registered by `#[spawnable]` or `register_spawnable!(...)`. This is used by caller-side APIs that *start from a Rust type* and need to put a string type name on the wire for a remote spawn request.
 
-For example, `spawn_with_name_inner`  constructs an `ActorSpec` by first resolving the type `A` to its global name:
-```rust
-impl ProcMeshRef {
-  async fn spawn_with_name_inner<A: RemoteSpawn>(
-      &self,
-      cx: &impl context::Actor,
-      name: Name,
-      params: &A::Params,
-  ) -> v1::Result<ActorMesh<A>>
-  {
-      let remote = Remote::collect();
-
-      // Caller starts from the Rust type `A` → resolve to a global type name.
-      let actor_type = remote
-          .name_of::<A>()
-          .ok_or(Error::ActorTypeNotRegistered(type_name::<A>().to_string()))?
-          .to_string();
-
-      let serialized_params = bincode::serialize(params)?;
-      let agent_mesh = self.agent_mesh();
-
-      agent_mesh.cast(
-          cx,
-          resource::CreateOrUpdate::<mesh_agent::ActorSpec> {
-              name: name.clone(),
-              rank: Default::default(),
-              spec: mesh_agent::ActorSpec {
-                  actor_type: actor_type.clone(),      // ← string name sent over the wire
-                  params_data: serialized_params.clone(),
-                  actor_environment: cx.instance().actor_environment().clone(),
-              },
-          },
-      )?;
-
-      ...
-  }
-```
-Here the caller begins with the Rust type `A` and uses `name_of::<A>()` to obtain the global name that will be sent to the remote `Proc`. On the receiving side, the registry takes the global type name string, resolves it to a `SpawnableActor`, and then invokes that entry's `gspawn` function to construct the actor.
-
 ### Spawning by name: `Remote::gspawn`
 ```rust
 impl Remote {

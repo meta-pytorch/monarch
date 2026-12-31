@@ -130,16 +130,16 @@ async def test_bind_and_pickling() -> None:
     proc_mesh_handle = spawn_proc_mesh()
     actor_mesh = spawn_actor_mesh(proc_mesh_handle)
     proc_mesh = await proc_mesh_handle
+    instance = context().actor_instance._as_rust()
     # Complete each mesh before exercising its resolved pickle path.
-    assert await actor_mesh.initialized() is None
+    assert await actor_mesh.initialized(instance) is None
     pickle.dumps(actor_mesh)
 
     actor_mesh_ref = actor_mesh.new_with_region(proc_mesh.region)
-    assert await actor_mesh_ref.initialized() is None
+    assert await actor_mesh_ref.initialized(instance) is None
     obj = pickle.dumps(actor_mesh_ref)
     pickle.loads(obj)
 
-    instance = context().actor_instance._as_rust()
     await proc_mesh.stop_nonblocking(instance, "test cleanup")
 
 

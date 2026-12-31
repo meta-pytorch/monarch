@@ -78,13 +78,12 @@ class HostMesh(MeshTrait):
     processes and actors.
 
     Can be used as an async context manager, which will shut down the hosts on
-    exit:
-    ```
-    host_mesh = job.state().hosts
-    async with host_mesh:
-        # spawn proc meshes, actor meshes, etc.
-    # shutdown() is called automatically on exit.
-    ```
+    exit::
+
+        host_mesh = job.state().hosts
+        async with host_mesh:
+            # spawn proc meshes, actor meshes, etc.
+        # shutdown() is called automatically on exit.
 
     If you don't want to shutdown the hosts, you don't need to use it as a
     context manager.

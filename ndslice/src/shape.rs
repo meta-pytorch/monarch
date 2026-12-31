@@ -72,7 +72,8 @@ impl Shape {
     /// Creates a new shape with the provided labels, which describe the
     /// provided Slice.
     ///
-    /// Shapes can also be constructed by way of the [`shape`] macro, which
+    /// Shapes can also be constructed by way of the
+    /// [`shape`](macro@crate::shape) macro, which
     /// creates a by-construction correct slice in row-major order given a set of
     /// sized dimensions.
     pub fn new(labels: Vec<String>, slice: Slice) -> Result<Self, ShapeError> {
@@ -231,7 +232,8 @@ impl From<&Region> for Shape {
 
 /// Iterator over subshapes obtained by fixing a prefix of dimensions.
 ///
-/// This iterator is produced by [`Shape::select_iter(dims)`], and
+/// This iterator is produced by
+/// [`Shape::select_iter(dims)`](Shape::select_iter), and
 /// yields one `Shape` per coordinate prefix in the first `dims`
 /// dimensions.
 ///

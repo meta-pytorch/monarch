@@ -118,7 +118,6 @@ use std::collections::HashSet;
 use std::ops::Deref;
 use std::ops::DerefMut;
 use std::str::FromStr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use hyperactor::ActorId;
@@ -532,7 +531,7 @@ impl HostMesh {
         Self::local_with_bootstrap(BootstrapCommand::current()?).await
     }
 
-    /// Same as [`local`], but the caller supplies the
+    /// Same as [`local`](Self::local), but the caller supplies the
     /// `BootstrapCommand` instead of deriving it from the current
     /// process.
     ///
@@ -587,7 +586,8 @@ impl HostMesh {
     /// Create a local in-process host mesh where all procs run in the
     /// current OS process.
     ///
-    /// Unlike [`local`] which spawns child processes for each proc,
+    /// Unlike [`local`](Self::local) which spawns child processes
+    /// for each proc,
     /// this method uses [`LocalProcManager`] to run everything
     /// in-process. This makes all actors visible in the admin tree
     /// (useful for debugging with the TUI).
@@ -1139,22 +1139,11 @@ impl HostMeshRef {
         region: &Region,
         agents: Vec<ActorRef<HostAgent>>,
     ) -> crate::Result<ActorMeshRef<HostAgent>> {
-        let members = Arc::new(
-            agents
-                .into_iter()
-                .map(|agent| agent.actor_addr().clone())
-                .collect_mesh::<ValueMesh<_>>(region.clone())
-                .map_err(|error| crate::Error::ConfigurationError(error.into()))?,
-        );
-
-        Ok(ActorMeshRef::new_managed(
+        ActorMeshRef::try_new(
             ActorMeshId::singleton(Label::strip(host_agent::HOST_MESH_AGENT_ACTOR_NAME)),
-            // The host-agent mesh is not backed by a user proc mesh.
-            None,
             region.clone(),
-            None,
-            members,
-        ))
+            agents,
+        )
     }
 
     async fn cast_drain(
@@ -2363,12 +2352,10 @@ mod tests {
             .await
             .unwrap();
 
-        let actor_mesh: ActorMesh<testactor::TestActor> = proc_mesh
-            .spawn(&testing::instance(), "test", &())
-            .await
-            .unwrap();
+        let actor_mesh: ActorMesh<testactor::TestActor> =
+            proc_mesh.spawn(&testing::instance(), "test", &()).unwrap();
 
-        testactor::assert_mesh_shape(actor_mesh).await;
+        testactor::assert_mesh_shape(actor_mesh.actor_mesh_ref()).await;
 
         HostMesh::take(host_mesh)
             .shutdown(&instance)
@@ -2574,7 +2561,7 @@ mod tests {
         assert_eq!(unique_proc_ids.len(), proc_ids.len());
 
         let actor_mesh: ActorMesh<testactor::TestActor> =
-            proc_mesh.spawn(instance, "test", &()).await.unwrap();
+            proc_mesh.spawn(instance, "test", &()).unwrap();
 
         let mut attrs_override = Attrs::new();
         attrs_override.set(

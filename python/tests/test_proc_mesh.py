@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import os
 import pathlib
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import warnings
+import weakref
 from contextlib import ExitStack
 from functools import partial
 from types import SimpleNamespace
@@ -52,7 +54,6 @@ from monarch._src.actor.proc_mesh import (
     unregister_proc_mesh_spawn_callback,
 )
 from monarch._src.job.process import ProcessJob
-from monarch.config import parametrize_config
 from scoped_state import scoped_state
 
 
@@ -830,6 +831,29 @@ def test_proc_mesh_spawn_single_actor() -> None:
 
 @pytest.mark.timeout(60)
 @isolate_in_subprocess
+def test_stopped_actor_mesh_is_released() -> None:
+    with scoped_state(ProcessJob({"hosts": 1}), cached_path=None) as state:
+        proc_mesh = state.hosts.spawn_procs(name="test_proc")
+        kept = proc_mesh.spawn("kept", TestActor, 1)
+        stopped = proc_mesh.spawn("stopped", TestActor, 2)
+        assert stopped.get_value.call_one().get() == 2
+        children = context().actor_instance._children
+        assert children is not None
+        assert any(child is stopped for child in children)
+
+        stopped.stop().get(timeout=30)
+        released = weakref.ref(stopped)
+        del stopped
+        # The next spawn drops creation-finished meshes from the pending list.
+        proc_mesh.spawn("later", TestActor, 3)
+        gc.collect()
+        assert released() is None
+        assert any(child is kept for child in children)
+        assert kept.get_value.call_one().get() == 1
+
+
+@pytest.mark.timeout(60)
+@isolate_in_subprocess
 def test_proc_mesh_multi_actor() -> None:
     with scoped_state(ProcessJob({"hosts": 4}), cached_path=None) as state:
         host = state.hosts
@@ -1076,7 +1100,6 @@ def test_raw_proc_mesh_pickle_blocks_on_proc_mesh_init() -> None:
 
 
 @pytest.mark.timeout(60)
-@parametrize_config(use_direct_spawn={False})
 @isolate_in_subprocess
 async def test_actor_spawn_then_immediate_shutdown() -> None:
     with ExitStack() as cleanup:
@@ -1142,7 +1165,7 @@ async def test_actor_spawn_then_immediate_shutdown() -> None:
         assert drain_order == ["failed", "succeeded"]
         assert not failed.stop_called
         assert not succeeded.stop_called
-        assert await actor_mesh.initialized is None
+        assert await cast(ActorMesh[TestActor], actor_mesh)._created is None
         assert proc_mesh._pending_actor_spawns == []
 
 

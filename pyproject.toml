@@ -97,6 +97,12 @@ torch = [
 [tool.uv]
 prerelease = "allow"  # Required for torch nightly builds (pre-release versions)
 required-environments = ["sys_platform == 'linux'"]  # Force resolution for Linux x86_64
+# Monarch supports CPython on Linux and macOS only; torch publishes no wheels
+# for other environments, so resolving them fails.
+environments = [
+    "sys_platform == 'linux' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'darwin' and platform_python_implementation == 'CPython'",
+]
 python-preference = "managed"  # Use uv-managed Python installations
 python-downloads = "automatic"  # Automatically download Python if needed
 cache-keys = [

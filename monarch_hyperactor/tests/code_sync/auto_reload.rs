@@ -61,9 +61,8 @@ CONSTANT = "initial_constant"
         .await
         .unwrap();
     let params = AutoReloadParams {};
-    let actor_mesh: ActorMesh<AutoReloadActor> = proc_mesh
-        .spawn(instance, "auto_reload_test", &params)
-        .await?;
+    let actor_mesh: ActorMesh<AutoReloadActor> =
+        proc_mesh.spawn(instance, "auto_reload_test", &params)?;
     // The actor installs its import hook during construction, so it must
     // start before the test imports the module it should track.
     actor_mesh.wait_started(instance).await?;

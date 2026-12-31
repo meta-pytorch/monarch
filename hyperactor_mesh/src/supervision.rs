@@ -19,7 +19,7 @@
 //! name as an `on mesh "{name}"` segment when `actor_mesh_name`
 //! is populated; stable identifiers continue to appear in detail
 //! segments where the renderer already includes them.
-//! A data actor mesh labels each member's supervision events with
+//! An actor mesh labels each member's supervision events with
 //! its mesh id, so the owner's supervision handler names the failed
 //! mesh from the event (see `ACTOR_MESH_ID` in `actor_mesh.rs` and
 //! `PythonActor::handle_supervision_event` in
@@ -36,9 +36,8 @@
 //!   Some(controller_id)`; `send_state_change` is the sole controller-to-owner
 //!   failure post and stamps before posting.
 //! - **MFCA-2 (same identity):** the stamped id is
-//!   `cx.instance().self_addr().id()`, which equals the id a consumer reads
-//!   from the mesh's controller ref (`ActorMesh::controller`, or the proc-mesh
-//!   controller).
+//!   `cx.instance().self_addr().id()`, which equals the id of the proc mesh's
+//!   controller ref (`ProcMesh::controller`).
 //! - **MFCA-3 (subject/source separation):** `event.actor_id` (the event
 //!   subject/root cause) and `reporting_controller` (the reporter) are separate
 //!   roles; their values may coincide on a controller-originated event, but
@@ -151,7 +150,7 @@ pub(crate) fn typed_proc_failure(status: &ActorStatus) -> (&str, ProcFailure) {
 pub struct MeshFailure {
     /// Mesh name carried by the `MeshFailure` construction site,
     /// when locally available. On the direct actor-handled path
-    /// this is the failed member's recorded data mesh id. On
+    /// this is the failed member's recorded actor mesh id. On
     /// controller-owned paths this is the monitored mesh name
     /// supplied by the controller path.
     pub actor_mesh_name: Option<String>,

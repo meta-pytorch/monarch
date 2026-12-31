@@ -33,7 +33,11 @@ use crate::runtime;
 use crate::shape::PyPoint;
 use crate::supervision::PickledException;
 
-#[pyclass(name = "Instance", module = "monarch._src.actor.actor_mesh")]
+#[pyclass(
+    name = "Instance",
+    module = "monarch._src.actor.actor_mesh",
+    from_py_object
+)]
 pub struct PyInstance {
     inner: Instance<PythonActor>,
     #[pyo3(get, set)]

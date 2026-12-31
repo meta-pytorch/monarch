@@ -7,7 +7,8 @@
 # pyre-strict
 
 """
-Mock actors and training loop for TorchForge GRPO simulation.
+Mock Actors and Training Loop for TorchForge GRPO Simulation
+============================================================
 
 This module provides lightweight mock implementations of TorchForge actors
 that can be used with Monarch's patch_actor mechanism to test GRPO training

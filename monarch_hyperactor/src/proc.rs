@@ -35,7 +35,8 @@ use crate::runtime::signal_safe_block_on;
 #[pyclass(
     frozen,
     name = "Uid",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyUid {
@@ -130,7 +131,8 @@ impl PyUid {
 #[pyclass(
     frozen,
     name = "ProcId",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyProcId {
@@ -192,7 +194,8 @@ impl PyProcId {
 #[derive(Clone, Debug)]
 #[pyclass(
     name = "Proc",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc",
+    from_py_object
 )]
 pub struct PyProc {
     pub(super) inner: Proc,
@@ -309,7 +312,8 @@ impl PyProc {
 #[pyclass(
     frozen,
     name = "ActorAddr",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc",
+    from_py_object
 )]
 #[derive(Clone)]
 pub struct PyActorAddr {
@@ -451,7 +455,7 @@ enum InstanceStatus {
     Stopped,
 }
 
-/// Wrapper around a [`Any`] that allows returning it to python and
+/// Wrapper around a [`wirevalue::Any`] that allows returning it to python and
 /// passed to python based detached actors to send to other actors.
 #[pyclass(
     frozen,

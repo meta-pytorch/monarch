@@ -18,7 +18,7 @@ arrow-ord = "=57.3.0"
 arrow-pyarrow = "=57.3.0"
 arrow-schema = "=57.3.0"
 arrow-select = "=57.3.0"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 datafusion = { version = "52.5.0", features = ["datetime_expressions", "nested_expressions", "recursive_protection", "sql", "string_expressions", "unicode_expressions"], default-features = false }
 erased-serde = "0.4.12"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
@@ -33,7 +33,7 @@ pyo3 = { version = "0.28.3", features = ["anyhow", "multiple-pymethods", "py-clo
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
-tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
+tokio = { version = "1.55.1", features = ["full", "test-util", "tracing"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
 

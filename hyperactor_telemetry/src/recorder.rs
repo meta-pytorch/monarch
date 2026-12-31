@@ -462,8 +462,9 @@ struct RecordingState {
     spool: Spool<Event>,
 }
 
-/// A recorder captures events from a [`tracing::span`] and records them
-/// to a [`mpsc::UnboundedSender`]. In order to record events, the recorder's
+/// A recorder captures events from a [`tracing::Span`] and records them
+/// to a [`mpsc::UnboundedSender`](tokio::sync::mpsc::UnboundedSender).
+/// In order to record events, the recorder's
 /// layer ([`Recorder::layer`]) must be installed into the relevant tracing
 /// subscriber.
 pub struct Recorder {

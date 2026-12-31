@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use futures::TryStreamExt as _;
 use futures::stream;
 use hyperactor::Actor;
 use hyperactor::ActorAddr;
@@ -70,8 +71,9 @@ use uuid::Uuid;
 
 use crate::ActorMeshRef;
 use crate::ValueMesh;
-use crate::actor_mesh::DataMeshDisplayName;
+use crate::actor_mesh::ActorMeshDisplayName;
 use crate::mesh_id::ActorMeshId;
+use crate::resource;
 use crate::resource::RankRepr;
 use crate::supervision::MeshFailure;
 
@@ -370,6 +372,21 @@ impl MeshMonitor {
         if self.region().num_ranks() == 0 {
             return std::future::pending().await;
         }
+        let (rank, failure) = self.first_failure().await;
+        let mut failure = monitor_failure_to_mesh_failure(rank, &failure);
+        failure.actor_mesh_name = self.mesh_id.as_ref().map(ToString::to_string);
+        failure.event.display_name = self
+            .display_names
+            .as_ref()
+            .and_then(|names| names.get(rank))
+            .cloned();
+        failure
+    }
+
+    /// Wait for the first failure among this view's ranks, including one
+    /// already recorded, and return it with its rank in this view. Must not
+    /// be called on an empty view.
+    async fn first_failure(&self) -> (usize, MonitorFailure) {
         let mut statuses = self.root.statuses.clone();
         let mut seen = 0;
         let (rank, failure) = loop {
@@ -396,14 +413,7 @@ impl MeshMonitor {
                 break (0, self.terminal_outcome(0, &statuses.borrow()));
             }
         };
-        let mut failure = monitor_failure_to_mesh_failure(rank, &failure);
-        failure.actor_mesh_name = self.mesh_id.as_ref().map(ToString::to_string);
-        failure.event.display_name = self
-            .display_names
-            .as_ref()
-            .and_then(|names| names.get(rank))
-            .cloned();
-        failure
+        (rank, failure)
     }
 
     /// Observe this region and name the failed actor in its spawn region.
@@ -411,7 +421,7 @@ impl MeshMonitor {
         &self,
         cx: &impl context::Actor,
         mesh_id: &ActorMeshId,
-        display_name: Option<&DataMeshDisplayName>,
+        display_name: Option<&ActorMeshDisplayName>,
     ) -> MeshFailure {
         let _activation = self.activate(cx);
         let mut failure = self.wait_for_failure().await;
@@ -452,6 +462,49 @@ impl MeshMonitor {
         (0..self.view.root_ranks.len())
             .map(|rank| self.terminal_outcome(rank, &table))
             .collect()
+    }
+
+    /// Wait until every monitored rank's actor has started, meaning its status
+    /// is past [`ActorStatus::Initializing`].
+    ///
+    /// Each rank's proc is asked directly for the actor's status until it
+    /// starts; see [`wait_rank_started`] for how `timeout` bounds the wait.
+    /// The wait also ends at the first failure this monitor records for a
+    /// rank, including one recorded before the call, so a rank that already
+    /// stopped or failed fails the wait at once. It does not activate the
+    /// monitor: terminal notifications apply while it is dormant.
+    pub async fn wait_all_started(
+        &self,
+        cx: &impl context::Actor,
+        timeout: Duration,
+    ) -> crate::Result<()> {
+        let num_ranks = self.region().num_ranks();
+        if num_ranks == 0 {
+            return Ok(());
+        }
+        let polls = self
+            .view
+            .actors
+            .values()
+            .enumerate()
+            .map(|(rank, actor)| async move {
+                wait_rank_started(cx, &actor, timeout)
+                    .await
+                    .map_err(|status| (rank, status))
+            });
+        let polls = stream::iter(polls)
+            .buffer_unordered(num_ranks)
+            .try_collect::<Vec<()>>();
+        let (rank, status) = tokio::select! {
+            result = polls => match result {
+                Ok(_) => return Ok(()),
+                Err(failure) => failure,
+            },
+            (rank, failure) = self.first_failure() => (rank, start_failure_status(&failure)),
+        };
+        Err(crate::Error::ActorSpawnError {
+            statuses: (rank, status).into(),
+        })
     }
 
     /// Run `fut` until it completes or any monitored rank fails.
@@ -540,6 +593,88 @@ fn monitor_failure_to_mesh_failure(rank: usize, failure: &MonitorFailure) -> Mes
         // Synthesized locally from direct per-rank monitoring, not a
         // controller report.
         reporting_controller: None,
+    }
+}
+
+/// The startup status that a recorded failure ends a start wait with.
+fn start_failure_status(failure: &MonitorFailure) -> resource::Status {
+    match failure {
+        MonitorFailure::ActorStopped { .. } => resource::Status::Stopped,
+        MonitorFailure::ActorGone { .. } => resource::Status::NotExist,
+        MonitorFailure::StatusRequestTimedOut { timeout_millis, .. } => {
+            resource::Status::Timeout(Duration::from_millis(*timeout_millis))
+        }
+        failure => resource::Status::Failed(failure.to_string()),
+    }
+}
+
+/// Wait until `actor` has started, or return the status that ended the wait.
+///
+/// `timeout` mirrors the actor's supervisor, which expects its worker to link
+/// within `timeout` and then to answer within `timeout` at a time. Until the
+/// actor exists, its proc holds each status request, so a reply that the actor
+/// does not exist normally arrives only after the proc's own timeout. An
+/// earlier such reply is retried until `timeout` has passed since the wait
+/// began; after that, the wait fails with [`resource::Status::NotExist`]. Once
+/// the actor exists, the wait has no deadline, but each request must be
+/// answered within `timeout`. An unanswered request fails the wait with
+/// [`resource::Status::Timeout`], and a reply that the actor no longer exists
+/// fails it with [`resource::Status::NotExist`].
+async fn wait_rank_started(
+    cx: &impl context::Actor,
+    actor: &ActorAddr,
+    timeout: Duration,
+) -> Result<(), resource::Status> {
+    let spawn_deadline = Instant::now() + timeout;
+    let mut exists = false;
+    let mut delay = Duration::from_millis(10);
+    loop {
+        let (reply, receiver) = cx.mailbox().open_once_port::<Option<ActorStatus>>();
+        let mut reply_ref = reply.bind();
+        reply_ref.return_undeliverable(false);
+        let mut status_port = actor.status_port();
+        status_port.return_undeliverable(false);
+        status_port.post(
+            cx,
+            StatusMessage::GetStatus {
+                reply: reply_ref,
+                delivery: None,
+            },
+        );
+        let reply_deadline = if exists {
+            Instant::now() + timeout
+        } else {
+            spawn_deadline
+        };
+        let status = tokio::select! {
+            status = receiver.recv() => status.ok().flatten(),
+            _ = tokio::time::sleep_until(reply_deadline) => {
+                return Err(resource::Status::Timeout(timeout));
+            }
+        };
+        match status {
+            // The actor existed and has since been removed from its proc.
+            None if exists => return Err(resource::Status::NotExist),
+            // The actor has not been created yet.
+            None => {}
+            // The actor is still in `Actor::init`.
+            Some(ActorStatus::Unknown | ActorStatus::Created | ActorStatus::Initializing) => {
+                exists = true;
+            }
+            Some(ActorStatus::Stopping(_)) => return Err(resource::Status::Stopping),
+            Some(ActorStatus::Stopped(_)) => return Err(resource::Status::Stopped),
+            Some(status @ ActorStatus::Failed(_)) => {
+                return Err(resource::Status::Failed(status.to_string()));
+            }
+            Some(_) => return Ok(()),
+        }
+        let next = Instant::now() + delay;
+        if !exists && next >= spawn_deadline {
+            tokio::time::sleep_until(spawn_deadline).await;
+            return Err(resource::Status::NotExist);
+        }
+        tokio::time::sleep_until(next).await;
+        delay = (delay * 2).min(Duration::from_secs(1));
     }
 }
 
@@ -919,17 +1054,184 @@ mod tests {
     use std::collections::HashSet;
 
     use hyperactor::ActorRef;
+    use hyperactor::Gateway;
     use hyperactor::Proc;
+    use hyperactor::ProcAddr;
+    use hyperactor::ProcId;
     use hyperactor::Uid;
     use hyperactor::id::Label;
+    use hyperactor::mailbox::BoxedMailboxSender;
+    use hyperactor::mailbox::MailboxSender;
+    use hyperactor::mailbox::MessageEnvelope;
+    use hyperactor::mailbox::PortHandle;
+    use hyperactor::mailbox::Undeliverable;
     use hyperactor_cast::cast_actor::CAST_ACTOR_NAME;
     use hyperactor_cast::cast_actor::CastActor;
     use ndslice::Region;
     use ndslice::extent;
+    use timed_test::async_timed_test;
+    use tokio::sync::mpsc;
     use tokio::time::Duration;
 
     use super::*;
     use crate::testactor;
+
+    struct SilentPeer(mpsc::UnboundedSender<MessageEnvelope>);
+
+    #[async_trait]
+    impl MailboxSender for SilentPeer {
+        fn post_unchecked(
+            &self,
+            envelope: MessageEnvelope,
+            _return_handle: PortHandle<Undeliverable<MessageEnvelope>>,
+        ) {
+            self.0.send(envelope).unwrap();
+        }
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_wait_rank_started_times_out_on_silent_proc() {
+        let gateway = Gateway::isolated();
+        let proc = Proc::builder()
+            .shared_gateway(gateway.clone())
+            .build()
+            .unwrap();
+        let client = proc.client("client");
+        let peer_uid = Uid::anonymous();
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let _peer = gateway.attach_peer(
+            peer_uid.clone(),
+            BoxedMailboxSender::new(SilentPeer(requests)),
+        );
+        let actor = ProcAddr::new(
+            ProcId::anonymous(),
+            gateway.default_location().append_via(peer_uid),
+        )
+        .actor_addr("uncreated");
+        let timeout = Duration::from_secs(2);
+        let mut wait = std::pin::pin!(wait_rank_started(&client, &actor, timeout));
+        let request = tokio::select! {
+            result = &mut wait => panic!("a silent proc ended the startup wait early: {result:?}"),
+            request = received.recv() => request.unwrap(),
+        };
+        assert!(matches!(
+            request.deserialized::<StatusMessage>().unwrap(),
+            StatusMessage::GetStatus { .. }
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1200), &mut wait)
+                .await
+                .is_err(),
+            "silence must not end the startup wait before its deadline"
+        );
+        assert!(
+            received.try_recv().is_err(),
+            "the pending query is not retried"
+        );
+
+        let status = tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("the deadline should end the startup wait")
+            .expect_err("an unanswered query cannot confirm startup");
+        assert_eq!(status, resource::Status::Timeout(timeout));
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_wait_all_started_ends_on_recorded_failure() {
+        let gateway = Gateway::isolated();
+        let proc = Proc::builder()
+            .shared_gateway(gateway.clone())
+            .build()
+            .unwrap();
+        let client = proc.client("client");
+        let peer_uid = Uid::anonymous();
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let _peer = gateway.attach_peer(
+            peer_uid.clone(),
+            BoxedMailboxSender::new(SilentPeer(requests)),
+        );
+        let peer = ProcAddr::new(
+            ProcId::anonymous(),
+            gateway.default_location().append_via(peer_uid),
+        );
+        let actors = ValueMesh::new(
+            extent!(ranks = 2).into(),
+            vec![peer.actor_addr("rank0"), peer.actor_addr("rank1")],
+        )
+        .unwrap();
+        let monitor = MeshMonitor::spawn_dormant(&client, actors);
+        let timeout = Duration::from_secs(60);
+
+        // The peer answers no status request; only rank 1's terminal
+        // notification arrives, as if its proc reported the actor stopped.
+        let mut wait = std::pin::pin!(monitor.wait_all_started(&client, timeout));
+        let (tag, subscriber) = loop {
+            let envelope = tokio::select! {
+                result = &mut wait => panic!("a silent peer ended the startup wait: {result:?}"),
+                envelope = received.recv() => envelope.unwrap(),
+            };
+            if let StatusMessage::SubscribeTerminal {
+                tag: Some(tag),
+                subscriber,
+                ..
+            } = envelope.deserialized::<StatusMessage>().unwrap()
+                && tag.deserialized::<RankRepr>().unwrap() == RankRepr(Some(1))
+            {
+                break (tag, subscriber);
+            }
+        };
+        subscriber.post(
+            &client,
+            TerminalStatus {
+                tag: Some(tag),
+                status: Some(ActorStatus::Stopped("stopped by test".to_string())),
+            },
+        );
+        let error = tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("a terminal notification should end the startup wait")
+            .expect_err("a stopped rank cannot start");
+        let crate::Error::ActorSpawnError { statuses } = error else {
+            panic!("expected startup failure, got {error}");
+        };
+        assert_eq!(statuses, (1, resource::Status::Stopped).into());
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(1),
+            monitor.wait_all_started(&client, timeout),
+        )
+        .await
+        .expect("a recorded failure should end a later startup wait at once")
+        .expect_err("a stopped rank cannot start");
+        assert!(
+            matches!(error, crate::Error::ActorSpawnError { .. }),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[async_timed_test(timeout_secs = 30)]
+    async fn test_wait_rank_started_retries_absent_actor_until_deadline() {
+        let config = hyperactor_config::global::lock();
+        // The proc answers that the actor does not exist without holding the
+        // query.
+        let _pending = config.override_key(
+            hyperactor::config::PENDING_ACTOR_DELIVERY_TIMEOUT,
+            Duration::ZERO,
+        );
+        let proc = Proc::isolated();
+        let client = proc.client("client");
+        let actor = proc.proc_addr().actor_addr("uncreated");
+        let timeout = Duration::from_secs(2);
+        let started = tokio::time::Instant::now();
+        let status = wait_rank_started(&client, &actor, timeout)
+            .await
+            .expect_err("an absent actor cannot start");
+        assert_eq!(status, resource::Status::NotExist);
+        assert!(
+            started.elapsed() >= timeout,
+            "an absent reply before the deadline must be retried"
+        );
+    }
 
     #[test]
     fn test_monitor_verdict_is_typed() {
@@ -1274,12 +1576,12 @@ mod tests {
             .map(|actor_ref| actor_ref.actor_addr().clone())
             .collect();
         let region: Region = extent!(replicas = 2).into();
-        let actor_mesh = ActorMeshRef::try_new_data(
+        let actor_mesh = ActorMeshRef::try_new(
             ActorMeshId::instance(Label::new("replicas").unwrap()),
             region,
             actor_refs,
         )
-        .expect("data actor mesh should be valid");
+        .expect("actor mesh should be valid");
         let monitor = actor_mesh.monitor(&client);
 
         let (port, mut receiver) = client.open_port();

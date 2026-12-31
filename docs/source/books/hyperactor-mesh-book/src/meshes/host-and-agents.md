@@ -134,7 +134,7 @@ pub struct HostAgent {
 
 So everything it does is one of those 6 messages.
 
-### 1. CreateOrUpdate<ProcSpec>
+### 1. `CreateOrUpdate<ProcSpec>`
 
 - If we already have `created[name]`, do nothing (idempotent).
 - Otherwise call `host.spawn(name, ...)` — process-backed hosts get a `BootstrapProcConfig`, local hosts get `()`.
@@ -152,7 +152,7 @@ So everything it does is one of those 6 messages.
 - If present, return that rank with `Running` / `Stopped` / `Failed` (depending on what we know).
 - Otherwise return `NotExist`.
 
-### 4. GetState<ProcState>
+### 4. `GetState<ProcState>`
 
 - Same lookup, but return the richer state:
   - the proc's direct id at the host,

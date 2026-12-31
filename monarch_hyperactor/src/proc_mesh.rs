@@ -131,14 +131,9 @@ impl PyProcMesh {
                     mesh_name,
                     &params,
                     supervision_display_name,
-                    false,
                 )
-                .await
                 .map_err(anyhow::Error::from)?;
-            Ok::<_, PyErr>(Box::new(PythonActorMeshImpl::new_owned(
-                actor_mesh,
-                instance.deref().clone_for_py(),
-            )))
+            Ok::<_, PyErr>(Box::new(PythonActorMeshImpl::new_owned(actor_mesh)))
         };
         if emulated {
             // we give up on doing mesh spawn async for the emulated old version
@@ -229,7 +224,8 @@ impl PyProcMesh {
 #[derive(Clone)]
 #[pyclass(
     name = "ProcMeshImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh",
+    from_py_object
 )]
 pub struct PyProcMeshImpl(SharedCell<ProcMesh>);
 
@@ -245,7 +241,8 @@ impl PyProcMeshImpl {
 #[derive(Debug, Clone)]
 #[pyclass(
     name = "ProcMeshRefImpl",
-    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh"
+    module = "monarch._rust_bindings.monarch_hyperactor.proc_mesh",
+    from_py_object
 )]
 pub struct PyProcMeshRefImpl(ProcMeshRef);
 

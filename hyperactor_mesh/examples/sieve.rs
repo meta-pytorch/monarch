@@ -154,7 +154,7 @@ async fn main() -> Result<ExitCode> {
 
     let sieve_params = SieveParams { prime: 2 };
     let sieve_mesh: hyperactor_mesh::ActorMesh<SieveActor> =
-        proc_mesh.spawn(&instance, "sieve", &sieve_params).await?;
+        proc_mesh.spawn(&instance, "sieve", &sieve_params)?;
     let sieve_head = sieve_mesh.get(0).unwrap();
 
     let (prime_collector_tx, mut prime_collector_rx) = instance.open_port();

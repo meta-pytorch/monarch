@@ -936,29 +936,25 @@ pub async fn run() -> Result<(), anyhow::Error> {
     let device_2_rdma_manager_ref = device_2_rdma_manager.values().next().unwrap();
 
     // Create the CUDA RDMA actors
-    let device_1_actor_mesh: ActorMesh<CudaRdmaActor> = device_1_proc_mesh
-        .spawn(
-            instance,
-            "device_1_actor",
-            &(
-                device_1_rdma_manager_ref.clone(),
-                0usize,
-                config.buffer_size,
-            ),
-        )
-        .await?;
+    let device_1_actor_mesh: ActorMesh<CudaRdmaActor> = device_1_proc_mesh.spawn(
+        instance,
+        "device_1_actor",
+        &(
+            device_1_rdma_manager_ref.clone(),
+            0usize,
+            config.buffer_size,
+        ),
+    )?;
 
-    let device_2_actor_mesh: ActorMesh<CudaRdmaActor> = device_2_proc_mesh
-        .spawn(
-            instance,
-            "device_2_actor",
-            &(
-                device_2_rdma_manager_ref.clone(),
-                1usize,
-                config.buffer_size,
-            ),
-        )
-        .await?;
+    let device_2_actor_mesh: ActorMesh<CudaRdmaActor> = device_2_proc_mesh.spawn(
+        instance,
+        "device_2_actor",
+        &(
+            device_2_rdma_manager_ref.clone(),
+            1usize,
+            config.buffer_size,
+        ),
+    )?;
 
     // Get the actor references
     let device_1_actor = device_1_actor_mesh.values().next().unwrap();

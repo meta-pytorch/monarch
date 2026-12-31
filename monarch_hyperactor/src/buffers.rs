@@ -113,7 +113,11 @@ enum Fragment {
 /// buffer.write(b"small")  # copied into pending buffer
 /// buffer.write(b"x" * 1000)  # stored as zero-copy reference
 /// ```
-#[pyclass(subclass, module = "monarch._rust_bindings.monarch_hyperactor.buffers")]
+#[pyclass(
+    subclass,
+    module = "monarch._rust_bindings.monarch_hyperactor.buffers",
+    from_py_object
+)]
 #[derive(Clone)]
 pub struct Buffer {
     /// Finalized fragments in write order
@@ -306,7 +310,11 @@ impl Buffer {
 /// line1 = frozen.readline()
 /// line2 = frozen.readline()
 /// ```
-#[pyclass(subclass, module = "monarch._rust_bindings.monarch_hyperactor.buffers")]
+#[pyclass(
+    subclass,
+    module = "monarch._rust_bindings.monarch_hyperactor.buffers",
+    from_py_object
+)]
 #[derive(Clone, Serialize, Deserialize, Named, PartialEq, Default)]
 pub struct FrozenBuffer {
     pub inner: bytes::Bytes,

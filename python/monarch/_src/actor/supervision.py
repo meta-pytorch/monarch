@@ -45,18 +45,16 @@ def unhandled_fault_hook(failure: MeshFailure) -> None:
     Any normal return value will cause the fault to be dropped. Logs will be
     written containing the failure message in either case.
 
-    To customize this behavior, overwrite this function in your client code like so:
-    ```
-    import monarch.actor
+    To customize this behavior, overwrite this function in your client code like so::
 
-    def my_unhandled_fault_hook(failure: MeshFailure) -> None:
-        # log it, add metrics, etc.
-        print(f"Mesh failure was not handled: {failure}")
-        # To ignore this error, return any value (including None) without an exception.
+        import monarch.actor
 
+        def my_unhandled_fault_hook(failure: MeshFailure) -> None:
+            # log it, add metrics, etc.
+            print(f"Mesh failure was not handled: {failure}")
+            # To ignore this error, return any value (including None) without an exception.
 
-    monarch.actor.unhandled_fault_hook = my_unhandled_fault_hook
-    ```
+        monarch.actor.unhandled_fault_hook = my_unhandled_fault_hook
 
     If the fault is unhandled, it exits the main thread by delivering a KeyboardInterrupt.
     This is done because the Python Interpreter can only be finalized to run

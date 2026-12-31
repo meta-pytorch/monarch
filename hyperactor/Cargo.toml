@@ -33,7 +33,7 @@ path = "benches/main.rs"
 algebra = { version = "0.0.0", path = "../algebra" }
 anyhow = "1.0.105"
 async-channel = "2.5.0"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 backoff = { version = "0.4.0", features = ["futures", "tokio"] }
 bincode = { version = "2", features = ["serde"] }
 bytes = { version = "1.12.2", features = ["serde"] }
@@ -41,7 +41,7 @@ clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "
 dashmap = { version = "6.2.1", features = ["rayon", "serde"] }
 derivative = "2.2"
 dns-lookup = "4.0.2"
-enum-as-inner = "0.7.0"
+enum-as-inner = "1.0.0"
 erased-serde = "0.4.12"
 fastrand = "2.5.0"
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
@@ -51,7 +51,7 @@ hyperactor_config = { version = "0.0.0", path = "../hyperactor_config" }
 hyperactor_macros = { version = "0.0.0", path = "../hyperactor_macros" }
 hyperactor_telemetry = { version = "0.0.0", path = "../hyperactor_telemetry" }
 indenter = "0.3.4"
-inventory = "0.3.27"
+inventory = "0.3.29"
 local-ip-address = "0.6.15"
 ndslice = { version = "0.0.0", path = "../ndslice" }
 nix = { version = "0.32.0", features = ["dir", "event", "hostname", "inotify", "ioctl", "mman", "mount", "net", "poll", "pthread", "ptrace", "reboot", "resource", "sched", "signal", "term", "time", "user", "zerocopy"] }
@@ -69,14 +69,14 @@ signal-hook-tokio = { version = "0.4.0", features = ["futures-v0_3"] }
 smol_str = "0.3.7"
 socket2 = { version = "0.6.7", features = ["all"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
+thiserror = "2.0.27"
+tokio = { version = "1.55.1", features = ["full", "test-util", "tracing"] }
 tokio-rustls = { version = "0.26.6", features = ["logging", "ring", "tls12"], default-features = false }
 tokio-stream = { version = "0.1.19", features = ["fs", "io-util", "net", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.20", features = ["full"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 typeuri = { version = "0.0.0", path = "../typeuri" }
-uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4", "v5", "v6", "v7", "v8"] }
+uuid = { version = "1.30.0", features = ["rng-getrandom", "serde", "v4", "v5", "v6", "v7", "v8"] }
 wirevalue = { version = "0.0.0", path = "../wirevalue" }
 
 [dev-dependencies]

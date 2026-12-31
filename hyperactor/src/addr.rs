@@ -673,8 +673,9 @@ impl FromStr for PortAddr {
 
 /// A polymorphic reference: proc, actor, or port.
 ///
-/// Used for prefix-based routing in [`MailboxRouter`] and
-/// [`DialMailboxRouter`]. Ordering is lexicographic by
+/// Used for prefix-based routing in
+/// [`MailboxRouter`](crate::mailbox::MailboxRouter) and
+/// [`DialMailboxRouter`](crate::mailbox::DialMailboxRouter). Ordering is lexicographic by
 /// (proc, actor uid, port).
 #[derive(Debug, Clone, EnumAsInner, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Addr {

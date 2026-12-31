@@ -59,7 +59,6 @@ fn bench_actor_scaling(c: &mut Criterion) {
                     .unwrap();
                 let actor_mesh: ActorMesh<BenchActor> = proc_mesh
                     .spawn(instance, "bench", &(Duration::from_millis(0)))
-                    .await
                     .unwrap();
                 let num_actors = actor_mesh.region().num_ranks();
 
@@ -149,7 +148,6 @@ fn bench_actor_mesh_message_sizes(c: &mut Criterion) {
                             .unwrap();
                         let actor_mesh: ActorMesh<BenchActor> = proc_mesh
                             .spawn(instance, "bench", &(Duration::from_millis(0)))
-                            .await
                             .unwrap();
 
                         let num_actors = actor_mesh.region().num_ranks();
