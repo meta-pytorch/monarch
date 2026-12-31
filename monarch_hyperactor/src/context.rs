@@ -400,6 +400,13 @@ impl PyContext {
         self.recording_span.as_ref()
     }
 
+    /// Best-effort `(actor_id, actor_name)` for log attribution.
+    pub(crate) fn actor_identity(&self, py: Python<'_>) -> Option<(String, String)> {
+        let inst = self.instance.try_borrow(py).ok()?;
+        let addr = inst.self_addr();
+        Some((addr.to_string(), addr.log_name().to_string()))
+    }
+
     /// Test-only: build a PyContext with a chosen recording span.
     /// Uses the root client actor for the instance field (the test
     /// only exercises the recording_span extraction path).
@@ -415,4 +422,39 @@ pub fn register_python_bindings(hyperactor_mod: &Bound<'_, PyModule>) -> PyResul
     hyperactor_mod.add_class::<PyInstance>()?;
     hyperactor_mod.add_class::<PyContext>()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperactor::Proc;
+
+    use super::*;
+    use crate::runtime::GilSite;
+    use crate::runtime::monarch_with_gil_blocking;
+
+    #[tokio::test]
+    async fn actor_identity_returns_id_and_name_and_handles_mutable_borrow() {
+        pyo3::Python::initialize();
+        let proc = Proc::isolated();
+        let instance = proc
+            .actor_instance::<PythonActor>("identity_actor")
+            .unwrap()
+            .instance;
+        let expected_id = instance.self_addr().to_string();
+        let expected_name = instance.self_addr().log_name().to_string();
+
+        monarch_with_gil_blocking(GilSite::Test, |py| {
+            let py_inst = Py::new(py, PyInstance::from(instance)).unwrap();
+            let ctx = PyContext::from_parts(
+                py_inst,
+                Extent::unity().point_of_rank(0).unwrap(),
+                None,
+                None,
+            );
+            assert_eq!(ctx.actor_identity(py), Some((expected_id, expected_name)));
+
+            let _mut_guard = ctx.instance.borrow_mut(py);
+            assert!(ctx.actor_identity(py).is_none());
+        });
+    }
 }

@@ -15,7 +15,7 @@ use hyperactor_telemetry::trace_dispatcher::FieldValue;
 use opentelemetry::global;
 use opentelemetry::metrics;
 use pyo3::prelude::*;
-use pyo3::types::PyTraceback;
+use pyo3::types::PyString;
 
 use crate::proc::PyActorAddr;
 
@@ -43,96 +43,115 @@ pub fn forward_to_tracing(py: Python, record: Py<PyAny>) -> PyResult<()> {
     let lineno: i64 = record.getattr(py, "lineno")?.extract(py)?;
     let file = record.getattr(py, "filename")?;
     let file: &str = file.extract(py)?;
-
-    // Extract actor_id from the Python record object if available
-    let actor_id = record
+    let logger = record
+        .getattr(py, "name")
+        .ok()
+        .and_then(|attr| attr.extract::<String>(py).ok());
+    let record_actor_id = record
         .getattr(py, "actor_id")
         .ok()
         .and_then(|attr| attr.extract::<String>(py).ok());
+    let stacktrace = format_record_exc_info(py, &record);
 
-    // Enter the actor's recording span (if present) so RecorderLayer
-    // captures this event in the per-actor flight recorder. The span
-    // is entered synchronously for the duration of the tracing emit
-    // only — no cross-contamination in shared-asyncio mode.
-    //
-    // Gracefully falls back to plain tracing when _context is absent,
-    // None, or contains an unexpected type.
-    let _recording_guard = extract_recording_span(py);
+    // Enter the actor's recording span (if present) and read best-effort
+    // actor identity independently so contexts without a recording span
+    // (e.g., root-client / bootstrap) still attach actor_id and actor_name.
+    // The span is entered synchronously for the duration of the tracing
+    // emit only — no cross-contamination in shared-asyncio mode.
+    let (_recording_guard, identity) = extract_actor_context(py);
+    let (actor_id, actor_name) = match (record_actor_id, identity) {
+        (Some(rec_id), Some((ctx_id, ctx_name))) if rec_id == ctx_id => {
+            (Some(rec_id), Some(ctx_name))
+        }
+        (Some(rec_id), _) => (Some(rec_id), None),
+        (None, Some((ctx_id, ctx_name))) => (Some(ctx_id), Some(ctx_name)),
+        (None, None) => (None, None),
+    };
 
-    // Map level number to level name
-    match level {
-        40 | 50 => {
-            let exc = record.getattr(py, "exc_info").ok();
-            let traceback = exc
-                .and_then(|exc| {
-                    if exc.is_none(py) {
-                        return None;
-                    }
-                    exc.extract::<(Py<PyAny>, Py<PyAny>, Bound<'_, PyTraceback>)>(py)
-                        .ok()
-                })
-                .map(|(_, _, tb)| tb.format().unwrap_or_default());
-            match traceback {
-                Some(traceback) => {
-                    tracing::error!(
-                        target:"log_events",
-                        file = file,
-                        lineno = lineno,
-                        stacktrace = traceback,
-                        actor_id = actor_id.as_deref(),
-                        message
-                    );
-                }
-                None => {
-                    tracing::error!(
-                        target: "log_events",
-                        file = file,
-                        lineno = lineno,
-                        actor_id = actor_id.as_deref(),
-                        message
-                    );
-                }
-            }
-        }
-        30 => {
-            tracing::warn!(target:"log_events", file = file, lineno = lineno, actor_id = actor_id.as_deref(), message)
-        }
-        20 => {
-            tracing::info!(target:"log_events", file = file, lineno = lineno, actor_id = actor_id.as_deref(), message)
-        }
-        10 => {
-            tracing::debug!(target:"log_events", file = file, lineno = lineno, actor_id = actor_id.as_deref(), message)
-        }
-        _ => {
-            tracing::info!(target:"log_events", file = file, lineno = lineno, actor_id = actor_id.as_deref(), message)
-        }
+    // `tracing::event!` requires a compile-time constant `Level` for its static callsite.
+    macro_rules! emit_log {
+        ($lvl:expr) => {
+            tracing::event!(
+                target: "log_events",
+                $lvl,
+                file = file,
+                lineno = lineno,
+                logger = logger.as_deref(),
+                actor_id = actor_id.as_deref(),
+                actor_name = actor_name.as_deref(),
+                stacktrace = stacktrace.as_deref(),
+                message,
+            )
+        };
+    }
+
+    match tracing_level {
+        tracing::Level::ERROR => emit_log!(tracing::Level::ERROR),
+        tracing::Level::WARN => emit_log!(tracing::Level::WARN),
+        tracing::Level::DEBUG => emit_log!(tracing::Level::DEBUG),
+        _ => emit_log!(tracing::Level::INFO),
     }
     Ok(())
 }
 
-/// Extract the recording span from the current Python actor context.
+fn format_record_exc_info(py: Python<'_>, record: &Py<PyAny>) -> Option<String> {
+    let exc = record.getattr(py, "exc_info").ok()?;
+    if exc.is_none(py) {
+        return None;
+    }
+    let (exc_type, exc_val, tb): (Py<PyAny>, Py<PyAny>, Py<PyAny>) = exc.extract(py).ok()?;
+    // `traceback.format_exception` formats `type(exc_val)` when `exc_val` is `None`
+    // (producing `"NoneType: None\n"` for `(None, None, None)` or `(ExcType, None, None)`).
+    if exc_val.is_none(py) {
+        return None;
+    }
+    let formatted = py
+        .import("traceback")
+        .ok()?
+        .call_method1("format_exception", (exc_type, exc_val, tb))
+        .ok()?;
+    let text: String = PyString::new(py, "")
+        .call_method1("join", (formatted,))
+        .ok()?
+        .extract()
+        .ok()?;
+    (!text.is_empty()).then_some(text)
+}
+
+/// Look up the `_context` ContextVar in `monarch._src.actor.actor_mesh` and
+/// downcast it to `PyContext`.
 ///
-/// Looks up the `_context` ContextVar in
-/// `monarch._src.actor.actor_mesh`, downcasts to `PyContext`, and
-/// clones the recording span. Returns an entered span guard that
-/// routes tracing events to the actor's flight recorder.
-///
-/// Returns `None` on any failure — missing module, absent context,
-/// unexpected type, or no recording span. This function is called
-/// from arbitrary Python logging contexts (import-time, client-side,
-/// non-actor threads) and must never fail.
-fn extract_recording_span(py: Python) -> Option<tracing::span::EnteredSpan> {
-    let actor_mesh = py.import("monarch._src.actor.actor_mesh").ok()?;
+/// Checks `sys.modules` rather than importing so early log records cannot
+/// trigger a recursive import of `actor_mesh`. Returns `None` on any failure —
+/// missing module, absent context, or unexpected type. This function is called
+/// from arbitrary Python logging contexts (import-time, client-side, non-actor
+/// threads) and must never fail.
+fn current_py_context(py: Python<'_>) -> Option<PyRef<'_, crate::context::PyContext>> {
+    let sys = py.import("sys").ok()?;
+    let modules = sys.getattr("modules").ok()?;
+    let actor_mesh = modules.get_item("monarch._src.actor.actor_mesh").ok()?;
     let ctx_var = actor_mesh.getattr("_context").ok()?;
     let ctx_obj = ctx_var.call_method1("get", (py.None(),)).ok()?;
     if ctx_obj.is_none() {
         return None;
     }
-    let py_ctx = ctx_obj
+    ctx_obj
         .extract::<PyRef<'_, crate::context::PyContext>>()
-        .ok()?;
-    let span = py_ctx.recording_span()?.clone();
-    Some(span.entered())
+        .ok()
+}
+
+/// Extract the recording span and `(actor_id, actor_name)` independently from
+/// the current Python actor context. Returns `(None, None)` on any failure —
+/// missing module, absent context, or unexpected type.
+fn extract_actor_context(
+    py: Python<'_>,
+) -> (Option<tracing::span::EnteredSpan>, Option<(String, String)>) {
+    let Some(py_ctx) = current_py_context(py) else {
+        return (None, None);
+    };
+    let span_guard = py_ctx.recording_span().cloned().map(|s| s.entered());
+    let identity = py_ctx.actor_identity(py);
+    (span_guard, identity)
 }
 
 /// Get the current execution ID
@@ -449,13 +468,142 @@ mod tests {
         );
     }
 
-    /// extract_recording_span returns None when _context is absent.
+    /// extract_actor_context returns (None, None) when _context is absent.
     #[test]
-    fn extract_recording_span_returns_none_without_context() {
+    fn extract_actor_context_returns_none_without_context() {
         init_python();
         monarch_with_gil_blocking(GilSite::Test, |py| {
-            let result = extract_recording_span(py);
-            assert!(result.is_none());
+            let (span, identity) = extract_actor_context(py);
+            assert!(span.is_none());
+            assert!(identity.is_none());
         });
+    }
+
+    #[test]
+    fn forward_to_tracing_emits_logger_without_actor_context() {
+        init_python();
+        hyperactor_telemetry::initialize_logging_for_test();
+
+        let recording = hyperactor_telemetry::recorder().record(64);
+        let span = recording.span("test");
+
+        monarch_with_gil_blocking(GilSite::Test, |py| {
+            let locals = pyo3::types::PyDict::new(py);
+            py.run(
+                c_str!(
+                    "import logging\n\
+                     record = logging.LogRecord('my.module', logging.WARNING, 'f.py', 42, 'outside actor', (), None)"
+                ),
+                None,
+                Some(&locals),
+            )
+            .unwrap();
+            let record: Py<PyAny> = locals.get_item("record").unwrap().unwrap().into();
+            let _guard = span.enter();
+            assert!(forward_to_tracing(py, record).is_ok());
+        });
+
+        let events = recording.tail();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].metadata.level(), &tracing::Level::WARN);
+        assert_eq!(
+            events[0].metadata.module_path(),
+            Some("monarch_hyperactor::telemetry")
+        );
+        let fields = events[0].json_fields();
+        assert_eq!(fields.get("logger"), Some(&serde_json::json!("my.module")));
+        assert!(fields.get("actor_id").is_none());
+        assert!(fields.get("actor_name").is_none());
+    }
+
+    #[test]
+    fn forward_to_tracing_formats_exc_info_across_levels() {
+        init_python();
+        hyperactor_telemetry::initialize_logging_for_test();
+
+        let recording = hyperactor_telemetry::recorder().record(64);
+        let span = recording.span("test");
+
+        monarch_with_gil_blocking(GilSite::Test, |py| {
+            let locals = pyo3::types::PyDict::new(py);
+            py.run(
+                c_str!(
+                    "import logging, sys
+try:
+    try:
+        raise RuntimeError('root cause')
+    except RuntimeError as e:
+        raise ValueError('outer boom') from e
+except ValueError:
+    exc = sys.exc_info()
+rec_err = logging.LogRecord('m', logging.ERROR, 'f.py', 1, 'err', (), exc)
+rec_warn = logging.LogRecord('m', logging.WARNING, 'f.py', 2, 'warn', (), exc)
+rec_info = logging.LogRecord('m', logging.INFO, 'f.py', 3, 'info', (), exc)
+rec_none_tuple = logging.LogRecord('m', logging.WARNING, 'f.py', 4, 'empty', (), (None, None, None))
+rec_type_only = logging.LogRecord('m', logging.WARNING, 'f.py', 5, 'typeonly', (), (ValueError, None, None))
+rec_no_tb = logging.LogRecord('m', logging.ERROR, 'f.py', 6, 'notb', (), (ValueError, ValueError('tb stripped'), None))
+rec_val_only = logging.LogRecord('m', logging.INFO, 'f.py', 7, 'valonly', (), (None, ValueError('value only'), None))"
+                ),
+                None,
+                Some(&locals),
+            )
+            .unwrap();
+            let _guard = span.enter();
+            for key in [
+                "rec_err",
+                "rec_warn",
+                "rec_info",
+                "rec_none_tuple",
+                "rec_type_only",
+                "rec_no_tb",
+                "rec_val_only",
+            ] {
+                let record: Py<PyAny> = locals.get_item(key).unwrap().unwrap().into();
+                assert!(forward_to_tracing(py, record).is_ok());
+            }
+        });
+
+        let events = recording.tail();
+        assert_eq!(events.len(), 7);
+        for (idx, expected_level) in [
+            (0, tracing::Level::ERROR),
+            (1, tracing::Level::WARN),
+            (2, tracing::Level::INFO),
+        ] {
+            assert_eq!(events[idx].metadata.level(), &expected_level);
+            let fields = events[idx].json_fields();
+            let st = fields
+                .get("stacktrace")
+                .and_then(|v| v.as_str())
+                .expect("expected formatted stacktrace");
+            assert!(st.contains("RuntimeError: root cause"), "got: {st}");
+            assert!(st.contains("ValueError: outer boom"), "got: {st}");
+        }
+        assert!(
+            events[3].json_fields().get("stacktrace").is_none(),
+            "(None, None, None) exc_info must not emit stacktrace"
+        );
+        assert!(
+            events[4].json_fields().get("stacktrace").is_none(),
+            "(ExcType, None, None) exc_info must not emit 'NoneType: None'"
+        );
+        let no_tb = events[5].json_fields();
+        let no_tb_st = no_tb
+            .get("stacktrace")
+            .and_then(|v| v.as_str())
+            .expect("traceback-less exc_info should still format exception");
+        assert!(
+            no_tb_st.contains("ValueError: tb stripped"),
+            "got: {no_tb_st}"
+        );
+        let val_only = events[6].json_fields();
+        let val_only_st = val_only
+            .get("stacktrace")
+            .and_then(|v| v.as_str())
+            .expect("(None, exc_val, None) should still format exception");
+        assert!(
+            val_only_st.contains("ValueError: value only"),
+            "got: {val_only_st}"
+        );
     }
 }
