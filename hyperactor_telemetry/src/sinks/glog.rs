@@ -12,14 +12,12 @@
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
 use std::io::Write;
-use std::str::FromStr;
 
 use anyhow::Result;
 use tracing_core::LevelFilter;
 use tracing_subscriber::filter::Targets;
 
 use super::SpanFields;
-use crate::config::MONARCH_FILE_LOG_LEVEL;
 use crate::trace_dispatcher::FieldValue;
 use crate::trace_dispatcher::TraceEvent;
 use crate::trace_dispatcher::TraceEventSink;
@@ -129,15 +127,7 @@ impl GlogSink {
             writer,
             prefix,
             active_spans: HashMap::new(),
-            targets: Targets::new()
-                .with_default(LevelFilter::from_level({
-                    let log_level_str =
-                        hyperactor_config::global::try_get_cloned(MONARCH_FILE_LOG_LEVEL)
-                            .unwrap_or_else(|| file_log_level.to_string());
-                    tracing::Level::from_str(&log_level_str).unwrap_or_else(|_| {
-                        tracing::Level::from_str(file_log_level).expect("Invalid default log level")
-                    })
-                }))
+            targets: crate::config::parse_file_log_targets(file_log_level)
                 .with_target("opentelemetry", LevelFilter::OFF) // otel has some log span under debug that we don't care about
                 .with_target("log_events", LevelFilter::OFF),
             line_buffer: LimitedBuffer::new(MAX_LINE_SIZE - TRUNCATION_SUFFIX_RESERVE),
@@ -353,6 +343,7 @@ mod test {
 
     #[test]
     fn forwarded_python_logs_stay_out_of_the_monarch_log() {
+        let _lock = hyperactor_config::global::lock();
         let sink = GlogSink::new(Box::new(std::io::sink()), None, "info");
         let targets = sink.target_filter().unwrap();
         assert!(!targets.would_enable("log_events", &tracing::Level::ERROR));

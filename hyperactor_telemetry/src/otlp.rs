@@ -159,7 +159,33 @@ pub(crate) fn otlp_metric_exporter() -> Option<impl PushMetricExporter> {
 }
 
 fn log_targets() -> Targets {
-    crate::config::get_tracing_targets().with_target("execution", LevelFilter::INFO)
+    let mut targets =
+        crate::config::get_tracing_targets().with_target("execution", LevelFilter::INFO);
+    if !targets.iter().any(|(target, _)| target == "log_events") {
+        let log_events_level = targets
+            .default_level()
+            .map_or(LevelFilter::OFF, |level| level.min(LevelFilter::WARN));
+        targets = targets.with_target("log_events", log_events_level);
+    }
+    targets
+}
+
+/// Effective `LevelFilter` that `OtlpLogSink` enables for forwarded Python logs
+/// (`target = "log_events"`).
+pub fn otlp_log_events_level() -> LevelFilter {
+    let targets = log_targets();
+    for (level, filter) in [
+        (tracing::Level::TRACE, LevelFilter::TRACE),
+        (tracing::Level::DEBUG, LevelFilter::DEBUG),
+        (tracing::Level::INFO, LevelFilter::INFO),
+        (tracing::Level::WARN, LevelFilter::WARN),
+        (tracing::Level::ERROR, LevelFilter::ERROR),
+    ] {
+        if targets.would_enable("log_events", &level) {
+            return filter;
+        }
+    }
+    LevelFilter::OFF
 }
 
 /// Usage records: the `execution` target, which carries `logging_initialized`.
@@ -1055,5 +1081,142 @@ mod tests {
             vec![text("logging_initialized")],
             "the usage sink exports only usage records"
         );
+    }
+
+    #[test]
+    fn log_targets_reads_monarch_file_log_filter() {
+        let lock = hyperactor_config::global::lock();
+
+        // Default (unset): info,log_events=warn.
+        {
+            let _guard = lock.override_key(crate::config::MONARCH_FILE_LOG_LEVEL, String::new());
+            let targets = log_targets();
+            assert!(!targets.would_enable("hyperactor::proc", &tracing::Level::DEBUG));
+            assert!(targets.would_enable("hyperactor::proc", &tracing::Level::INFO));
+            assert!(!targets.would_enable("log_events", &tracing::Level::INFO));
+            assert!(targets.would_enable("log_events", &tracing::Level::WARN));
+            assert!(targets.would_enable("execution", &tracing::Level::INFO));
+            assert_eq!(otlp_log_events_level(), LevelFilter::WARN);
+        }
+
+        // Bare `debug` keeps log_events capped at WARN and HTTP transport
+        // targets suppressed unless `log_events` is explicitly overridden.
+        {
+            let _guard =
+                lock.override_key(crate::config::MONARCH_FILE_LOG_LEVEL, "debug".to_string());
+            let targets = log_targets();
+            assert!(targets.would_enable("hyperactor::proc", &tracing::Level::DEBUG));
+            assert!(!targets.would_enable("log_events", &tracing::Level::INFO));
+            assert!(targets.would_enable("log_events", &tracing::Level::WARN));
+            for target in [
+                "hyper::proto::h1::conn",
+                "hyper_util::client::legacy::pool",
+                "reqwest::connect",
+                "h2::codec::framed_write",
+                "opentelemetry",
+            ] {
+                assert!(
+                    !targets.would_enable(target, &tracing::Level::ERROR),
+                    "{target} must stay suppressed under debug filter"
+                );
+            }
+            assert_eq!(otlp_log_events_level(), LevelFilter::WARN);
+        }
+
+        // Bare `error` keeps log_events at ERROR instead of raising to WARN.
+        {
+            let _guard =
+                lock.override_key(crate::config::MONARCH_FILE_LOG_LEVEL, "error".to_string());
+            let targets = log_targets();
+            assert!(!targets.would_enable("log_events", &tracing::Level::WARN));
+            assert!(targets.would_enable("log_events", &tracing::Level::ERROR));
+            assert!(targets.would_enable("execution", &tracing::Level::INFO));
+            assert_eq!(otlp_log_events_level(), LevelFilter::ERROR);
+        }
+
+        // Explicit per-target override: `warn,log_events=info` and `debug,log_events=debug`.
+        {
+            let _guard = lock.override_key(
+                crate::config::MONARCH_FILE_LOG_LEVEL,
+                "warn,log_events=info".to_string(),
+            );
+            let targets = log_targets();
+            assert!(!targets.would_enable("hyperactor::proc", &tracing::Level::INFO));
+            assert!(targets.would_enable("hyperactor::proc", &tracing::Level::WARN));
+            assert!(!targets.would_enable("log_events", &tracing::Level::DEBUG));
+            assert!(targets.would_enable("log_events", &tracing::Level::INFO));
+            assert!(targets.would_enable("execution", &tracing::Level::INFO));
+            assert_eq!(otlp_log_events_level(), LevelFilter::INFO);
+        }
+        {
+            let _guard = lock.override_key(
+                crate::config::MONARCH_FILE_LOG_LEVEL,
+                "debug,log_events=debug".to_string(),
+            );
+            let targets = log_targets();
+            assert!(targets.would_enable("log_events", &tracing::Level::DEBUG));
+            assert_eq!(otlp_log_events_level(), LevelFilter::DEBUG);
+        }
+
+        // Explicit `log_events=off` disables Python log export while keeping
+        // Rust logs enabled.
+        {
+            let _guard = lock.override_key(
+                crate::config::MONARCH_FILE_LOG_LEVEL,
+                "info,log_events=off".to_string(),
+            );
+            let targets = log_targets();
+            assert!(targets.would_enable("hyperactor::proc", &tracing::Level::INFO));
+            assert!(!targets.would_enable("log_events", &tracing::Level::ERROR));
+            assert_eq!(otlp_log_events_level(), LevelFilter::OFF);
+        }
+
+        // Explicit target-only specs (without a default level) remain supported.
+        {
+            let _guard = lock.override_key(
+                crate::config::MONARCH_FILE_LOG_LEVEL,
+                "hyperactor::proc=debug".to_string(),
+            );
+            let targets = log_targets();
+            assert!(targets.would_enable("hyperactor::proc", &tracing::Level::DEBUG));
+            assert!(!targets.would_enable("hyperactor::proc", &tracing::Level::TRACE));
+            assert!(!targets.would_enable("log_events", &tracing::Level::ERROR));
+            assert!(targets.would_enable("execution", &tracing::Level::INFO));
+            assert_eq!(otlp_log_events_level(), LevelFilter::OFF);
+        }
+
+        // Empty, typo'd bare levels, and invalid specs fall back to default
+        // `info` (log_events=warn) instead of dropping logs or raising max_level
+        // to TRACE.
+        for fallback_spec in [
+            "   ",
+            "warnn",
+            "inf",
+            "warnn,log_events=info",
+            "info,",
+            "info,log_events=notalevel",
+        ] {
+            let _guard = lock.override_key(
+                crate::config::MONARCH_FILE_LOG_LEVEL,
+                fallback_spec.to_string(),
+            );
+            let targets = log_targets();
+            assert_eq!(targets.default_level(), Some(LevelFilter::INFO));
+            assert!(targets.would_enable("hyperactor::proc", &tracing::Level::INFO));
+            assert!(!targets.would_enable("hyperactor::proc", &tracing::Level::DEBUG));
+            assert!(!targets.would_enable("log_events", &tracing::Level::INFO));
+            assert!(targets.would_enable("log_events", &tracing::Level::WARN));
+            assert!(targets.would_enable("execution", &tracing::Level::INFO));
+            assert_eq!(otlp_log_events_level(), LevelFilter::WARN);
+
+            let (otlp_sink, _records) = recording_log_sink(OpenSpans::default());
+            assert_eq!(
+                crate::trace_dispatcher::TraceEventDispatcher::derive_max_level(&[Box::new(
+                    otlp_sink
+                )]),
+                Some(LevelFilter::INFO),
+                "{fallback_spec:?} must derive INFO max_level, not TRACE or OFF"
+            );
+        }
     }
 }

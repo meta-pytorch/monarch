@@ -90,6 +90,7 @@ pub use opentelemetry::Key;
 pub use opentelemetry::KeyValue;
 pub use opentelemetry::Value;
 pub use opentelemetry::global::meter;
+pub use otlp::otlp_log_events_level;
 pub use trace_dispatcher::ActorScope;
 pub use trace_dispatcher::DispatcherControl;
 pub use trace_dispatcher::FieldValue;
