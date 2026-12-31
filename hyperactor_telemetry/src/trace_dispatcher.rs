@@ -295,29 +295,18 @@ impl TraceEventDispatcher {
         }
     }
 
-    fn derive_max_level(sinks: &[Box<dyn TraceEventSink>]) -> Option<LevelFilter> {
+    pub(crate) fn derive_max_level(sinks: &[Box<dyn TraceEventSink>]) -> Option<LevelFilter> {
         let mut max_level: Option<LevelFilter> = None;
 
         for sink in sinks {
             let sink_max = match sink.target_filter() {
                 None => LevelFilter::TRACE,
-                Some(targets) => {
-                    let levels = [
-                        (tracing::Level::TRACE, LevelFilter::TRACE),
-                        (tracing::Level::DEBUG, LevelFilter::DEBUG),
-                        (tracing::Level::INFO, LevelFilter::INFO),
-                        (tracing::Level::WARN, LevelFilter::WARN),
-                        (tracing::Level::ERROR, LevelFilter::ERROR),
-                    ];
-                    let mut result = LevelFilter::OFF;
-                    for (level, filter) in levels {
-                        if targets.would_enable("", &level) {
-                            result = filter;
-                            break;
-                        }
-                    }
-                    result
-                }
+                Some(targets) => targets
+                    .iter()
+                    .map(|(_, level)| level)
+                    .chain(targets.default_level())
+                    .max()
+                    .unwrap_or(LevelFilter::OFF),
             };
 
             max_level = Some(match max_level {
@@ -701,6 +690,8 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc;
 
+    use tracing_subscriber::layer::SubscriberExt;
+
     use super::*;
 
     static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -956,5 +947,75 @@ mod tests {
         let table_name = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
         read_handle.join().unwrap();
         assert_eq!(table_name, monarch_telemetry_schema::trace_tables::EVENTS);
+    }
+
+    #[test]
+    fn derive_max_level_respects_per_target_overrides() {
+        let make_sink = |filter: Targets| -> Box<dyn TraceEventSink> {
+            Box::new(CountingSink {
+                entity_events: Arc::new(AtomicU64::new(0)),
+                target_filter: Some(filter),
+            })
+        };
+
+        assert_eq!(
+            TraceEventDispatcher::derive_max_level(&[make_sink(
+                "warn,log_events=info".parse().unwrap()
+            )]),
+            Some(LevelFilter::INFO),
+        );
+        assert_eq!(
+            TraceEventDispatcher::derive_max_level(&[make_sink(
+                "log_events=debug".parse().unwrap()
+            )]),
+            Some(LevelFilter::DEBUG),
+        );
+        assert_eq!(
+            TraceEventDispatcher::derive_max_level(&[make_sink(
+                "info,log_events=warn".parse().unwrap()
+            )]),
+            Some(LevelFilter::INFO),
+        );
+        assert_eq!(
+            TraceEventDispatcher::derive_max_level(&[make_sink(Targets::new())]),
+            Some(LevelFilter::OFF),
+        );
+
+        // End-to-end: a subscriber using TraceEventDispatcher must deliver a
+        // target-specific INFO event even when the sink's default level is WARN.
+        struct FilteredRecordingSink {
+            events: Arc<Mutex<Vec<String>>>,
+            filter: Targets,
+        }
+        impl TraceEventSink for FilteredRecordingSink {
+            fn consume(&mut self, event: &TraceEvent) -> Result<(), anyhow::Error> {
+                if let TraceEvent::Event { target, .. } = event {
+                    self.events.lock().unwrap().push((*target).to_string());
+                }
+                Ok(())
+            }
+            fn target_filter(&self) -> Option<&Targets> {
+                Some(&self.filter)
+            }
+            fn flush(&mut self) -> Result<(), anyhow::Error> {
+                Ok(())
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let dispatcher = TraceEventDispatcher::new(vec![Box::new(FilteredRecordingSink {
+            events: Arc::clone(&captured),
+            filter: "warn,log_events=info".parse().unwrap(),
+        })]);
+        let subscriber = tracing_subscriber::Registry::default().with(dispatcher);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "log_events", "python info allowed");
+            tracing::info!(target: "other_target", "rust info filtered");
+            tracing::warn!(target: "other_target", "rust warn allowed");
+        });
+        assert_eq!(
+            *captured.lock().unwrap(),
+            vec!["log_events".to_string(), "other_target".to_string()]
+        );
     }
 }
