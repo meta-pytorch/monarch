@@ -43,7 +43,7 @@ pyo3 = { version = "0.28.3", features = ["anyhow", "multiple-pymethods", "py-clo
 pyo3-async-runtimes = { version = "0.28", features = ["attributes", "tokio-runtime"] }
 rustls = { version = "0.23.49", features = ["ring"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
-serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.158", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_multipart = { version = "0.0.0", path = "../serde_multipart" }
 tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["full", "test-util", "tracing"] }
