@@ -5634,6 +5634,8 @@ dependencies = [
 name = "monarch_self_play_rl_go"
 version = "0.0.0"
 dependencies = [
+ "monarch_self_play_rl_mcts",
+ "monarch_self_play_rl_mcts_engine",
  "monarch_self_play_rl_mcts_py",
  "pyo3",
  "tracing",

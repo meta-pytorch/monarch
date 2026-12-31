@@ -13,6 +13,8 @@ doctest = false
 crate-type = ["cdylib"]
 
 [dependencies]
+monarch_self_play_rl_mcts = { version = "0.0.0", path = "../mcts" }
+monarch_self_play_rl_mcts_engine = { version = "0.0.0", path = "../mcts_engine" }
 monarch_self_play_rl_mcts_py = { version = "0.0.0", path = "../mcts_py" }
 pyo3 = { version = "0.28.3", features = ["anyhow", "multiple-pymethods", "py-clone"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }

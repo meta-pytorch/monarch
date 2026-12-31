@@ -14,6 +14,7 @@
 //! `mcts_py/engine.py` wraps the class and turns the tuples into dataclasses.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,7 +32,6 @@ use pyo3::types::PyBytes;
 
 use crate::TrainingExample;
 use crate::error::Error;
-use crate::positive;
 
 /// `(visits_completed, inference_batches, inference_items, first_request_wait_time_us,
 /// batch_fill_time_us, predictor_time_us)`, in `MCTSBatchStats` field order.
@@ -55,18 +55,18 @@ type GameTuple = (
 /// Search, batching, and noise settings read by attribute from a Python `MCTSConfig`.
 #[derive(FromPyObject)]
 pub struct MctsConfig {
-    visits_per_move: usize,
+    visits_per_move: NonZeroUsize,
     c_puct: f32,
-    leaf_parallelism: usize,
+    leaf_parallelism: NonZeroUsize,
     temperature_moves: usize,
     dirichlet_alpha: f64,
     dirichlet_epsilon: f32,
-    worker_threads: usize,
-    inference_batch_size: usize,
+    worker_threads: NonZeroUsize,
+    inference_batch_size: NonZeroUsize,
     inference_batch_timeout_us: u64,
     #[pyo3(attribute("resolved_inference_queue_capacity"))]
-    inference_queue_capacity: usize,
-    max_active_games_per_worker: usize,
+    inference_queue_capacity: NonZeroUsize,
+    max_active_games_per_worker: NonZeroUsize,
     checkpoint_game_cohort_size: usize,
 }
 
@@ -75,24 +75,18 @@ impl MctsConfig {
     fn settings(&self, rng_seed: u64, add_root_noise: bool) -> Result<EngineSettings, Error> {
         Ok(EngineSettings {
             puct: Puct::try_new(self.c_puct).map_err(|error| Error::InvalidArgument(error.0))?,
-            leaf_parallelism: positive("leaf_parallelism", self.leaf_parallelism)?,
-            visits_per_move: positive("visits_per_move", self.visits_per_move)?,
+            leaf_parallelism: self.leaf_parallelism,
+            visits_per_move: self.visits_per_move,
             root_noise: add_root_noise.then_some(RootNoise {
                 alpha: self.dirichlet_alpha,
                 epsilon: self.dirichlet_epsilon,
             }),
             rng_seed,
-            worker_threads: positive("worker_threads", self.worker_threads)?,
-            inference_batch_size: positive("inference_batch_size", self.inference_batch_size)?,
+            worker_threads: self.worker_threads,
+            inference_batch_size: self.inference_batch_size,
             inference_batch_timeout: Duration::from_micros(self.inference_batch_timeout_us),
-            inference_queue_capacity: positive(
-                "inference_queue_capacity",
-                self.inference_queue_capacity,
-            )?,
-            max_active_games_per_worker: positive(
-                "max_active_games_per_worker",
-                self.max_active_games_per_worker,
-            )?,
+            inference_queue_capacity: self.inference_queue_capacity,
+            max_active_games_per_worker: self.max_active_games_per_worker,
             checkpoint_game_cohort_size: self.checkpoint_game_cohort_size,
         })
     }
@@ -305,12 +299,13 @@ fn game_tuple(py: Python<'_>, game: CompletedEpisode<TrainingExample>) -> GameTu
     )
 }
 
-fn ensure_callable(predictor: &Py<PyAny>) -> Result<(), Error> {
+/// Raise `ValueError` if the predictor cannot be called.
+pub(crate) fn ensure_callable(predictor: &Py<PyAny>) -> Result<(), Error> {
     if Python::attach(|py| predictor.bind(py).is_callable()) {
         Ok(())
     } else {
         Err(Error::InvalidArgument(
-            "self-play predictor must be callable".to_owned(),
+            "predictor must be callable".to_owned(),
         ))
     }
 }

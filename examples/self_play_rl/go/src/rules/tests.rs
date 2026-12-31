@@ -8,12 +8,17 @@
 
 use std::sync::Arc;
 
-use mcts_py::GameState;
+use mcts::GameState;
 
+use super::BLACK;
 use super::EMPTY;
 use super::GoHistory;
 use super::GoState;
+use super::NO_GROUP;
+use super::PointMoveError;
+use super::WHITE;
 use super::board_fingerprint;
+use super::go_max_turns;
 
 fn assert_legal_point_actions_match_reference<
     const BOARD_SIZE: usize,
@@ -270,4 +275,202 @@ fn position_fingerprint_collisions_fall_back_to_exact_comparison() {
         state.legal_point_actions().contains(&0),
         "a fingerprint collision must not create a false superko match",
     );
+}
+
+#[test]
+fn example_go_max_turns() {
+    assert_eq!(go_max_turns(19 * 19), 722);
+}
+
+#[test]
+fn example_board_fingerprint() {
+    let empty = [EMPTY; 25];
+    let mut stone = empty;
+    stone[12] = BLACK;
+    assert_ne!(board_fingerprint(&stone), board_fingerprint(&empty));
+
+    stone[12] = EMPTY;
+    assert_eq!(board_fingerprint(&stone), board_fingerprint(&empty));
+}
+
+#[test]
+fn example_positions() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap();
+    game.step_in_place(25).unwrap(); // the pass adds the same board again
+    let boards: Vec<_> = game.history.positions().collect();
+    assert_eq!(boards, [&[EMPTY; 25], &game.board, &game.board]);
+}
+
+#[test]
+fn example_go_state() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap(); // black plays the centre
+    game.step_in_place(25).unwrap(); // white passes
+    game.step_in_place(25).unwrap(); // black passes, which ends the game
+    assert!(game.is_terminal());
+    assert_eq!(game.black_score_margin(), 24.5);
+    assert_eq!((game.to_play, game.terminal_value()), (WHITE, -1.0)); // white lost
+}
+
+#[test]
+fn example_initial() {
+    let game = GoState::<5, 25, 26>::initial(0.5);
+    assert_eq!((game.board, game.to_play), ([EMPTY; 25], BLACK));
+}
+
+#[test]
+fn example_checked_point_move() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    for action in [1, 24, 5] {
+        game.step_in_place(action).unwrap(); // black takes both points next to corner 0
+    }
+    assert_eq!(game.checked_point_move(1), Err(PointMoveError::Occupied));
+    assert_eq!(game.checked_point_move(0), Err(PointMoveError::Suicide));
+    assert!(game.checked_point_move(12).is_ok());
+}
+
+#[test]
+fn example_place_stone_and_capture() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(1).unwrap(); // black
+    game.step_in_place(0).unwrap(); // white, in the corner
+    let board = game.place_stone_and_capture(5); // black takes its last liberty
+    assert_eq!((board[0], board[5]), (EMPTY, BLACK));
+}
+
+#[test]
+fn example_group_stones_and_liberty_count() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap();
+    let mut group = [0; 25];
+    let found = game.group_stones_and_liberty_count(&game.board, 12, &mut group);
+    assert_eq!(found, (1, 4)); // one stone with four liberties
+    assert_eq!(group[0], 12);
+}
+
+#[test]
+fn example_group_has_liberty() {
+    let game = GoState::<5, 25, 26>::initial(0.5);
+    let mut board = [EMPTY; 25];
+    board[0] = WHITE;
+    assert!(game.group_has_liberty(&board, 0));
+
+    board[1] = BLACK;
+    board[5] = BLACK;
+    assert!(!game.group_has_liberty(&board, 0));
+}
+
+#[test]
+fn example_neighbors() {
+    let game = GoState::<5, 25, 26>::initial(0.5);
+    let (corner, count) = game.neighbors(0);
+    assert_eq!(corner[..count], [5, 1]);
+    let (centre, count) = game.neighbors(12);
+    assert_eq!(centre[..count], [7, 17, 11, 13]);
+}
+
+#[test]
+fn example_position_history_contains() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap();
+    assert!(game.position_history_contains(&[EMPTY; 25])); // the start of the game
+    assert!(!game.position_history_contains(&[BLACK; 25]));
+}
+
+#[test]
+fn example_analyze_groups() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    for action in [11, 0, 12] {
+        game.step_in_place(action).unwrap(); // black: 11 and 12, white: 0
+    }
+    let groups = game.analyze_groups();
+    assert_eq!((groups.group_ids[12], groups.liberty_counts[11]), (11, 6));
+    assert_eq!((groups.group_ids[0], groups.liberty_counts[0]), (0, 2));
+    assert_eq!(groups.group_ids[24], NO_GROUP);
+}
+
+#[test]
+fn example_legal_point_actions() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    assert_eq!(game.legal_point_actions(), (0..25).collect::<Vec<_>>());
+
+    game.step_in_place(12).unwrap();
+    assert!(!game.legal_point_actions().contains(&12));
+}
+
+#[test]
+fn example_black_score_margin() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    assert_eq!(game.black_score_margin(), -0.5); // nobody owns the empty board
+
+    game.step_in_place(12).unwrap();
+    assert_eq!(game.black_score_margin(), 24.5); // one stone owns all 25 points
+}
+
+#[test]
+fn example_score_board() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap();
+    assert_eq!(game.score_board(), 25);
+
+    game.step_in_place(0).unwrap(); // the empty points now touch both colours
+    assert_eq!(game.score_board(), 0); // one stone each
+}
+
+#[test]
+fn example_is_terminal() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(25).unwrap();
+    assert!(!game.is_terminal());
+
+    game.step_in_place(25).unwrap();
+    assert!(game.is_terminal());
+}
+
+#[test]
+fn example_legal_actions() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    assert_eq!(game.legal_actions(), (0..=25).collect::<Vec<_>>()); // 25 is the pass
+
+    game.step_in_place(25).unwrap();
+    game.step_in_place(25).unwrap();
+    assert!(game.legal_actions().is_empty());
+}
+
+#[test]
+fn example_terminal_value() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap(); // black now owns the whole board
+    assert_eq!((game.to_play, game.terminal_value()), (WHITE, -1.0));
+
+    game.step_in_place(25).unwrap(); // white passes
+    assert_eq!((game.to_play, game.terminal_value()), (BLACK, 1.0));
+}
+
+#[test]
+fn example_step() {
+    let start = GoState::<5, 25, 26>::initial(0.5);
+    let next = start.step(12).unwrap();
+    assert_eq!((start.board[12], next.board[12]), (EMPTY, BLACK));
+}
+
+#[test]
+fn example_step_in_place() {
+    let mut game = GoState::<5, 25, 26>::initial(0.5);
+    game.step_in_place(12).unwrap();
+    assert_eq!((game.board[12], game.to_play), (BLACK, WHITE));
+
+    let before = game.clone();
+    assert!(game.step_in_place(12).is_err()); // occupied
+    assert_eq!(game, before);
+}
+
+#[test]
+fn example_step_known_legal_in_place() {
+    let mut tried = GoState::<5, 25, 26>::initial(0.5);
+    let mut played = tried.clone();
+    tried.step_known_legal_in_place(12).unwrap();
+    played.step_in_place(12).unwrap();
+    assert_eq!(tried, played);
 }

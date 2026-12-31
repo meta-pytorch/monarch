@@ -13,7 +13,7 @@
 //! receives those int8 cells and int8 side-to-move values as bytearrays and
 //! returns float32 policy and value buffers.
 
-use mcts_py::GameState;
+use mcts::GameState;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -25,8 +25,9 @@ use crate::rules::GoState;
 
 pub(crate) const GO_POSITION_HISTORY_LENGTH: usize = 8;
 
-pub(crate) type GoPrediction<const ACTIONS: usize> = mcts_py::PolicyValuePrediction<ACTIONS>;
+pub(crate) type GoPrediction<const ACTIONS: usize> = mcts::PolicyValuePrediction<ACTIONS>;
 
+/// Append one board, converting each point with `encode`.
 fn append_encoded_go_position<const BOARD_CELLS: usize, T>(
     position: &[i8; BOARD_CELLS],
     output: &mut Vec<T>,
@@ -37,11 +38,25 @@ fn append_encoded_go_position<const BOARD_CELLS: usize, T>(
     }
 }
 
-/// Append `board` and up to seven earlier history positions, newest first, then pad.
+/// Append the last eight boards, newest first, starting with `board`.
 ///
-/// The newest history entry is skipped when it equals `board`, so a history
-/// that already ends with the current board does not repeat it. Always
-/// appends exactly `GO_POSITION_HISTORY_LENGTH * BOARD_CELLS` encoded cells.
+/// A shorter game is filled up with empty boards, so the length is always eight
+/// boards. A pass shows up as the same board twice in a row.
+///
+/// `history` normally ends with `board`, which is then not written twice.
+///
+/// ```ignore
+/// let mut game = GoState::<5, 25, 26>::initial(0.5);
+/// game.step_in_place(12).unwrap();
+/// game.step_in_place(25).unwrap(); // a pass
+///
+/// let mut cells = Vec::new();
+/// append_go_position_history(&game.board, &game.history, &mut cells, |cell| cell);
+/// let boards = cells.as_chunks::<25>().0;
+/// assert_eq!(boards.len(), 8);
+/// assert_eq!((boards[0], boards[1]), (game.board, game.board));
+/// assert_eq!(boards[2], [EMPTY; 25]);
+/// ```
 pub(crate) fn append_go_position_history<const BOARD_CELLS: usize, T: Copy>(
     board: &[i8; BOARD_CELLS],
     history: &GoHistory<BOARD_CELLS>,
@@ -75,6 +90,17 @@ pub(crate) fn append_go_position_history<const BOARD_CELLS: usize, T: Copy>(
     );
 }
 
+/// Build the predictor's inputs: every position's last eight boards, and who is to move.
+///
+/// Raise `ValueError` if a game is already over, because there is nothing to predict.
+///
+/// ```ignore
+/// let start = GoState::<5, 25, 26>::initial(0.5);
+/// let next = start.step(12).unwrap();
+/// let (boards, to_plays) = encode_go_model_inputs(&[start, next]).unwrap();
+/// assert_eq!(boards.len(), 2 * 8 * 25);
+/// assert_eq!(to_plays, [1, 255]); // black, then white (-1 as a byte)
+/// ```
 fn encode_go_model_inputs<
     const BOARD_SIZE: usize,
     const BOARD_CELLS: usize,
@@ -107,7 +133,11 @@ fn encode_go_model_inputs<
     Ok((position_histories, to_plays))
 }
 
-/// Predict non-terminal states with a packed Python predictor, in input order.
+/// Ask the Python predictor about positions whose games are not over.
+///
+/// Answers come back in the same order. No positions means no call. Errors from the
+/// predictor are raised. A finished game, or output of the wrong size or layout,
+/// raises `ValueError`.
 #[tracing::instrument(skip_all, fields(batch_size = states.len()))]
 pub(crate) fn call_go_model_predictor<
     const BOARD_SIZE: usize,
@@ -149,4 +179,32 @@ pub(crate) fn call_go_model_predictor<
         .zip(values)
         .map(|(&policy, &value)| GoPrediction { policy, value })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_append_go_position_history() {
+        let mut game = GoState::<5, 25, 26>::initial(0.5);
+        game.step_in_place(12).unwrap();
+        game.step_in_place(25).unwrap(); // a pass
+
+        let mut cells = Vec::new();
+        append_go_position_history(&game.board, &game.history, &mut cells, |cell| cell);
+        let boards = cells.as_chunks::<25>().0;
+        assert_eq!(boards.len(), 8);
+        assert_eq!((boards[0], boards[1]), (game.board, game.board));
+        assert_eq!(boards[2], [EMPTY; 25]);
+    }
+
+    #[test]
+    fn example_encode_go_model_inputs() {
+        let start = GoState::<5, 25, 26>::initial(0.5);
+        let next = start.step(12).unwrap();
+        let (boards, to_plays) = encode_go_model_inputs(&[start, next]).unwrap();
+        assert_eq!(boards.len(), 2 * 8 * 25);
+        assert_eq!(to_plays, [1, 255]); // black, then white (-1 as a byte)
+    }
 }

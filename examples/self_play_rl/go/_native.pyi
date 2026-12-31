@@ -10,14 +10,9 @@ from ..mcts_py.engine import MCTSConfig, NativeBatch, NativeStats, Predictor
 
 class SearchOutcome:
     action: int
-    policy_target: Sequence[float]
-    visit_counts: Sequence[int]
     root_value: float
     visits_completed: int
     elapsed_s: float
-    inference_batches: int
-    inference_items: int
-    max_inference_batch_size: int
 
 class GoSearchTree:
     def __init__(
@@ -32,16 +27,18 @@ class GoSearchTree:
     def search(
         self,
         move_time_ms: int,
-        leaf_parallelism: int,
+        *,
         action_temperature: float,
+        leaf_parallelism: int = 1,
     ) -> SearchOutcome: ...
     def search_visits(
         self,
         mcts_visits_per_move: int,
-        leaf_parallelism: int,
+        *,
         action_temperature: float,
+        leaf_parallelism: int = 1,
     ) -> SearchOutcome: ...
-    def play(self, action: int, reuse_subtree: bool) -> bool: ...
+    def play(self, action: int, *, reuse_subtree: bool = True) -> bool: ...
     @property
     def is_terminal(self) -> bool: ...
     @property

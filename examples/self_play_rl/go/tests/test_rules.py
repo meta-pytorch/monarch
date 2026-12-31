@@ -80,7 +80,7 @@ class GoSearchTreeTest(unittest.TestCase):
             self.assertEqual(len(moves) % 2 == 0, tree.black_to_move)
             result = tree.search_visits(
                 mcts_visits_per_move=32, leaf_parallelism=4, action_temperature=1.0
-            ).result
+            )
             tree.play(result.action)
             moves.append(result.action)
 

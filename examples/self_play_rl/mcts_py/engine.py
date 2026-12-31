@@ -93,16 +93,6 @@ class MCTSConfig(ValidatedDataclass):
 
 
 @dataclass(frozen=True)
-class SearchResult:
-    """Result of one MCTS root search."""
-
-    action: int
-    policy_target: tuple[float, ...]
-    visit_counts: tuple[int, ...]
-    root_value: float
-
-
-@dataclass(frozen=True)
 class MCTSBatchStats:
     """Progress and inference counters for one self-play MCTS batch."""
 

@@ -17,10 +17,10 @@ import torch.nn as nn
 from ..games.base import Game
 from ..inference import PackedInput, PackedModelPredictor, Prediction
 from ..mcts_py import MCTSConfig, Predictor, SelfPlayEngine
-from ..mcts_py.search_tree import SearchTree
 from ..networks import fp8_inference_available
 from ..networks.residual import ResidualPolicyValueNet
 from . import _native
+from ._native import GoSearchTree
 
 if TYPE_CHECKING:
     from ..samples import TrainingBatch
@@ -246,42 +246,6 @@ class GoPredictor(PackedModelPredictor):
         return torch.softmax(logits, dim=-1), values.float()
 
 
-class GoSearchTree(SearchTree):
-    """One Go game and its persistent native search tree; see ``SearchTree``.
-
-    The native tree owns the game, so callers play and read actions and never
-    handle a Go position.
-    """
-
-    def __init__(self, native: _native.GoSearchTree) -> None:
-        """Wrap a native Go tree; ``GoGame.create_search_tree`` constructs it."""
-
-        super().__init__(native)
-        self._go = native
-
-    @property
-    def is_terminal(self) -> bool:
-        """Return whether two consecutive passes have ended the game."""
-
-        return self._go.is_terminal
-
-    @property
-    def black_to_move(self) -> bool:
-        """Return whether black plays the next move."""
-
-        return self._go.black_to_move
-
-    @property
-    def black_score_margin(self) -> float:
-        """Return Black's area score minus White's, with komi, for the board as it stands.
-
-        Area is stones plus empty regions that touch only one color. Every
-        stone on the board counts as alive; no dead-stone removal is done.
-        """
-
-        return self._go.black_score_margin
-
-
 class GoGame(Game[Any]):
     """Configurable-size Go with pass, captures, suicide prevention, and positional superko."""
 
@@ -499,14 +463,12 @@ class GoGame(Game[Any]):
         """
 
         return GoSearchTree(
-            _native.GoSearchTree(
-                board_size=self.board_size,
-                komi=self.komi,
-                moves=moves,
-                predictor=predictor,
-                c_puct=c_puct,
-                rng_seed=rng.getrandbits(64),
-            )
+            board_size=self.board_size,
+            komi=self.komi,
+            moves=moves,
+            predictor=predictor,
+            c_puct=c_puct,
+            rng_seed=rng.getrandbits(64),
         )
 
     def create_predictor(

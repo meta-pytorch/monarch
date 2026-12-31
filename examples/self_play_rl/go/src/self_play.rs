@@ -20,14 +20,17 @@ use crate::encoding::call_go_model_predictor;
 use crate::rules::GoState;
 use crate::rules::go_max_turns;
 
+/// The Go rules for self-play: komi, and when passing becomes allowed.
+///
+/// `python::start_self_play` describes both settings.
 #[derive(Clone)]
 struct GoSelfPlay<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> {
     komi: f32,
     min_pass_moves: usize,
 }
 
-impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> mcts_py::SelfPlayGame
-    for GoSelfPlay<BOARD_SIZE, BOARD_CELLS, ACTIONS>
+impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
+    mcts_engine::SelfPlayGame for GoSelfPlay<BOARD_SIZE, BOARD_CELLS, ACTIONS>
 {
     type State = GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS>;
     type Prediction = GoPrediction<ACTIONS>;
@@ -36,10 +39,12 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> mc
 
     const MAX_IN_FLIGHT_PREDICTIONS: usize = 2;
 
+    /// Start every game from an empty board.
     fn initial_state(&self) -> Self::State {
         GoState::initial(self.komi)
     }
 
+    /// Ask the Python predictor about `states`, taking the GIL for the call.
     fn predict_batch(
         &self,
         predictor: &Self::Predictor,
@@ -48,6 +53,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> mc
         Python::attach(|py| call_go_model_predictor(predictor.bind(py), states))
     }
 
+    /// Return one training sample: the last eight boards, player, search policy, and outcome.
     fn training_example(
         &self,
         state: &Self::State,
@@ -63,30 +69,55 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> mc
         (board_history, state.to_play, policy, outcome)
     }
 
-    /// Return point moves only before `min_pass_moves`, unless no point move is legal.
+    /// Return the moves that may really be played on this turn.
+    ///
+    /// Passing is left out for the first `min_pass_moves` turns, unless it is the only
+    /// legal move.
+    ///
+    /// ```ignore
+    /// use mcts_engine::SelfPlayGame;
+    ///
+    /// let game = GoSelfPlay::<5, 25, 26> {
+    ///     komi: 0.5,
+    ///     min_pass_moves: 10,
+    /// };
+    /// let state = game.initial_state();
+    /// assert!(!game.root_legal_actions(&state, 9).contains(&25)); // no pass yet
+    /// assert!(game.root_legal_actions(&state, 10).contains(&25));
+    /// ```
     fn root_legal_actions(&self, state: &Self::State, move_index: usize) -> Vec<usize> {
         if move_index >= self.min_pass_moves {
-            return mcts_py::GameState::legal_actions(state);
+            return mcts::GameState::legal_actions(state);
         }
 
         let point_actions = state.legal_point_actions();
 
         if point_actions.is_empty() {
-            mcts_py::GameState::legal_actions(state)
+            mcts::GameState::legal_actions(state)
         } else {
             point_actions
         }
     }
 
+    /// Return whether the game has reached its turn limit.
+    ///
+    /// ```ignore
+    /// use mcts_engine::SelfPlayGame;
+    ///
+    /// let game = GoSelfPlay::<5, 25, 26> {
+    ///     komi: 0.5,
+    ///     min_pass_moves: 0,
+    /// };
+    /// let state = game.initial_state();
+    /// assert!(!game.should_adjudicate(&state, 49));
+    /// assert!(game.should_adjudicate(&state, 50)); // twice the 25 points
+    /// ```
     fn should_adjudicate(&self, _state: &Self::State, move_index: usize) -> bool {
         move_index >= go_max_turns(BOARD_CELLS)
     }
 }
 
-/// Start Go self-play on a `BOARD_SIZE` board; see `mcts_py::SelfPlayEngine::start`.
-///
-/// Before `min_pass_moves`, the root may pass only when no point move is legal.
-/// Games longer than twice the board's point count are adjudicated by score.
+/// Start self-play on a `BOARD_SIZE` board. `python::start_self_play` describes it.
 pub(crate) fn start_engine<
     const BOARD_SIZE: usize,
     const BOARD_CELLS: usize,
@@ -113,8 +144,7 @@ pub(crate) fn start_engine<
     )?)
 }
 
-/// Resume a Go snapshot on a `BOARD_SIZE` board, or return None when it cannot resume;
-/// see `mcts_py::SelfPlayEngine::restore`.
+/// Continue saved games on a `BOARD_SIZE` board. `python::restore_self_play` describes it.
 pub(crate) fn restore_engine<
     const BOARD_SIZE: usize,
     const BOARD_CELLS: usize,
@@ -135,4 +165,35 @@ pub(crate) fn restore_engine<
         snapshot,
         predictors,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_root_legal_actions() {
+        use mcts_engine::SelfPlayGame;
+
+        let game = GoSelfPlay::<5, 25, 26> {
+            komi: 0.5,
+            min_pass_moves: 10,
+        };
+        let state = game.initial_state();
+        assert!(!game.root_legal_actions(&state, 9).contains(&25)); // no pass yet
+        assert!(game.root_legal_actions(&state, 10).contains(&25));
+    }
+
+    #[test]
+    fn example_should_adjudicate() {
+        use mcts_engine::SelfPlayGame;
+
+        let game = GoSelfPlay::<5, 25, 26> {
+            komi: 0.5,
+            min_pass_moves: 0,
+        };
+        let state = game.initial_state();
+        assert!(!game.should_adjudicate(&state, 49));
+        assert!(game.should_adjudicate(&state, 50)); // twice the 25 points
+    }
 }

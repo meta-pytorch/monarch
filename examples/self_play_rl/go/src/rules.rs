@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use mcts_py::GameState;
+use mcts::GameState;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -21,11 +21,18 @@ const WHITE: i8 = -1;
 const GO_MAX_TURNS_PER_BOARD_POINT: usize = 2;
 const NO_GROUP: usize = usize::MAX;
 
-/// Return the move count at which self-play adjudicates an unfinished game.
+/// Return the number of turns after which self-play stops a game and scores it.
+///
+/// It is twice the number of points, counting passes: 722 turns on a 19x19 board.
+///
+/// ```ignore
+/// assert_eq!(go_max_turns(19 * 19), 722);
+/// ```
 pub(crate) const fn go_max_turns(board_cells: usize) -> usize {
     board_cells.saturating_mul(GO_MAX_TURNS_PER_BOARD_POINT)
 }
 
+/// Scramble a number so that similar inputs give unrelated outputs (SplitMix64).
 fn mix_fingerprint(mut value: u64) -> u64 {
     value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -34,11 +41,26 @@ fn mix_fingerprint(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Hash one point together with what is on it.
 fn board_cell_fingerprint(index: usize, value: i8) -> u64 {
     mix_fingerprint(((index as u64) << 8) | value as u8 as u64)
 }
 
-/// Return an order-independent XOR hash of every cell, updatable one cell at a time.
+/// Hash a whole board, for finding repeated positions quickly.
+///
+/// Changing one point changes the hash in a way that can be computed from that
+/// point alone. Two different boards can share a hash, so a match must be confirmed
+/// by comparing the boards.
+///
+/// ```ignore
+/// let empty = [EMPTY; 25];
+/// let mut stone = empty;
+/// stone[12] = BLACK;
+/// assert_ne!(board_fingerprint(&stone), board_fingerprint(&empty));
+///
+/// stone[12] = EMPTY;
+/// assert_eq!(board_fingerprint(&stone), board_fingerprint(&empty));
+/// ```
 pub(crate) fn board_fingerprint<const BOARD_CELLS: usize>(board: &[i8; BOARD_CELLS]) -> u64 {
     board
         .iter()
@@ -47,22 +69,29 @@ pub(crate) fn board_fingerprint<const BOARD_CELLS: usize>(board: &[i8; BOARD_CEL
         .fold(0, |fingerprint, value| fingerprint ^ value)
 }
 
+/// Which group each stone belongs to, and how many liberties each group has.
+///
+/// A group is named after its first point. `liberty_counts` is only meaningful at
+/// that point, and empty points have the group `NO_GROUP`.
 struct GoGroupAnalysis<const BOARD_CELLS: usize> {
     group_ids: [usize; BOARD_CELLS],
     liberty_counts: [usize; BOARD_CELLS],
 }
 
+/// One earlier board and its hash.
 #[derive(Clone, Debug)]
 struct GoHistoryEntry<const BOARD_CELLS: usize> {
     position: [i8; BOARD_CELLS],
     fingerprint: u64,
 }
 
-/// Oldest-first positions for superko checks and model history.
+/// Every board of one game, oldest first, ending with the current one.
 ///
-/// Validated steps extend the `Arc`-shared committed prefix. Trusted search
-/// steps append to a per-clone speculative suffix, so tree traversal does not
-/// copy the committed history.
+/// A pass adds the same board again. The history is needed to forbid repeated
+/// positions and for the network, which sees the last eight boards.
+///
+/// Cloning is cheap: turns that were really played are shared between clones, and
+/// turns tried during one search simulation are kept in a separate list.
 #[derive(Clone, Debug)]
 pub(crate) struct GoHistory<const BOARD_CELLS: usize> {
     committed_positions: Arc<Vec<[i8; BOARD_CELLS]>>,
@@ -79,6 +108,7 @@ impl<const BOARD_CELLS: usize> PartialEq for GoHistory<BOARD_CELLS> {
 }
 
 impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
+    /// Start a history from boards that were really played, oldest first.
     fn new(positions: Vec<[i8; BOARD_CELLS]>) -> Self {
         let fingerprints = positions.iter().map(board_fingerprint).collect();
 
@@ -89,14 +119,22 @@ impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
         }
     }
 
-    /// Iterate positions oldest first.
+    /// Iterate every board, oldest first, including those tried in a simulation.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(12).unwrap();
+    /// game.step_in_place(25).unwrap(); // the pass adds the same board again
+    /// let boards: Vec<_> = game.history.positions().collect();
+    /// assert_eq!(boards, [&[EMPTY; 25], &game.board, &game.board]);
+    /// ```
     pub(crate) fn positions(&self) -> impl DoubleEndedIterator<Item = &[i8; BOARD_CELLS]> {
         self.committed_positions
             .iter()
             .chain(self.speculative.iter().map(|entry| &entry.position))
     }
 
-    /// Iterate positions with their fingerprints, oldest first.
+    /// Iterate every board with its hash, oldest first.
     fn entries(&self) -> impl Iterator<Item = (&[i8; BOARD_CELLS], u64)> {
         self.committed_positions
             .iter()
@@ -108,6 +146,9 @@ impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
             )
     }
 
+    /// Return whether `matches` accepts any earlier board that has this hash.
+    ///
+    /// `matches` must compare the boards themselves, because hashes can collide.
     fn any_position(
         &self,
         fingerprint: u64,
@@ -125,6 +166,9 @@ impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
                 .any(|entry| entry.fingerprint == fingerprint && matches(&entry.position))
     }
 
+    /// Add a board that was really played.
+    ///
+    /// Any boards tried during a simulation become part of the game too.
     fn push_committed(&mut self, board: [i8; BOARD_CELLS], fingerprint: u64) {
         let speculative = std::mem::take(&mut self.speculative);
         let positions = Arc::make_mut(&mut self.committed_positions);
@@ -138,6 +182,7 @@ impl<const BOARD_CELLS: usize> GoHistory<BOARD_CELLS> {
         fingerprints.push(fingerprint);
     }
 
+    /// Add a board tried during one simulation, without touching the shared game.
     fn push_speculative(&mut self, board: [i8; BOARD_CELLS], fingerprint: u64) {
         self.speculative.push(GoHistoryEntry {
             position: board,
@@ -155,6 +200,7 @@ enum PointMoveError {
 }
 
 impl PointMoveError {
+    /// Return the Python `ValueError` that explains this to the caller.
     fn into_py_err(self) -> PyErr {
         PyValueError::new_err(match self {
             Self::Occupied => "that point is already occupied",
@@ -164,11 +210,32 @@ impl PointMoveError {
     }
 }
 
-/// One Go position on a `BOARD_SIZE` square board with `ACTIONS = BOARD_CELLS + 1`.
+/// A Go position and the game that led to it.
 ///
-/// Cells are black=1, white=-1, empty=0 in row-major order; action
-/// `BOARD_CELLS` is pass. Two consecutive passes end the game. `komi` is
-/// awarded to white when the final board is scored.
+/// The rules:
+///
+/// - Capturing works as usual. Suicide is illegal.
+/// - No move may recreate any earlier board of the game, whoever's turn it was
+///   (positional superko). A pass is always allowed.
+/// - Two passes in a row end the game.
+/// - The score is area: stones plus surrounded points. White gets `komi` extra. All
+///   stones left on the board count as alive.
+///
+/// Actions number the points row by row from 0, and the last action is a pass. On a
+/// 5x5 board, 12 is the centre and 25 is a pass. A board holds 1 for black, -1 for
+/// white, and 0 for empty.
+///
+/// `BOARD_CELLS` must be `BOARD_SIZE` squared, and `ACTIONS` one more than that.
+///
+/// ```ignore
+/// let mut game = GoState::<5, 25, 26>::initial(0.5);
+/// game.step_in_place(12).unwrap(); // black plays the centre
+/// game.step_in_place(25).unwrap(); // white passes
+/// game.step_in_place(25).unwrap(); // black passes, which ends the game
+/// assert!(game.is_terminal());
+/// assert_eq!(game.black_score_margin(), 24.5);
+/// assert_eq!((game.to_play, game.terminal_value()), (WHITE, -1.0)); // white lost
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GoState<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> {
     pub(crate) board: [i8; BOARD_CELLS],
@@ -182,7 +249,7 @@ pub(crate) struct GoState<const BOARD_SIZE: usize, const BOARD_CELLS: usize, con
 impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
     GoState<BOARD_SIZE, BOARD_CELLS, ACTIONS>
 {
-    /// Build a state from its parts. An empty `history` stands for the current board alone.
+    /// Build a position from its parts. An empty `history` means there were no earlier boards.
     fn new(
         board: [i8; BOARD_CELLS],
         to_play: i8,
@@ -206,15 +273,34 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         }
     }
 
-    /// Return the empty board with black to play.
+    /// Return the empty board, with black to play.
+    ///
+    /// ```ignore
+    /// let game = GoState::<5, 25, 26>::initial(0.5);
+    /// assert_eq!((game.board, game.to_play), ([EMPTY; 25], BLACK));
+    /// ```
     pub(crate) fn initial(komi: f32) -> Self {
         Self::new([EMPTY; BOARD_CELLS], BLACK, 0, komi, Vec::new())
     }
 
+    /// Return the action number of a pass, which is the last one.
     fn pass_action(&self) -> usize {
         BOARD_CELLS
     }
 
+    /// Return the board after playing at a point, or why that is illegal.
+    ///
+    /// `action` must be a point, not a pass. `self` does not change.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// for action in [1, 24, 5] {
+    ///     game.step_in_place(action).unwrap(); // black takes both points next to corner 0
+    /// }
+    /// assert_eq!(game.checked_point_move(1), Err(PointMoveError::Occupied));
+    /// assert_eq!(game.checked_point_move(0), Err(PointMoveError::Suicide));
+    /// assert!(game.checked_point_move(12).is_ok());
+    /// ```
     fn checked_point_move(&self, action: usize) -> Result<[i8; BOARD_CELLS], PointMoveError> {
         if self.board[action] != EMPTY {
             return Err(PointMoveError::Occupied);
@@ -233,6 +319,17 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         Ok(board)
     }
 
+    /// Return the board after placing a stone and removing what it captures.
+    ///
+    /// The point must be empty. Suicide and repeated positions are not checked.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(1).unwrap(); // black
+    /// game.step_in_place(0).unwrap(); // white, in the corner
+    /// let board = game.place_stone_and_capture(5); // black takes its last liberty
+    /// assert_eq!((board[0], board[5]), (EMPTY, BLACK));
+    /// ```
     fn place_stone_and_capture(&self, action: usize) -> [i8; BOARD_CELLS] {
         debug_assert_eq!(self.board[action], EMPTY);
         let mut board = self.board;
@@ -260,6 +357,18 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         board
     }
 
+    /// Write the points of the group at `start` into `group`, and count its liberties.
+    ///
+    /// Return the group's size and liberty count, or (0, 0) if the point is empty.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(12).unwrap();
+    /// let mut group = [0; 25];
+    /// let found = game.group_stones_and_liberty_count(&game.board, 12, &mut group);
+    /// assert_eq!(found, (1, 4)); // one stone with four liberties
+    /// assert_eq!(group[0], 12);
+    /// ```
     fn group_stones_and_liberty_count(
         &self,
         board: &[i8; BOARD_CELLS],
@@ -307,6 +416,18 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         (group_len, liberty_count)
     }
 
+    /// Return whether the group at `start` has a liberty. True for an empty point.
+    ///
+    /// ```ignore
+    /// let game = GoState::<5, 25, 26>::initial(0.5);
+    /// let mut board = [EMPTY; 25];
+    /// board[0] = WHITE;
+    /// assert!(game.group_has_liberty(&board, 0));
+    ///
+    /// board[1] = BLACK;
+    /// board[5] = BLACK;
+    /// assert!(!game.group_has_liberty(&board, 0));
+    /// ```
     fn group_has_liberty(&self, board: &[i8; BOARD_CELLS], start: usize) -> bool {
         let color = board[start];
 
@@ -343,6 +464,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         false
     }
 
+    /// Return whether the group at `start` would keep a liberty if `filled_point` were taken.
     #[cfg(test)]
     fn group_has_liberty_after_filling(
         &self,
@@ -385,6 +507,17 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         false
     }
 
+    /// Return the points next to `index` and how many there are: 2 in a corner, up to 4.
+    ///
+    /// Entries past that count are unused.
+    ///
+    /// ```ignore
+    /// let game = GoState::<5, 25, 26>::initial(0.5);
+    /// let (corner, count) = game.neighbors(0);
+    /// assert_eq!(corner[..count], [5, 1]);
+    /// let (centre, count) = game.neighbors(12);
+    /// assert_eq!(centre[..count], [7, 17, 11, 13]);
+    /// ```
     fn neighbors(&self, index: usize) -> ([usize; 4], usize) {
         let row = index / BOARD_SIZE;
         let col = index % BOARD_SIZE;
@@ -414,11 +547,22 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         (neighbors, count)
     }
 
+    /// Return whether this exact board has already occurred in the game.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(12).unwrap();
+    /// assert!(game.position_history_contains(&[EMPTY; 25])); // the start of the game
+    /// assert!(!game.position_history_contains(&[BLACK; 25]));
+    /// ```
     fn position_history_contains(&self, board: &[i8; BOARD_CELLS]) -> bool {
         self.history
             .any_position(board_fingerprint(board), |candidate| candidate == board)
     }
 
+    /// Return whether placing a stone at `action` would recreate an earlier board.
+    ///
+    /// Only for moves that capture nothing. It avoids building the new board.
     fn position_history_contains_after_placement(&self, action: usize) -> bool {
         let fingerprint = self.board_fingerprint
             ^ board_cell_fingerprint(action, self.board[action])
@@ -437,6 +581,18 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         })
     }
 
+    /// Find every group and its liberties in one pass over the board.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// for action in [11, 0, 12] {
+    ///     game.step_in_place(action).unwrap(); // black: 11 and 12, white: 0
+    /// }
+    /// let groups = game.analyze_groups();
+    /// assert_eq!((groups.group_ids[12], groups.liberty_counts[11]), (11, 6));
+    /// assert_eq!((groups.group_ids[0], groups.liberty_counts[0]), (0, 2));
+    /// assert_eq!(groups.group_ids[24], NO_GROUP);
+    /// ```
     fn analyze_groups(&self) -> GoGroupAnalysis<BOARD_CELLS> {
         let mut group_ids = [NO_GROUP; BOARD_CELLS];
         let mut liberty_counts = [0; BOARD_CELLS];
@@ -483,6 +639,10 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         }
     }
 
+    /// Return whether playing at a point is legal, using groups found beforehand.
+    ///
+    /// This is the fast check behind `legal_point_actions`. `analysis` must describe the
+    /// current board.
     fn is_legal_point_move_with_group_analysis(
         &self,
         action: usize,
@@ -529,6 +689,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         !self.position_history_contains_after_placement(action)
     }
 
+    /// Return the same answer as the fast check, computed the slow way. Tests compare the two.
     #[cfg(test)]
     fn is_legal_point_move_reference(&self, action: usize) -> bool {
         if self.board[action] != EMPTY {
@@ -566,7 +727,17 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         !self.position_history_contains_after_placement(action)
     }
 
-    /// Return legal board points in ascending order, excluding pass.
+    /// Return every point that may be played, in increasing order, leaving out the pass.
+    ///
+    /// This does not look at whether the game has ended; `legal_actions` does.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// assert_eq!(game.legal_point_actions(), (0..25).collect::<Vec<_>>());
+    ///
+    /// game.step_in_place(12).unwrap();
+    /// assert!(!game.legal_point_actions().contains(&12));
+    /// ```
     pub(crate) fn legal_point_actions(&self) -> Vec<usize> {
         let analysis = self.analyze_groups();
         let mut legal_actions = Vec::with_capacity(BOARD_CELLS);
@@ -580,15 +751,34 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize>
         legal_actions
     }
 
-    /// Return black's area minus white's and komi, for the board as it stands.
+    /// Return how many points black is ahead by, after komi. Negative if white is ahead.
+    ///
+    /// It scores the board exactly as it stands, even in the middle of a game.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// assert_eq!(game.black_score_margin(), -0.5); // nobody owns the empty board
+    ///
+    /// game.step_in_place(12).unwrap();
+    /// assert_eq!(game.black_score_margin(), 24.5); // one stone owns all 25 points
+    /// ```
     pub(crate) fn black_score_margin(&self) -> f32 {
         self.score_board() as f32 - self.komi
     }
 
-    /// Return black's area minus white's, before komi.
+    /// Return black's area minus white's, without komi.
     ///
-    /// Area is stones plus empty regions that border only one color. Every
-    /// stone counts as alive; no dead-stone removal is done.
+    /// A player's area is their stones plus the empty regions that touch only their
+    /// stones. Regions that touch both colours, or neither, count for nobody.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(12).unwrap();
+    /// assert_eq!(game.score_board(), 25);
+    ///
+    /// game.step_in_place(0).unwrap(); // the empty points now touch both colours
+    /// assert_eq!(game.score_board(), 0); // one stone each
+    /// ```
     fn score_board(&self) -> i32 {
         let mut score = self
             .board
@@ -651,10 +841,32 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
         PyValueError::new_err(message.into())
     }
 
+    /// Return whether the game is over, which only two passes in a row can do.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(25).unwrap();
+    /// assert!(!game.is_terminal());
+    ///
+    /// game.step_in_place(25).unwrap();
+    /// assert!(game.is_terminal());
+    /// ```
     fn is_terminal(&self) -> bool {
         self.consecutive_passes >= 2
     }
 
+    /// Return every legal action in increasing order, ending with the pass.
+    ///
+    /// Empty once the game is over.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// assert_eq!(game.legal_actions(), (0..=25).collect::<Vec<_>>()); // 25 is the pass
+    ///
+    /// game.step_in_place(25).unwrap();
+    /// game.step_in_place(25).unwrap();
+    /// assert!(game.legal_actions().is_empty());
+    /// ```
     fn legal_actions(&self) -> Vec<usize> {
         if self.is_terminal() {
             return Vec::new();
@@ -666,6 +878,19 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
         legal_actions
     }
 
+    /// Return the result for the side to move: 1 for a win, -1 for a loss, 0 for a tie.
+    ///
+    /// It scores the board as it stands. Self-play relies on this to decide a game that
+    /// reached its turn limit.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(12).unwrap(); // black now owns the whole board
+    /// assert_eq!((game.to_play, game.terminal_value()), (WHITE, -1.0));
+    ///
+    /// game.step_in_place(25).unwrap(); // white passes
+    /// assert_eq!((game.to_play, game.terminal_value()), (BLACK, 1.0));
+    /// ```
     fn terminal_value(&self) -> f32 {
         let black_score_margin = self.black_score_margin();
 
@@ -678,6 +903,15 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
         }
     }
 
+    /// Return the position after really playing `action`; `self` does not change.
+    ///
+    /// Raises the same errors as `step_in_place`.
+    ///
+    /// ```ignore
+    /// let start = GoState::<5, 25, 26>::initial(0.5);
+    /// let next = start.step(12).unwrap();
+    /// assert_eq!((start.board[12], next.board[12]), (EMPTY, BLACK));
+    /// ```
     fn step(&self, action: usize) -> PyResult<Self> {
         let mut next_state = self.clone();
         next_state.step_in_place(action)?;
@@ -685,6 +919,20 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
         Ok(next_state)
     }
 
+    /// Really play `action`, changing this position.
+    ///
+    /// Raise `ValueError`, and change nothing, if the game is over, the action does not
+    /// exist, or the move is illegal.
+    ///
+    /// ```ignore
+    /// let mut game = GoState::<5, 25, 26>::initial(0.5);
+    /// game.step_in_place(12).unwrap();
+    /// assert_eq!((game.board[12], game.to_play), (BLACK, WHITE));
+    ///
+    /// let before = game.clone();
+    /// assert!(game.step_in_place(12).is_err()); // occupied
+    /// assert_eq!(game, before);
+    /// ```
     fn step_in_place(&mut self, action: usize) -> PyResult<()> {
         if self.is_terminal() {
             return Err(PyValueError::new_err("cannot play from a terminal state"));
@@ -720,6 +968,17 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
         Ok(())
     }
 
+    /// Try `action` during a simulation, changing this copy of the position.
+    ///
+    /// `action` must come from `legal_actions`. Release builds do not check it.
+    ///
+    /// ```ignore
+    /// let mut tried = GoState::<5, 25, 26>::initial(0.5);
+    /// let mut played = tried.clone();
+    /// tried.step_known_legal_in_place(12).unwrap();
+    /// played.step_in_place(12).unwrap();
+    /// assert_eq!(tried, played);
+    /// ```
     fn step_known_legal_in_place(&mut self, action: usize) -> PyResult<()> {
         debug_assert!(!self.is_terminal());
         debug_assert!(action <= self.pass_action());
@@ -746,6 +1005,7 @@ impl<const BOARD_SIZE: usize, const BOARD_CELLS: usize, const ACTIONS: usize> Ga
         Ok(())
     }
 
+    /// Return the number of actions: every point, plus the pass.
     fn action_count(&self) -> usize {
         ACTIONS
     }

@@ -185,10 +185,10 @@ class GtpEngine:
             "visits=%d elapsed_s=%.3f value=%.3f",
             searched.visits_completed,
             searched.elapsed_s,
-            searched.result.root_value,
+            searched.root_value,
         )
-        self._apply(searched.result.action)
-        return self._codec.action_to_vertex(searched.result.action)
+        self._apply(searched.action)
+        return self._codec.action_to_vertex(searched.action)
 
     def _undo(self, _: Sequence[str]) -> str:
         if not self._moves:
