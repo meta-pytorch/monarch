@@ -412,8 +412,9 @@ struct SemilatticeReducer<L>(PhantomData<L>);
 impl<L: JoinSemilattice + Clone> CommReducer for SemilatticeReducer<L> {
     type Update = L;
 
-    fn reduce(&self, left: L, right: L) -> anyhow::Result<L> {
-        Ok(left.join(&right))
+    fn reduce(&self, mut left: L, right: L) -> anyhow::Result<L> {
+        left.join_assign(&right);
+        Ok(left)
     }
 }
 
@@ -425,7 +426,7 @@ impl<L: JoinSemilattice + Clone + Named + 'static> Accumulator for SemilatticeAc
     type Update = L;
 
     fn accumulate(&self, state: &mut L, update: L) -> anyhow::Result<()> {
-        *state = state.join(&update);
+        state.join_assign(&update);
         Ok(())
     }
 
@@ -526,6 +527,10 @@ impl<T: Clone + PartialEq> JoinSemilattice for WatermarkUpdate<T> {
     fn join(&self, other: &Self) -> Self {
         WatermarkUpdate(self.0.join(&other.0))
     }
+
+    fn join_assign(&mut self, other: &Self) {
+        self.0.join_assign(&other.0);
+    }
 }
 
 /// State for a grow-only distributed counter (GCounter CRDT).
@@ -572,6 +577,10 @@ impl From<(usize, u64)> for GCounterUpdate {
 impl JoinSemilattice for GCounterUpdate {
     fn join(&self, other: &Self) -> Self {
         GCounterUpdate(self.0.join(&other.0))
+    }
+
+    fn join_assign(&mut self, other: &Self) {
+        self.0.join_assign(&other.0);
     }
 }
 
@@ -633,6 +642,11 @@ impl JoinSemilattice for PNCounterUpdate {
             p: self.p.join(&other.p),
             n: self.n.join(&other.n),
         }
+    }
+
+    fn join_assign(&mut self, other: &Self) {
+        self.p.join_assign(&other.p);
+        self.n.join_assign(&other.n);
     }
 }
 
