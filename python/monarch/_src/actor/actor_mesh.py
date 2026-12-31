@@ -102,6 +102,8 @@ from monarch._src.actor.returns_future import returns_future
 from monarch._src.actor.shape import MeshTrait, NDSlice
 from monarch._src.actor.sync_state import fake_sync_state
 from monarch._src.actor.telemetry import (
+    _configure_default_logger,
+    _configure_default_logging,
     METER,
     span_with_correlation_id,
     TracingForwarder,
@@ -624,6 +626,7 @@ def _init_client_context(via: Optional[str] = None) -> Context:
     )
     # PI-5 in peer_policy.py.
     ensure_peer_policy_installed()
+    _configure_default_logging()
     hy_host_mesh, hy_proc_mesh, hy_instance = bootstrap_host(
         default_bootstrap_cmd(), via=via, bind_addr=bind_addr
     )
@@ -2372,6 +2375,7 @@ class Actor(MeshTrait):
     def logger(cls) -> logging.Logger:
         lgr = logging.getLogger(cls.__class__.__name__)
         lgr.setLevel(logging.DEBUG)
+        _configure_default_logger(lgr)
         return lgr
 
     @property

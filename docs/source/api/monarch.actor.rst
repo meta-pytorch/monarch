@@ -275,3 +275,5 @@ Telemetry
 Utilities for tracing actor execution.
 
 .. autofunction:: traced
+
+.. autofunction:: configure_logger

@@ -65,6 +65,13 @@ def instant_event(message: str) -> None:
     """
     ...
 
+def otlp_log_events_level() -> int | None:
+    """
+    Return the Python `logging` level enabled for `log_events` by
+    `MONARCH_FILE_LOG`, or `None` when `log_events` is disabled (`off`).
+    """
+    ...
+
 class PySpan:
     def __init__(
         self,
