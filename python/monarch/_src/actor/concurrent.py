@@ -260,6 +260,7 @@ class _ConcurrentEndpointProperty(EndpointProperty[Any, Any]):
             propagator=endpoint_property._propagator,
             explicit_response_port=True,
             instrument=False,
+            copy=endpoint_property._copy,
         )
 
     def __set_name__(self, owner: Any, name: str) -> None:
@@ -283,6 +284,7 @@ def concurrent_endpoint(
     propagate: Propagator = None,
     explicit_response_port: bool = False,
     instrument: bool = True,
+    copy: bool = True,
 ) -> Any:
     """Run one async actor endpoint as an ``asyncio`` background task.
 
@@ -329,6 +331,7 @@ def concurrent_endpoint(
             propagate=propagate,
             explicit_response_port=explicit_response_port,
             instrument=instrument,
+            copy=copy,
         )
     if isinstance(method, EndpointProperty):
         raise ValueError(
@@ -341,6 +344,7 @@ def concurrent_endpoint(
             propagate=propagate,
             explicit_response_port=explicit_response_port,
             instrument=instrument,
+            copy=copy,
         ),
     )
     return _wrap_endpoint(endpoint_property)
