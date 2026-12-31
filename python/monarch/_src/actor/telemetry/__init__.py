@@ -194,20 +194,29 @@ def forward_logs_to_tracing() -> None:
 
 class TracingForwarder(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
-        if getattr(record, "_forwarded_to_tracing", False):
+        if getattr(record, "_forwarded_to_tracing", False) or getattr(
+            _forwarding, "active", False
+        ):
             return
-        # Try to add actor_id from the current context to the logging record
+        _forwarding.active = True
         try:
-            actor_id = _current_actor_id()
-            if actor_id is not None:
-                # Add actor_id as an attribute to the logging record
-                record.actor_id = str(actor_id)  # type: ignore[attr-defined]
-        except Exception:
-            # If we can't get the context or actor_id for any reason, just continue
-            # without adding the actor_id field
-            pass
+            # Try to add actor_id from the current context to the logging record
+            try:
+                actor_id = _current_actor_id()
+                if actor_id is not None:
+                    # Add actor_id as an attribute to the logging record
+                    record.actor_id = str(actor_id)  # type: ignore[attr-defined]
+            except Exception:
+                # If we can't get the context or actor_id for any reason, just continue
+                # without adding the actor_id field
+                pass
 
-        forward_to_tracing(record)
+            forward_to_tracing(record)
+            record._forwarded_to_tracing = True  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        finally:
+            _forwarding.active = False
 
 
 class Counter(metrics.Counter):
