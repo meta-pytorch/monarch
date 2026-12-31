@@ -76,7 +76,7 @@ from monarch._src.actor.pickle import RemoteException
 from monarch._src.actor.proc_mesh import get_or_spawn_controller, ProcMesh
 from monarch._src.actor.returns_future import returns_future
 from monarch._src.actor.supervision import unhandled_fault_hook
-from monarch._src.actor.telemetry import get_meter, span, traced
+from monarch._src.actor.telemetry import configure_logger, get_meter, span, traced
 from monarch.actor.concurrent import concurrent_endpoint
 
 __all__ = [
@@ -138,6 +138,7 @@ __all__ = [
     "ActorGoneError",
     "ActorStoppedError",
     "config",
+    "configure_logger",
     "get_meter",
     "span",
     "traced",

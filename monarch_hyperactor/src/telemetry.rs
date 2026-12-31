@@ -166,6 +166,20 @@ pub fn instant_event(message: &str) -> PyResult<()> {
     Ok(())
 }
 
+/// Effective Python `logging` level enabled for `log_events` by the OTLP log
+/// filter (`MONARCH_FILE_LOG`), or `None` when `log_events` is `OFF`.
+#[pyfunction]
+pub fn otlp_log_events_level() -> Option<i32> {
+    use tracing::level_filters::LevelFilter;
+    match hyperactor_telemetry::otlp_log_events_level() {
+        LevelFilter::TRACE | LevelFilter::DEBUG => Some(10),
+        LevelFilter::INFO => Some(20),
+        LevelFilter::WARN => Some(30),
+        LevelFilter::ERROR => Some(40),
+        LevelFilter::OFF => None,
+    }
+}
+
 // opentelemetry requires that the names of counters etc are static for the lifetime of the program.
 // Since we are binding these classes from python to rust, we have to leak these strings in order to
 // ensure they live forever. This is fine, as these classes aren't dynamically created.
@@ -388,6 +402,13 @@ pub fn register_python_bindings(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "monarch._rust_bindings.monarch_hyperactor.telemetry",
     )?;
     module.add_function(instant_event_fn)?;
+
+    let otlp_log_events_level_fn = wrap_pyfunction!(otlp_log_events_level, module)?;
+    otlp_log_events_level_fn.setattr(
+        "__module__",
+        "monarch._rust_bindings.monarch_hyperactor.telemetry",
+    )?;
+    module.add_function(otlp_log_events_level_fn)?;
 
     module.add_class::<PySpan>()?;
     module.add_class::<PyCounter>()?;

@@ -68,16 +68,13 @@ def invoke_main() -> None:
 
         # TODO: figure out what from worker_main.py we should reproduce here.
 
-        from monarch._src.actor.telemetry import TracingForwarder  # noqa
-
         if os.environ.get("MONARCH_ERROR_DURING_BOOTSTRAP_FOR_TESTING") == "1":
             raise RuntimeError("Error during bootstrap for testing")
 
-        # forward logs to rust tracing. Defaults to on.
-        if os.environ.get("MONARCH_PYTHON_LOG_TRACING", "1") == "1":
-            # we can stream python logs now; no need to forward them to rust processes
-            pass
-            # install opentelemetry tracing
+        # forward monarch logger records to rust tracing. Defaults to on.
+        from monarch._src.actor.telemetry import _configure_default_logging
+
+        _configure_default_logging()
 
         from monarch._src.actor.debugger.breakpoint import remote_breakpointhook
 

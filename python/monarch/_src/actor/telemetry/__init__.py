@@ -10,6 +10,7 @@
 import functools
 import inspect
 import logging
+import os
 import threading
 from typing import Any, Callable, Dict, Optional, overload, Sequence, TypeVar
 
@@ -18,6 +19,7 @@ import opentelemetry.trace as trace  # @manual=fbsource//third-party/pypi/opente
 from monarch._rust_bindings.monarch_hyperactor.proc import ActorAddr
 from monarch._rust_bindings.monarch_hyperactor.telemetry import (  # @manual=//monarch/monarch_extension:monarch_extension
     forward_to_tracing,
+    otlp_log_events_level,
     PyCounter,
     PyGauge,
     PyHistogram,
@@ -190,6 +192,47 @@ def forward_logs_to_tracing() -> None:
         return record
 
     logging.setLogRecordFactory(make_forwarded_record)
+
+
+_configure_lock = threading.Lock()
+
+
+def configure_logger(
+    logger: logging.Logger,
+    *,
+    level: int | None = None,
+) -> None:
+    """Attach Monarch's tracing handler to ``logger`` idempotently.
+
+    Leaves ``logger``'s level, propagation, filters, and formatters untouched.
+    When ``level`` is ``None``, the handler threshold is derived from
+    ``MONARCH_FILE_LOG`` via :func:`otlp_log_events_level`; if
+    ``log_events=off``, no handler is attached.
+    """
+    resolved_level = otlp_log_events_level() if level is None else level
+    with _configure_lock:
+        existing = next(
+            (h for h in logger.handlers if isinstance(h, TracingForwarder)),
+            None,
+        )
+        if existing is not None:
+            if level is not None:
+                existing.setLevel(level)
+            return
+        if resolved_level is None:
+            return
+        logger.addHandler(TracingForwarder(level=resolved_level))
+
+
+def _configure_default_logger(logger: logging.Logger) -> None:
+    if os.environ.get("MONARCH_PYTHON_LOG_TRACING", "1") != "1":
+        return
+    configure_logger(logger)
+
+
+def _configure_default_logging() -> None:
+    """Attach tracing forwarding to the ``monarch`` logger by default."""
+    _configure_default_logger(logging.getLogger("monarch"))
 
 
 class TracingForwarder(logging.Handler):

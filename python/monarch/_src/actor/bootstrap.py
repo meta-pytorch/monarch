@@ -21,6 +21,7 @@ from monarch._src.actor.actor_mesh import _Lazy
 from monarch._src.actor.future import Future
 from monarch._src.actor.host_mesh import HostMesh
 from monarch._src.actor.peer_policy import ensure_peer_policy_installed
+from monarch._src.actor.telemetry import _configure_default_logging
 
 PrivateKey = Union[bytes, Path, None]
 CA = Union[bytes, Path, Literal["trust_all_connections"]]
@@ -89,6 +90,7 @@ def _reject_blocking_worker_loop_in_tokio(operation: str) -> None:
 def _start_worker_loop_forever(address: str) -> Future[None]:
     # PI-5 in peer_policy.py.
     ensure_peer_policy_installed()
+    _configure_default_logging()
     return Future._from_handle(_native_start_worker_loop_forever(address))
 
 
@@ -220,6 +222,7 @@ def run_worker_loop_until_shutdown(
     _reject_blocking_worker_loop_in_tokio("run_worker_loop_until_shutdown")
     # PI-5 in peer_policy.py.
     ensure_peer_policy_installed()
+    _configure_default_logging()
     _native_start_worker_loop_until_shutdown(address).get()
 
 
