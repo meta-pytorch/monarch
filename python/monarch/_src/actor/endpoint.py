@@ -167,6 +167,7 @@ class EndpointProperty(Generic[P, R]):
         propagator: Propagator,
         explicit_response_port: bool,
         instrument: bool = True,
+        pass_by_reference: bool = False,
     ) -> None: ...
 
     @overload
@@ -176,6 +177,7 @@ class EndpointProperty(Generic[P, R]):
         propagator: Propagator,
         explicit_response_port: bool,
         instrument: bool = True,
+        pass_by_reference: bool = False,
     ) -> None: ...
 
     def __init__(
@@ -184,11 +186,13 @@ class EndpointProperty(Generic[P, R]):
         propagator: Propagator,
         explicit_response_port: bool,
         instrument: bool = True,
+        pass_by_reference: bool = False,
     ) -> None:
         self._method = method
         self._propagator = propagator
         self._explicit_response_port = explicit_response_port
         self._instrument = instrument
+        self._pass_by_reference = pass_by_reference
 
     def __get__(self, instance: Any, owner: Any) -> Endpoint[P, R]:
         # this is a total lie, but we have to actually
@@ -254,6 +258,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[False] = False,
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -264,6 +269,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[False] = False,
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -273,6 +279,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[False] = False,
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> EndpointIfy: ...
 
 
@@ -283,6 +290,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[True],
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -293,6 +301,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[True],
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> EndpointProperty[P, R]: ...
 
 
@@ -302,6 +311,7 @@ def endpoint(
     propagate: Propagator = None,
     explicit_response_port: Literal[True],
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> PortedEndpointIfy: ...
 
 
@@ -311,6 +321,7 @@ def endpoint(
     propagate: Any = None,
     explicit_response_port: bool = False,
     instrument: bool = True,
+    pass_by_reference: bool = False,
 ) -> Any:
     """Mark an ``Actor`` method as an endpoint callable from other actors.
 
@@ -351,6 +362,13 @@ def endpoint(
             be ``None``.
         instrument: When ``True`` (the default), wrap each invocation in a
             tracing span named for the method.
+        pass_by_reference: When ``True``, calls to this endpoint pass arguments
+            and the return value by reference instead of pickling them whenever
+            the caller and every destination actor run in the same process.
+            Both sides then see the same objects, so mutations are shared.
+            Calls that cross processes, and calls whose destination cannot be
+            confirmed to be in the current process, pickle as usual. Defaults
+            to ``False``.
 
     Returns:
         An ``EndpointProperty`` descriptor. Accessing it on a spawned actor
@@ -362,10 +380,12 @@ def endpoint(
             propagate=propagate,
             explicit_response_port=explicit_response_port,
             instrument=instrument,
+            pass_by_reference=pass_by_reference,
         )
     return EndpointProperty(
         method,
         propagator=propagate,
         explicit_response_port=explicit_response_port,
         instrument=instrument,
+        pass_by_reference=pass_by_reference,
     )
