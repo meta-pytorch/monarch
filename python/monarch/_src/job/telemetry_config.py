@@ -91,6 +91,7 @@ class TelemetryConfig:
             time expiry.
         include_dashboard: Whether to start the monarch dashboard web server.
         dashboard_port: Preferred port for the dashboard.
+        dashboard_host: Bind interface for the dashboard (default ``"::"``).
         snapshot_interval_secs: Interval in seconds between periodic mesh
             introspection snapshots. Snapshots capture the mesh topology
             into the telemetry query surface. The default is 30 seconds;
@@ -121,6 +122,7 @@ class TelemetryConfig:
     retention_secs: int = 3600
     include_dashboard: bool = False
     dashboard_port: int = 8265
+    dashboard_host: str = "::"
     snapshot_interval_secs: float = 30.0
     host_metrics_interval_secs: float = 1.0
     gpu_metrics_interval_secs: float = 1.0
@@ -155,6 +157,7 @@ def _config_from_wire(config: Mapping[str, object]) -> TelemetryConfig:
         retention_secs=cast(int, config["retention_secs"]),
         include_dashboard=cast(bool, config["include_dashboard"]),
         dashboard_port=cast(int, config["dashboard_port"]),
+        dashboard_host=cast(str, config.get("dashboard_host", "::")),
         host_metrics_interval_secs=cast(float, config["host_metrics_interval_secs"]),
         gpu_metrics_interval_secs=cast(float, config["gpu_metrics_interval_secs"]),
         persist_dir=cast(str | None, config.get("persist_dir")),
@@ -234,6 +237,7 @@ class Telemetry:
                     "retention_secs": self._config.retention_secs,
                     "include_dashboard": self._config.include_dashboard,
                     "dashboard_port": self._config.dashboard_port,
+                    "dashboard_host": self._config.dashboard_host,
                     "host_metrics_interval_secs": (
                         self._config.host_metrics_interval_secs
                     ),
@@ -356,6 +360,7 @@ class _TelemetryHandle:
         dashboard_info = start_telemetry_servers(
             adapter=QueryEngineAdapter(query_engine),
             port=config.dashboard_port,
+            host=config.dashboard_host,
             include_dashboard=config.include_dashboard,
             sidecar_addr=actor_context.actor_instance.actor_id.addr,
         )

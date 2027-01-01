@@ -456,8 +456,30 @@ class ProfileCmd:
         )
 
     def run(self, args: argparse.Namespace) -> None:
-        telemetry_url = self._resolve_telemetry_url(args)
+        if args.source == "mast":
+            if args.mast_job is None:
+                raise RuntimeError("a MAST job ID is required after 'mast'")
+            try:
+                from monarch.monarch_dashboard.meta.mast import (
+                    open_mast_dashboard_forward,
+                )
+            except ImportError as error:
+                raise RuntimeError(
+                    "MAST profile discovery is only available in Meta-internal builds"
+                ) from error
 
+            with open_mast_dashboard_forward(
+                job_name=args.mast_job,
+                role_name=args.role_name,
+                dashboard_port=args.dashboard_port,
+            ) as local_url:
+                self._collect_and_export(local_url, args)
+            return
+
+        telemetry_url = self._resolve_telemetry_url(args)
+        self._collect_and_export(telemetry_url, args)
+
+    def _collect_and_export(self, telemetry_url: str, args: argparse.Namespace) -> None:
         output = str(args.output) if args.output is not None else None
         sys.stderr.write(f"Collecting traces for {args.duration:g}s...\n")
         start_us = time.time_ns() // 1_000
@@ -473,25 +495,6 @@ class ProfileCmd:
         sys.stdout.write(f"{result}\n")
 
     def _resolve_telemetry_url(self, args: argparse.Namespace) -> str:
-        if args.source == "mast":
-            if args.mast_job is None:
-                raise RuntimeError("a MAST job ID is required after 'mast'")
-
-            try:
-                from monarch.monarch_dashboard.meta.mast import (
-                    resolve_mast_dashboard_target,
-                )
-            except ImportError as error:
-                raise RuntimeError(
-                    "MAST profile discovery is only available in Meta-internal builds"
-                ) from error
-
-            return resolve_mast_dashboard_target(
-                job_name=args.mast_job,
-                role_name=args.role_name,
-                dashboard_port=args.dashboard_port,
-            ).upstream_url
-
         if args.mast_job is not None:
             raise RuntimeError("pass one mesh-admin URL or 'mast MAST_JOB_ID'")
 
